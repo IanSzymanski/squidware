@@ -1,0 +1,10 @@
+{
+  "profile": "dci-world-class",
+  "about": "Intentional choices in the Tether demo that drill_lint reports. Pass these as exceptions to drill_lint; each one says why the choice stands.",
+  "exceptions": [
+    { "rule": "step-size", "sets": [12, 19, 36, 58, 62, 63, 65], "reason": "Expansions and counter-rotations where the brass travel toward the back are slides with horns to the box. Tether's own analysis rules (brass 1.1 yd/count forward, 0.8 backward) are the design budget, and its show-wide analysis reports no stride findings." },
+    { "rule": "backfield-impact", "sets": [7], "reason": "EH 7 is the event horizon: the ring is deliberately deep, with the soloist and front ensemble carrying the moment in front." },
+    { "rule": "front-sideline", "sets": [35, 36], "performers": ["S1"], "reason": "Soprano 1 steps forward to the front ensemble for the Tether solo; the pit plays underneath and the soloist stands between keyboards, not in front of them." },
+    { "rule": "guard-spacing-move", "sets": [41], "performers": ["R11", "R12"], "reason": "The rifle duet counter-march in TE 5 passes on one line by design; the set notes explain it and it is the demo's single teaching finding." }
+  ]
+}

@@ -1,0 +1,138 @@
+// Rendering tools: set charts, contact sheets and move animations from the real sampling model.
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { sampleProject, setStartCount, totalCounts } from '../../domain';
+import { effectiveMove } from '../../groupMotion';
+import { sampleMovement } from '../../movementPaths';
+import { S } from '../schema';
+import { ToolError, type ImageOut, type Tool } from '../server';
+import { contactSheet, drawChart, liveFormationOutlines, type ChartOptions } from '../render/chart';
+import { encodePng, type Canvas } from '../render/raster';
+import { encodeGif } from '../render/gif';
+import { measureOf, members, sessionOf, type Context } from '../context';
+import { setIndex } from '../resolve';
+import type { Point, Project } from '../../types';
+
+const session = S.str('Session ID.');
+const setRef = { type: ['integer', 'string'], description: 'Set number (1 = opening), ID or name.' };
+
+export function setTitle(project: Project, index: number) {
+  const set = project.sets[index], arrival = setStartCount(project, index), m = measureOf(project, arrival), move = index ? project.moves[index - 1] : undefined;
+  const title = `Set ${index + 1}${set.name && set.name !== String(index + 1) ? ` · ${set.name}` : ''}`;
+  const subtitle = [`count ${arrival}`, m ? `m${m.measure}${m.beat !== 1 ? ` beat ${m.beat}` : ''}${m.mark ? ` (${m.mark})` : ''}` : '', move ? `${move.counts} counts @ ${move.tempo}` : 'opening', `${project.performers.length} performers`].filter(Boolean).join(' · ');
+  return { title, subtitle };
+}
+/** Sampled travel polylines for the move into a set (curves and group movement included). */
+export function incomingPaths(project: Project, index: number, ids?: Set<string>): Record<string, Point[]> {
+  if (index === 0) return {};
+  const move = effectiveMove(project, index - 1), from = project.sets[index - 1].positions, to = project.sets[index].positions, out: Record<string, Point[]> = {};
+  const steps = Math.max(8, Math.min(96, move.counts * 2));
+  for (const p of project.performers) {
+    if (ids && !ids.has(p.id)) continue;
+    const a = from[p.id], b = to[p.id];
+    if (!move.paths[p.id] && Math.hypot(a.x - b.x, a.y - b.y) < .05) continue;
+    out[p.id] = Array.from({ length: steps + 1 }, (_, k) => sampleMovement(a, b, move.paths[p.id], move.counts * k / steps, move.counts, move.transition));
+  }
+  return out;
+}
+export interface SetRenderOptions { width?: number; labels?: ChartOptions['labels']; highlight?: string[]; paths?: 'incoming' | 'outgoing' | 'none'; ghosts?: boolean; forms?: boolean; grid?: boolean; markers?: ChartOptions['markers']; compact?: boolean; legend?: boolean }
+export function setCanvas(project: Project, index: number, o: SetRenderOptions = {}): Canvas {
+  const { title, subtitle } = setTitle(project, index);
+  const paths = o.paths === 'outgoing' && index < project.sets.length - 1 ? incomingPaths(project, index + 1) : o.paths !== 'none' ? incomingPaths(project, index) : {};
+  const ghosts = o.ghosts !== false && index > 0 && o.paths !== 'none' && o.paths !== 'outgoing' ? Object.fromEntries(Object.keys(paths).map(id => [id, project.sets[index - 1].positions[id]])) : undefined;
+  return drawChart(project, { width: o.width, title, subtitle, positions: project.sets[index].positions, labels: o.labels, highlight: o.highlight, paths, ghosts, forms: o.forms === false ? [] : liveFormationOutlines(project, index), grid: o.grid, markers: o.markers, compact: o.compact, legend: o.legend });
+}
+export const png = (canvas: Canvas): ImageOut => ({ data: Buffer.from(encodePng(canvas)).toString('base64'), mimeType: 'image/png' });
+export async function renderSetImage(project: Project, index: number, o: SetRenderOptions = {}) { return png(setCanvas(project, index, o)); }
+
+function output(ctx: Context, file: unknown, bytes: Uint8Array): string | undefined {
+  if (!file) return undefined;
+  const full = path.resolve(ctx.cwd, String(file));
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, bytes);
+  return full;
+}
+const sets = (project: Project, input: unknown): number[] => {
+  if (input === undefined || input === 'all') return project.sets.map((_, i) => i);
+  if (typeof input === 'string' && /^\s*\d+\s*-\s*\d+\s*$/.test(input)) { const [a, b] = input.split('-').map(Number); return Array.from({ length: Math.abs(b - a) + 1 }, (_, k) => setIndex(project, Math.min(a, b) + k)); }
+  if (!Array.isArray(input)) return [setIndex(project, input)];
+  return input.map(v => setIndex(project, v));
+};
+
+export const renderTools: Tool<Context>[] = [
+  {
+    name: 'render_set', title: 'Render a set',
+    description: 'PNG chart of a set (or any count with count): field markings, section-coloured dots, labels, live-formation outlines, the incoming travel with ghost dots at the previous set (paths: "incoming"), or the outgoing move. Highlight performers by selector. Optionally writes the file to out.',
+    inputSchema: S.obj({ session, set: setRef, count: S.num('Render the picture at this show count instead (mid-move pictures use the real paths).'), width: S.int('Pixels (default 1200).', { minimum: 320, maximum: 4000 }), labels: S.enum(['auto', 'all', 'none', 'highlight']), highlight: { description: 'Performer selector to ring in yellow.' }, paths: S.enum(['incoming', 'outgoing', 'none']), forms: S.bool('Outline live formations (default true).'), grid: S.bool('Faint 4-step grid.'), out: S.str('Also write the PNG to this path.') }, ['session']),
+    annotations: { readOnlyHint: true },
+    run(args, ctx) {
+      const s = sessionOf(ctx, args), p = s.project, highlight = args.highlight === undefined ? undefined : members(s, args.highlight).map(x => x.id);
+      let canvas: Canvas;
+      if (args.count !== undefined) {
+        const count = Math.max(0, Math.min(totalCounts(p), Number(args.count))), sample = sampleProject(p, count), m = measureOf(p, count);
+        canvas = drawChart(p, { width: Number(args.width ?? 1200), title: `Count ${Math.round(count * 100) / 100}${m ? ` · m${m.measure} beat ${m.beat}` : ''}`, subtitle: sample.setIndex ? `Move into Set ${sample.setIndex + 1}, count ${Math.round(sample.localCount * 100) / 100} of ${p.moves[sample.setIndex - 1].counts}` : 'Opening set', positions: sample.positions, labels: args.labels as never, highlight, grid: !!args.grid });
+      } else {
+        const index = args.set === undefined ? p.sets.length - 1 : setIndex(p, args.set);
+        canvas = setCanvas(p, index, { width: Number(args.width ?? 1200), labels: args.labels as never, highlight, paths: (args.paths as never) ?? 'incoming', forms: args.forms as boolean | undefined, grid: !!args.grid });
+      }
+      const image = png(canvas), file = output(ctx, args.out, Buffer.from(image.data, 'base64'));
+      return { summary: `Rendered ${canvas.width}×${canvas.height}${file ? ` to ${file}` : ''}.`, data: { width: canvas.width, height: canvas.height, ...(file ? { file } : {}) }, images: [image] };
+    },
+  },
+  {
+    name: 'render_contact_sheet', title: 'Contact sheet',
+    description: 'One PNG of many sets (default all) in a grid, each with its number, name, count and measure and its incoming paths, for reviewing flow and variety at a glance.',
+    inputSchema: S.obj({ session, sets: { description: 'Set list, "all" or a range "5-12".' }, columns: S.int('Tiles per row (default 4).', { minimum: 1, maximum: 12 }), tileWidth: S.int('Pixels per tile (default 420).', { minimum: 240, maximum: 1200 }), paths: S.bool('Show incoming travel (default true).'), out: S.str('Also write the PNG here.') }, ['session']),
+    annotations: { readOnlyHint: true },
+    run(args, ctx) {
+      const s = sessionOf(ctx, args), list = sets(s.project, args.sets);
+      if (list.length > 128) throw new ToolError('At most 128 tiles.');
+      const tiles = list.map(i => setCanvas(s.project, i, { width: Number(args.tileWidth ?? 420), compact: true, labels: 'none', paths: args.paths === false ? 'none' : 'incoming', legend: false }));
+      const sheet = contactSheet(tiles, Number(args.columns ?? 4), 8, [226, 229, 226], `${s.project.title} · sets ${list[0] + 1}–${list.at(-1)! + 1}`);
+      const image = png(sheet), file = output(ctx, args.out, Buffer.from(image.data, 'base64'));
+      return { summary: `Contact sheet of ${list.length} set(s), ${sheet.width}×${sheet.height}${file ? `, written to ${file}` : ''}.`, data: { sets: list.map(i => i + 1), width: sheet.width, height: sheet.height, ...(file ? { file } : {}) }, images: [image] };
+    },
+  },
+  {
+    name: 'render_move', title: 'Render a move',
+    description: 'Animates the move into a set using the real sampling (curves, holds, group movement): png-strip (frames in a grid with counts; best for reviewing in chat), gif (looping animation), or mp4 (needs ffmpeg on PATH). trails shows fading previous positions.',
+    inputSchema: S.obj({ session, set: setRef, format: S.enum(['png-strip', 'gif', 'mp4']), frames: S.int('Frames (default: one per 2 counts for strips, 4 per count for animations).', { minimum: 2, maximum: 400 }), width: S.int('Frame width in pixels.'), trails: S.bool(), highlight: { description: 'Performer selector.' }, out: S.str('Output file (required for gif/mp4 unless you want inline base64).') }, ['session', 'set']),
+    annotations: { readOnlyHint: true },
+    run(args, ctx) {
+      const s = sessionOf(ctx, args), p = s.project, index = setIndex(p, args.set);
+      if (index === 0) throw new ToolError('Set 1 has no incoming move; render the move into a later set.');
+      const format = String(args.format ?? 'png-strip'), move = p.moves[index - 1], start = setStartCount(p, index - 1);
+      const strip = format === 'png-strip';
+      const n = Number(args.frames ?? (strip ? Math.min(12, Math.max(4, Math.round(move.counts / 2) + 1)) : Math.min(240, move.counts * 4 + 1)));
+      const width = Number(args.width ?? (strip ? 520 : 900));
+      const highlight = args.highlight === undefined ? undefined : members(s, args.highlight).map(x => x.id);
+      const counts = Array.from({ length: n }, (_, k) => move.counts * k / (n - 1));
+      const history: Record<string, Point[]> = {};
+      const frames = counts.map((local, k) => {
+        const sample = sampleProject(p, start + local), m = measureOf(p, start + local);
+        const trails = args.trails ? Object.fromEntries(Object.entries(history).map(([id, pts]) => [id, pts.slice(-6)])) : undefined;
+        for (const [id, q] of Object.entries(sample.positions)) (history[id] ??= []).push(q);
+        return drawChart(p, { width, compact: strip, title: `Set ${index + 1} · ct ${Math.round(local * 100) / 100}/${move.counts}${m ? ` · m${m.measure}.${m.beat}` : ''}`, subtitle: k === 0 ? 'start' : k === n - 1 ? 'arrival' : '', positions: sample.positions, labels: strip ? 'none' : 'auto', highlight, trails, legend: !strip });
+      });
+      let bytes: Uint8Array, mime = 'image/png';
+      if (strip) bytes = encodePng(contactSheet(frames, Math.min(4, frames.length), 6, [226, 229, 226], `${p.title} · move into Set ${index + 1} (${move.counts} counts)`));
+      else if (format === 'gif') { bytes = encodeGif(frames, Math.max(2, Math.round(100 * 60 / move.tempo * move.counts / (n - 1)))); mime = 'image/gif'; }
+      else {
+        if (!args.out) throw new ToolError('mp4 output needs out.');
+        const probe = spawnSync('ffmpeg', ['-version']);
+        if (probe.status !== 0) throw new ToolError('ffmpeg is not on PATH. Use format "gif" or "png-strip".');
+        const fps = Math.max(1, Math.round((n - 1) / (move.counts * 60 / move.tempo)));
+        const raw = Buffer.concat(frames.map(f => Buffer.from(f.data)));
+        const full = path.resolve(ctx.cwd, String(args.out));
+        fs.mkdirSync(path.dirname(full), { recursive: true });
+        const run = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${frames[0].width}x${frames[0].height}`, '-r', String(fps), '-i', '-', '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2', '-pix_fmt', 'yuv420p', '-c:v', 'libx264', full], { input: raw });
+        if (run.status !== 0) throw new ToolError(`ffmpeg failed: ${run.stderr?.toString().slice(0, 300)}`);
+        return { summary: `Wrote ${full} (${frames.length} frames at ${fps} fps).`, data: { file: full, frames: frames.length, fps } };
+      }
+      const file = output(ctx, args.out, bytes);
+      const image = { data: Buffer.from(bytes).toString('base64'), mimeType: mime };
+      return { summary: `${format} of the move into Set ${index + 1}: ${frames.length} frame(s)${file ? `, written to ${file}` : ''}.`, data: { frames: frames.length, counts: counts.map(c => Math.round(c * 100) / 100), ...(file ? { file } : {}) }, images: strip || !file ? [image] : [] };
+    },
+  },
+];

@@ -1,0 +1,108 @@
+# Writing drill with an agent: the Squidware MCP server
+
+`squidware-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server that lets an AI agent write, check, repair and render drill with the same codec, geometry, timing and analysis the desktop app uses. It runs headless over stdio on Windows, macOS and Linux with Node 22 or later, and it needs no Electron.
+
+Every edit is validated against the full `.squid` codec before it is applied, records a named undo step, and reports in drill terms: intervals in steps, step sizes as "6 to 5", positions as yard lines and hashes.
+
+## Run it
+
+From a clone with dependencies installed (`pnpm install`):
+
+```sh
+node scripts/squidware-mcp.mjs            # serves MCP on stdin/stdout
+node scripts/mcp-client.mjs list          # list the tools
+```
+
+The launcher bundles `src/mcp` on first run (and again whenever the sources change) into `node_modules/.cache/squidware-mcp/`.
+
+Client configuration (Claude Code `.mcp.json`, Claude Desktop `claude_desktop_config.json`, or any MCP client):
+
+```json
+{
+  "mcpServers": {
+    "squidware": { "command": "node", "args": ["/path/to/squidware/scripts/squidware-mcp.mjs"] }
+  }
+}
+```
+
+Relative file paths in tool arguments resolve from the server's working directory (set `SQUIDWARE_CWD` to change it).
+
+Without an MCP client, `scripts/mcp-client.mjs` drives the server from a shell or a script: `run script.json --images out/` runs a list of `{tool, args, as}` steps, where `"$name.session"` refers to an earlier result. The test shows in `scripts/mcp-shows/` use the same client from JavaScript.
+
+## Conventions
+
+| Topic | Convention |
+| --- | --- |
+| Coordinates | Yards. `x` runs from the Side 1 goal line (0) to Side 2 (100); `y` from the back sideline (0) toward the audience (53.33). College hashes are 20 yd from each sideline, high school hashes 17.78 yd. |
+| Points | `{x, y}` in yards, `{x, y, unit: "ft"}` on indoor floors, or drill text: `"S1 4 outside 40, 8 behind FH"`, `"50, front hash"`, `"S2 2 in 35, on BH"`, `"center"`. |
+| Lengths | Numbers are yards unless the parameter says steps; text may carry a unit: `"2 steps"`, `"2.5 yd"`, `"10 ft"`. One 8-to-5 step is 0.625 yd. |
+| Angles | Degrees. 0° points toward Side 2, 90° toward the front sideline; or `"front"`, `"back"`, `"side 1"`, `"side 2"`. |
+| Step size | "6 to 5" means 6 steps per 5 yards (0.83 yd per step). Compound meters step on the beat group (6/8 steps every 3 counts). |
+| Sets | Numbered from 1; Set 1 is the opening picture. Each later set owns its incoming move (counts, tempo, paths, group movement). |
+| Counts | The meter's denominator beats (6/8 counts eighth notes). Tempo is counts per minute. |
+
+### Choosing performers
+
+Every `members` argument takes a selector: a label (`S1`), a range (`S1-S12`), a section name (`Sopranos`), a selection group, a role (`role:soloist`), a section kind (`brass`, `woodwinds`, `winds`, `battery`, `guard`, `pit`), `all` (everyone except fixed members such as a front ensemble) or `everyone`. Lists combine; `{include, exclude}` subtracts. Filters read the set the move starts from: `brass@side1`, `Flutes@front`, `form:Impact arc` (members of a live formation), `route:Fault` (who stands on a route). `&` intersects: `brass & route:Fault`.
+
+## Tools
+
+**Project and history** — `project_create` (title, field, cast preset or sections), `project_open`, `project_save` (least schema version, refuses to overwrite without `overwrite: true`), `project_validate` (`{path, message}` errors), `project_summary`, `project_patch` (atomic JSON-patch with an inverse), `project_diff` (against another session, a file or history; markdown for PRs), `history_list`, `history_undo`, `history_redo`, `session_list`, `session_close`.
+
+**Cast** — `cast_create` with presets `dci-world-class-165`, `dci-open-class-80`, `high-school-band-72`, `small-band-40`, `college-band-220`, `indoor-percussion-32`, `winter-guard-24`, or custom sections (`fixed: true` keeps a front ensemble on the sideline); `cast_roles` (soloists, captains; fixed members); `groups_set`; `cast_list`.
+
+**Music and timing** — `timing_import` from sections described in words (`{label, measures, meter, tempo, endTempo, tempoUnit, fermata, movement}` and `{pause}`), MusicXML, MIDI, Squidwriter exports or a beat list. The music lives in the session and is applied as the drill grows. `music_cues` lists rehearsal marks, meter and tempo changes and fermatas with counts and measures; `count_info` converts count ↔ measure ↔ seconds; `anchors_fit` adds recording anchors only where the tempo map misses a set arrival.
+
+**Sets** — `set_add` (counts, or `arriveAt` a measure, rehearsal mark or count; the new set holds the previous picture), `set_update` (name, notes, counts with paths rescaled, tempo, easing), `set_delete`.
+
+**Forms** — `form_place` puts one or more groups on shapes in a set: `line`, `company-front`, `arc` (from/to with a bulge, or centre and angles), `circle`, `ellipse`, `block` (files, ranks, stagger), `box`, `diamond`, `triangle`, `wedge`, `polygon`, `curve` (smooth through points), `wave`, `spiral`, `scatter` (seeded, minimum spacing), `cluster`, `route` (dots along a shared route), `points` and `union` of several shapes. `ranks` and `rankInterval` stack parallel ranks behind lines, arcs and curves; `mirror: true` describes the Side 1 half and mirrors it across the 50. Assignments: `min-travel` (default; joint minimum squared travel, so no two members of the group meet on straight paths), `section-runs`, `section-layers` (sections front to back), `section-columns` (Side 1 to Side 2, or sidelines toward the 50 on mirrored shapes), `keep-order`, `by-label`, plus `pins`. Results are live formations the app can edit, and the report gives intervals in steps, any pair under the spacing rule, and the incoming move's largest steps and close calls. `form_preview` reports without writing; `dots_set` and `dots_shift` place individual dots.
+
+**Transitions** — `move_transform` (rotate on circular arcs, spiral, translate in steps, scale or expand, mirror across the 50 or front to back; live formations travel along when the whole form moves); `move_schedule` (late, early, window, ripple, cascade, canon, stabs, hold, clear, with `spread` for whole-group staggers); `path_curve` (bulge or pass near a point); `directions_set` (forward, backward, sideways for the stride rules); `route_create` and `group_motion` (conveyor, follow the leader, counter-march; phases carry forward from the previous move, entry connectors when members are not on the route, capacity and route-length checks, passing counts).
+
+**Analysis and repair** — `analysis_run` returns the app's findings as data (performers, sections, show count, count in the move, measure, measured distance or step size, the rule that applied) plus each move's largest steps by section and closest approach; `analysis_explain` samples the pair around the flagged count; `analysis_budget` times each move; `rules_set` sets spacing and stride rules by section and direction (strides accept "6 to 5"); `repair_suggest` proposes validated fixes (stagger, detour, swap, reassign, clear-lane, wave, extend, combined) with findings before and after and a diff; `repair_apply` applies one.
+
+**Style lint** — `drill_lint` flags drill that is valid but hard to perform or reads poorly: step size against tempo, section and direction; cramped dots; uneven intervals; guard equipment room; front-sideline clearance; field edges; hidden soloists; split featured sections; impact sets with winds deep in the backfield; long static holds; repeated pictures; arrivals off the downbeat. Profiles are editable JSON in `src/mcp/profiles/` (`dci-world-class`, `high-school`, `indoor`, `college-band`) or your own file via `profilePath`; `exceptions` document intentional choices. `examples/tether-lint-exceptions.json` documents the demo's.
+
+**Spatial queries** — `query_positions` (any count, with drill coordinates), `query_nearest`, `query_spacing` (at a set or during a move), `query_clearance` (rectangle, ellipse, polygon, corridor or the strip in front of the pit), `query_free_space` (occupancy map and the largest open areas).
+
+**Render** — `render_set` (PNG chart: field markings, section colours, labels, live-form outlines, incoming paths with ghost dots, or any mid-move count), `render_contact_sheet` (many sets in one PNG), `render_move` (`png-strip`, looping `gif`, or `mp4` when ffmpeg is on PATH). Rendering is deterministic: the same project gives the same bytes.
+
+**Recordings and packages** — `audio_attach`, `audio_detect_beats` (WAV natively, other formats through ffmpeg; can import the beats as the music timeline), `audio_check_alignment` (drift per set against detected beats), `package_build` (`.squidpack` with the recording bundled or referenced, verified by decoding).
+
+Resources: `squidware://guide` (workflow and design checklist), `squidware://glossary`, `squidware://format`, `squidware://limits`, `squidware://presets`, `squidware://profiles/<name>`. Prompts: `write-show`, `review-show`.
+
+## A short session
+
+```json
+[
+  {"tool": "project_create", "args": {"title": "Demo", "preset": "high-school-band-72"}, "as": "p"},
+  {"tool": "timing_import", "args": {"session": "$p.session", "source": {"kind": "sections", "sections": [
+    {"label": "Opener", "measures": 16, "meter": "4/4", "tempo": 168}, {"label": "Hit", "measures": 8, "tempo": 168, "fermata": 2}]}}},
+  {"tool": "set_add", "args": {"session": "$p.session", "arriveAt": {"mark": "Hit"}}},
+  {"tool": "form_place", "args": {"session": "$p.session", "set": 2, "image": true, "placements": [
+    {"members": "winds", "shape": {"type": "arc", "from": "S1 on the 25, 4 behind FH", "to": "S2 on the 25, 4 behind FH", "bulge": "10 steps", "ranks": 2}},
+    {"members": "battery", "shape": {"type": "arc", "center": "50, 6 in front of BH", "radius": "5 steps", "startAngle": 200, "endAngle": 340}}]}},
+  {"tool": "analysis_run", "args": {"session": "$p.session"}},
+  {"tool": "project_save", "args": {"session": "$p.session", "path": "demo.squid"}}
+]
+```
+
+## Test shows
+
+`scripts/mcp-shows/` holds four productions written only through the MCP tools, each with its music described as sections, its review renders, analysis and lint:
+
+| Show | Ensemble | Music and environment |
+| --- | --- | --- |
+| `fault-lines.mjs` | DCI World Class corps (165) on a college field | 4/4 at 72 and 176, 7/8, a ballad at 60 with ritardandos and fermatas, 6/8, 5/4, 4/4 at 184; scatters, chevrons, rotations, stabs, eddy conveyors, follow the leader on a fault line, company front |
+| `glass-city.mjs` | High school band (72) on a high school field | Opener at 96 and 168, ballad at 66 with a woodwind feature, closer at 176 with an accelerando to 192; mirrored towers, boxes into diamonds, spire, lanes |
+| `pulse.mjs` | Indoor percussion (32) on an 84 × 50 ft floor | 4/4 at 72 and 132, 7/8 at 264, 6/8, accelerando; front ensemble fixed, follow the leader and an orbit conveyor in feet |
+| `gridiron-classic.mjs` | College show band (220) | Fanfare, 2/4 march at 144, swing at 152, alma mater at 76, fight song at 160; block band, split and pinwheel, company fronts, concert arc, rings |
+
+Run one with `node scripts/mcp-shows/fault-lines.mjs`; outputs (the `.squid`, contact sheet, chosen sets and moves, `report.md`) land in `node_modules/.cache/mcp-shows/<name>/` (set `SHOW_OUT` to change it). `VERBOSE=1` prints every tool call; `VERBOSE=2` adds close-call details.
+
+## Notes and limits
+
+- Full-show analysis of a large production takes a while (about 20 s for the 165-member, 67-set Tether demo); analyse the moves you changed while writing and the whole show at milestones.
+- The imported music is kept in the session, not the file: the tempo map, meters, marks and anchors stored in the `.squid` only cover counts the drill has reached. Import again after reopening a partial show.
+- Roles and fixed members are saved as selection groups named `Role: …` and `Fixed: front ensemble`.
+- Connecting to the running desktop app (live sessions and screenshots, issue #200) is not part of this server yet; agents work on files.

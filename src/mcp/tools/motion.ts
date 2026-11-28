@@ -1,0 +1,349 @@
+// Transitions as designers think of them: transforms on arcs and spirals, timed schedules, routes and group movement.
+import { generateFormation } from '../../formationGeometry';
+import { bezierFormationPoints } from '../../bezierFormations';
+import { validateLiveFormations } from '../../liveFormations';
+import { compileRoute } from '../../sharedRoutes';
+import { leaderDistance, memberDistance } from '../../groupMotion';
+import { arcPath, detourPath, spiralPath, spiralPoint, earlyPath, latePath, windowPath } from '../../authoring/paths';
+import { centroid, dist, mirrorFrontBack, mirrorSides, P, rotateAbout, scaleAbout, STEP, lerp } from '../../authoring/geometry';
+import { ellipseRoute, curveRoute, polylineRoute } from '../../authoring/curves';
+import { routeProject } from '../../authoring/routes';
+import { naturalCompare } from '../../authoring/assignment';
+import { S } from '../schema';
+import { ToolError, type Tool } from '../server';
+import { edit, labels, members, placeDots, sessionOf, setFacts, type Context } from '../context';
+import { angle, describe, length, point, setIndex, setLabel, type PointInput } from '../resolve';
+import { moveReport } from './forms';
+import type { GroupMotion, LiveFormation, PathSegment, PerformerPath, Point, Project, SharedRoute } from '../../types';
+
+const session = S.str('Session ID.');
+const setRef = { type: ['integer', 'string'], description: 'Destination set of the move: number, ID or name (the move runs from the set before it).' };
+const memberSel = { description: 'Performers (labels, ranges, sections, groups, role:<name>, all). Order matters for group movement (leader first) and ripples.' };
+const lengthS = { type: ['number', 'string'], description: 'Yards or "4 steps".' };
+const pointS = { description: 'Point: {x, y} yards or drill text ("50, front hash").' };
+
+function pivotOf(project: Project, input: unknown, ids: string[], positions: Record<string, Point>, s: Parameters<typeof members>[0]): Point {
+  if (input === undefined || input === 'centroid' || input === 'center of group') return centroid(ids.map(id => positions[id]));
+  if (typeof input === 'string' && !/[,;]/.test(input) && input !== 'center' && input !== 'midfield') {
+    const who = members(s, input); if (who.length === 1) return positions[who[0].id];
+    return centroid(who.map(p => positions[p.id]));
+  }
+  return point(project, input as PointInput, 'pivot');
+}
+
+/** Carries live formations through an exact transform when every member moves with them. */
+function transformForms(project: Project, sourceIndex: number, ids: Set<string>, op: string, f: (p: Point) => Point, degrees: number, factor: number, mirrored: boolean): LiveFormation[] {
+  const out: LiveFormation[] = [];
+  for (const form of project.sets[sourceIndex].liveFormations ?? []) {
+    if (!form.members.every(m => ids.has(m.performerId)) || form.scatter) continue;
+    let next: LiveFormation | undefined;
+    if (form.bezier) next = { ...structuredClone(form), bezier: { anchors: form.bezier.anchors.map(a => ({ ...a, point: f(a.point), incoming: f(a.incoming), outgoing: f(a.outgoing) })) } };
+    else if (!mirrored) next = { ...structuredClone(form), options: { ...form.options, center: f(form.options.center), rotation: form.options.rotation + (op === 'rotate' || op === 'spiral' ? degrees : 0), width: form.options.width * factor, height: form.options.height * factor } };
+    else if (form.kind === 'line') { const c = f(form.options.center); next = { ...structuredClone(form), options: { ...form.options, center: c, rotation: op === 'mirror-sides' ? 180 - form.options.rotation : -form.options.rotation } }; }
+    if (!next) continue;
+    if (next.options.width < .1) continue;
+    if (next.bezier) { const pts = bezierFormationPoints(next.bezier, next.slotCount), xs = pts.map(p => p.x), ys = pts.map(p => p.y); next.options = { ...next.options, center: P((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2), width: Math.max(.1, Math.max(...xs) - Math.min(...xs)), height: Math.max(...ys) - Math.min(...ys) }; }
+    out.push(next);
+  }
+  return out;
+}
+
+function routeFromSpec(project: Project, spec: Record<string, unknown>, label: string): SharedRoute {
+  const used = new Set((project.sharedRoutes ?? []).map(r => r.id));
+  let id = String(spec.id ?? `route-${(project.sharedRoutes?.length ?? 0) + 1}`); for (let k = 2; used.has(id); k++) id = `route-${(project.sharedRoutes?.length ?? 0) + k}`;
+  const name = String(spec.name ?? `Route ${(project.sharedRoutes?.length ?? 0) + 1}`).slice(0, 80);
+  const kind = String(spec.kind ?? (spec.through ? 'curve' : 'ellipse'));
+  if (kind === 'ellipse' || kind === 'circle') {
+    const c = point(project, spec.center as PointInput ?? 'center', `${label}.center`), rx = length((spec.radiusX ?? spec.radius ?? 10) as never, 'yards', `${label}.radius`), ry = length((spec.radiusY ?? spec.radius ?? rx) as never, 'yards', `${label}.radiusY`);
+    return ellipseRoute(id, name, c, rx, ry, angle(spec.startAngle as never, 90), Number(spec.rotation ?? 0));
+  }
+  const through = ((spec.through ?? []) as PointInput[]).map((p, i) => point(project, p, `${label}.through[${i}]`));
+  if (through.length < 2) throw new ToolError(`${label}: give at least two points in through.`);
+  return kind === 'polyline' ? polylineRoute(id, name, through, !!spec.closed) : curveRoute(id, name, through, !!spec.closed);
+}
+function findRoute(project: Project, ref: unknown): SharedRoute | undefined {
+  if (typeof ref !== 'string') return undefined;
+  return project.sharedRoutes?.find(r => r.id === ref || r.name.toLowerCase() === ref.toLowerCase());
+}
+
+export const motionTools: Tool<Context>[] = [
+  {
+    name: 'move_transform', title: 'Transform a group',
+    description: 'Computes a group’s destination from where it stands in the previous set: rotate (pinwheel/gate turn about a pivot, on circular arcs), spiral (rotate + scale on spiral arcs), translate (steps forward/back/side 1/side 2), scale/expand (about a pivot), mirror-sides (across the 50) or mirror-front-back. Writes the destination dots and travel paths; live formations travel with the group when it moves as a whole. pivot: point, performer label, "centroid" (default).',
+    inputSchema: S.obj({ session, set: setRef, members: memberSel, op: S.enum(['rotate', 'spiral', 'translate', 'scale', 'expand', 'mirror-sides', 'mirror-front-back']), pivot: { description: 'Pivot: point, performer label (gate turn about the end person) or "centroid".' }, degrees: S.num('Rotation; positive turns from Side 2 toward the front (clockwise on the chart).'), factor: S.num('Scale factor (spiral/scale/expand); 0.8 contracts.'), forward: lengthS, back: lengthS, side1: lengthS, side2: lengthS, unit: S.enum(['steps', 'yards'], 'Unit for bare translate numbers (default steps).'), path: S.enum(['arc', 'straight'], 'Travel on arcs (default for rotate/spiral) or straight lines.'), axis: S.num('Mirror axis in yards (x for mirror-sides, default 50; y for front-back, default field middle).') }, ['session', 'set', 'members', 'op']),
+    run(args, ctx) {
+      const s = sessionOf(ctx, args), p = s.project, index = setIndex(p, args.set);
+      if (index === 0) throw new ToolError('Set 1 is the opening picture. Transform into a later set (the move starts from the set before).');
+      const people = members(s, args.members, 'members', p.sets[index - 1].positions), ids = people.map(x => x.id), from = p.sets[index - 1].positions, op = String(args.op);
+      const pivot = pivotOf(p, args.pivot, ids, from, s), degrees = Number(args.degrees ?? 0), factor = Number(args.factor ?? 1), unit = (args.unit as 'steps' | 'yards') ?? 'steps';
+      const v = (k: string) => args[k] === undefined ? 0 : length(args[k] as never, unit, k);
+      let f: (q: Point) => Point;
+      switch (op) {
+        case 'rotate': f = q => rotateAbout(q, pivot, degrees); break;
+        case 'spiral': f = q => spiralPoint(q, pivot, degrees, factor); break;
+        case 'translate': { const dx = v('side2') - v('side1'), dy = v('forward') - v('back'); f = q => P(q.x + dx, q.y + dy); break; }
+        case 'scale': case 'expand': f = q => scaleAbout(q, pivot, factor); break;
+        case 'mirror-sides': { const axis = Number(args.axis ?? p.field.width / 2); f = q => mirrorSides(q, axis); break; }
+        case 'mirror-front-back': { const axis = Number(args.axis ?? p.field.height / 2); f = q => mirrorFrontBack(q, axis); break; }
+        default: throw new ToolError(`Unknown op ${op}.`);
+      }
+      const updates: Record<string, Point> = {}, pathsOut: Record<string, PerformerPath> = {};
+      const counts = p.moves[index - 1].counts, arcs = (op === 'rotate' || op === 'spiral') && args.path !== 'straight';
+      const off: string[] = [];
+      for (const person of people) {
+        const q = f(from[person.id]);
+        if (q.x < -1e-6 || q.y < -1e-6 || q.x > p.field.width + 1e-6 || q.y > p.field.height + 1e-6) off.push(`${person.label} → ${describe(p, P(Math.max(0, Math.min(p.field.width, q.x)), Math.max(0, Math.min(p.field.height, q.y))))}`);
+        updates[person.id] = P(Math.max(0, Math.min(p.field.width, q.x)), Math.max(0, Math.min(p.field.height, q.y)));
+        if (arcs) { const path = op === 'rotate' ? arcPath(from[person.id], pivot, degrees, counts, p.field) : spiralPath(from[person.id], pivot, degrees, factor, counts, p.field); if (path) pathsOut[person.id] = path; }
+      }
+      if (off.length) throw new ToolError(`The transform takes ${off.length} performer(s) off the field: ${off.slice(0, 6).join('; ')}. Move the pivot or reduce the angle/scale.`);
+      const forms = transformForms(p, index - 1, new Set(ids), op === 'expand' ? 'scale' : op, f, degrees, op === 'scale' || op === 'expand' || op === 'spiral' ? factor : 1, op.startsWith('mirror'));
+      const { project, notes } = edit(s, `${op} ${people.length} performer(s) into ${setLabel(p, index)}`, draft => {
+        const n = placeDots(draft, index, updates);
+        const move = draft.moves[index - 1];
+        for (const id of ids) delete move.paths[id];
+        Object.assign(move.paths, pathsOut);
+        const keep = (draft.sets[index].liveFormations ?? []).filter(fm => !fm.members.some(m => ids.includes(m.performerId)));
+        const valid = forms.filter(fm => { try { validateLiveFormations([fm], draft.sets[index].positions, draft.field, draft.performers, draft.sections.map(x => x.id)); return true; } catch { return false; } });
+        const names = new Set(keep.map(k => k.name.toLowerCase()));
+        const placed = valid.map((fm, k) => ({ ...fm, id: `${fm.id}-t${index + 1}-${k}`, name: names.has(fm.name.toLowerCase()) ? `${fm.name} (moved)` : fm.name }));
+        if (keep.length || placed.length) draft.sets[index].liveFormations = [...keep, ...placed]; else delete draft.sets[index].liveFormations;
+        if (valid.length < forms.length) n.push(`${forms.length - valid.length} live formation(s) could not follow the transform exactly; their members are plain dots.`);
+        return n;
+      });
+      return { summary: `${op} of ${people.length} performer(s) into ${setLabel(project, index)}${Object.keys(pathsOut).length ? ` on ${Object.keys(pathsOut).length} ${op === 'spiral' ? 'spiral' : 'arc'} path(s)` : ''}.`, data: { pivot: { x: pivot.x, y: pivot.y, drill: describe(project, pivot) }, forms: forms.length, incomingMove: moveReport(project, index, new Set(ids)), ...(notes.length ? { notes } : {}) } };
+    },
+  },
+  {
+    name: 'move_schedule', title: 'Time a move',
+    description: 'Shapes when performers travel inside a move: late (hold, then go), early (arrive early, then hold), window (travel only between start and end counts), ripple (staggered departures in member order, all arrive together), cascade (staggered arrivals), canon (same travel time, staggered start and end), stabs (travel in bursts on hit counts), hold (stay on the previous dot), clear (straight travel again). Curved paths keep their shape inside the travel window. Counts are local to the move.',
+    inputSchema: S.obj({ session, set: setRef, members: memberSel, pattern: S.enum(['late', 'early', 'window', 'ripple', 'cascade', 'canon', 'stabs', 'hold', 'clear']), counts: S.num('late/early: counts to hold; ripple/cascade/canon: counts between successive members.'), spread: S.num('ripple/cascade/canon: total stagger in counts across the group (instead of counts).'), start: S.num('window start count.'), end: S.num('window end count.'), travel: S.num('canon: counts each member travels.'), hits: S.arr(S.num(), 'stabs: local counts where bursts start.'), burst: S.num('stabs: counts per burst (default 1).'), order: S.enum(['given', 'by-label', 'side1-to-side2', 'side2-to-side1', 'front-to-back', 'back-to-front', 'from-center'], 'Ripple order (default given).') }, ['session', 'set', 'members', 'pattern']),
+    run(args, ctx) {
+      const s = sessionOf(ctx, args), p = s.project, index = setIndex(p, args.set);
+      if (index === 0) throw new ToolError('Set 1 has no incoming move.');
+      const move = p.moves[index - 1], C = move.counts, pattern = String(args.pattern);
+      let people = members(s, args.members, 'members', p.sets[index - 1].positions);
+      const from = p.sets[index - 1].positions, to = p.sets[index].positions;
+      const grouped = people.filter(x => move.groupMotions?.some(g => g.members.includes(x.id)));
+      if (grouped.length && pattern !== 'hold') throw new ToolError(`${labels(grouped, 8)} use group movement in this move; edit the group (group_motion cues) instead of individual timing.`);
+      const order = String(args.order ?? 'given'), c = centroid(people.map(x => from[x.id]));
+      const keyOf: Record<string, (id: string) => number> = { 'side1-to-side2': id => from[id].x, 'side2-to-side1': id => -from[id].x, 'front-to-back': id => -from[id].y, 'back-to-front': id => from[id].y, 'from-center': id => dist(from[id], c) };
+      if (order === 'by-label') people = [...people].sort((a, b) => naturalCompare(a.label, b.label));
+      else if (keyOf[order]) people = [...people].sort((a, b) => keyOf[order](a.id) - keyOf[order](b.id));
+      const moving = people.filter(x => dist(from[x.id], to[x.id]) > 1e-9 || !!move.paths[x.id]);
+      // spread: the whole stagger in counts; counts: the gap between successive members.
+      const step = args.spread !== undefined ? Number(args.spread) / Math.max(1, (['ripple', 'cascade', 'canon'].includes(pattern) ? moving.length : people.length) - 1) : Number(args.counts ?? 1);
+      const rank = new Map((['ripple', 'cascade', 'canon'].includes(pattern) ? moving : people).map((x, k) => [x.id, k]));
+      const reshape = (id: string, a: number, b: number): PerformerPath => {
+        const old = move.paths[id], seg = old?.segments.length === 1 && old.segments[0].kind === 'cubic' ? old.segments[0] : undefined;
+        if (b - a <= 1e-9) throw new ToolError(`Travel window for ${p.performers.find(x => x.id === id)?.label} is empty.`);
+        if (!seg) return windowPath(a, b, C);
+        const segments: PathSegment[] = [];
+        if (a > 0) segments.push({ id: 'wait', kind: 'hold', startCount: 0, endCount: a });
+        segments.push({ ...seg, startCount: a, endCount: b });
+        if (b < C) segments.push({ id: 'set', kind: 'hold', startCount: b, endCount: C });
+        return { segments };
+      };
+      const paths: Record<string, PerformerPath | null> = {}, holds: Record<string, Point> = {};
+      people.forEach(person => {
+        const id = person.id, travels = dist(from[id], to[id]) > 1e-9;
+        switch (pattern) {
+          case 'hold': holds[id] = from[id]; paths[id] = null; return;
+          case 'clear': paths[id] = null; return;
+        }
+        if (!travels) return;
+        switch (pattern) {
+          case 'late': { const d = Number(args.counts ?? args.start ?? 2); if (!(d > 0 && d < C)) throw new ToolError(`late needs 0 < counts < ${C}.`); paths[id] = move.paths[id] ? reshape(id, d, C) : latePath(d, C); break; }
+          case 'early': { const d = Number(args.counts ?? (args.end !== undefined ? C - Number(args.end) : 2)); if (!(d > 0 && d < C)) throw new ToolError(`early needs 0 < counts < ${C}.`); paths[id] = move.paths[id] ? reshape(id, 0, C - d) : earlyPath(d, C); break; }
+          case 'window': { const a = Number(args.start ?? 0), b = Number(args.end ?? C); if (!(a >= 0 && b <= C && b > a)) throw new ToolError(`window needs 0 ≤ start < end ≤ ${C}.`); paths[id] = reshape(id, a, b); break; }
+          case 'ripple': { const a = rank.get(id)! * step; if (a >= C) throw new ToolError(`The ripple runs past the move: member ${rank.get(id)! + 1} of ${moving.length} would start at count ${a} of ${C}. Use spread (total stagger in counts) or fewer counts between members.`); paths[id] = a > 0 ? reshape(id, a, C) : (move.paths[id] ?? null); break; }
+          case 'cascade': { const b = C - (moving.length - 1 - rank.get(id)!) * step; if (b <= 0) throw new ToolError('The cascade needs more counts than members × counts.'); paths[id] = b < C ? reshape(id, 0, b) : (move.paths[id] ?? null); break; }
+          case 'canon': { const t = Number(args.travel ?? Math.max(1, C - (moving.length - 1) * step)), a = rank.get(id)! * step; if (a + t > C + 1e-9) throw new ToolError(`The canon needs ${(moving.length - 1) * step + t} counts; the move has ${C}.`); paths[id] = reshape(id, a, a + t); break; }
+          case 'stabs': {
+            const hits = (args.hits as number[] | undefined) ?? Array.from({ length: Math.max(1, Math.floor(C / 4)) }, (_, i) => i * 4), burst = Number(args.burst ?? 1);
+            const windows = hits.map(h => [h, Math.min(C, h + burst)] as [number, number]).filter(([a, b]) => b > a);
+            for (let i = 1; i < windows.length; i++) if (windows[i][0] < windows[i - 1][1]) throw new ToolError('Stab windows overlap; space the hits or shorten the burst.');
+            const segments: PathSegment[] = []; let at = 0;
+            windows.forEach(([a, b], i) => { if (a > at) segments.push({ id: `h${i}`, kind: 'hold', startCount: at, endCount: a }); segments.push({ id: `m${i}`, kind: 'line', startCount: a, endCount: b, ...(i < windows.length - 1 ? { to: lerp(from[id], to[id], (i + 1) / windows.length) } : {}) }); at = b; });
+            if (at < C) segments.push({ id: 'set', kind: 'hold', startCount: at, endCount: C });
+            paths[id] = { segments }; break;
+          }
+        }
+      });
+      const { project, notes } = edit(s, `${pattern} timing for ${people.length} performer(s) into ${setLabel(p, index)}`, draft => {
+        const n = Object.keys(holds).length ? placeDots(draft, index, holds) : [];
+        const m = draft.moves[index - 1];
+        for (const [id, path] of Object.entries(paths)) { if (path) m.paths[id] = path; else delete m.paths[id]; }
+        return n;
+      });
+      return { summary: `${pattern} timing on ${Object.keys(paths).length} performer(s) in the move into ${setLabel(project, index)}.`, data: { order: people.map(x => x.label).slice(0, 60), incomingMove: moveReport(project, index, new Set(people.map(x => x.id))), ...(notes.length ? { notes } : {}) } };
+    },
+  },
+  {
+    name: 'path_curve', title: 'Curve individual paths',
+    description: 'Bends performers’ travel into a set: bulge (yards or "3 steps"; positive bows to the left of travel, negative to the right) or via (a point the path passes near, as a smooth cubic). Use to route around a form or to give a move a visual sweep.',
+    inputSchema: S.obj({ session, set: setRef, members: memberSel, bulge: lengthS, via: pointS }, ['session', 'set', 'members']),
+    run(args, ctx) {
+      const s = sessionOf(ctx, args), p = s.project, index = setIndex(p, args.set);
+      if (index === 0) throw new ToolError('Set 1 has no incoming move.');
+      const people = members(s, args.members, 'members', p.sets[index - 1].positions), move = p.moves[index - 1], from = p.sets[index - 1].positions, to = p.sets[index].positions, out: Record<string, PerformerPath> = {}, skipped: string[] = [];
+      for (const person of people) {
+        const a = from[person.id], b = to[person.id];
+        if (dist(a, b) < .05) { skipped.push(person.label); continue; }
+        let path: PerformerPath | undefined;
+        if (args.via !== undefined) {
+          const v = point(p, args.via as PointInput, 'via');
+          // A cubic through v at its midpoint: control points chosen so B(1/2) = v.
+          const k = P((8 * v.x - a.x - b.x) / 6, (8 * v.y - a.y - b.y) / 6);
+          const inside = (q: Point) => q.x >= 0 && q.y >= 0 && q.x <= p.field.width && q.y <= p.field.height;
+          if (inside(k)) path = { segments: [{ id: 'via', kind: 'cubic', startCount: 0, endCount: move.counts, control1: k, control2: k }] };
+        } else path = detourPath(a, b, length((args.bulge ?? '2 steps') as never, 'yards', 'bulge'), move.counts, p.field);
+        if (path) out[person.id] = path; else skipped.push(person.label);
+      }
+      const { project } = edit(s, `Curve ${Object.keys(out).length} path(s) into ${setLabel(p, index)}`, draft => { Object.assign(draft.moves[index - 1].paths, out); });
+      return { summary: `Curved ${Object.keys(out).length} path(s)${skipped.length ? `; skipped ${skipped.length} (holding or handles off the field)` : ''}.`, data: { skipped, incomingMove: moveReport(project, index, new Set(people.map(x => x.id))) } };
+    },
+  },
+  {
+    name: 'directions_set', title: 'Marching directions',
+    description: 'Declares how performers march in a move (forward, backward, sideways/slide) so section/direction stride rules apply and drill_lint checks backward marching. Use direction "clear" to remove.',
+    inputSchema: S.obj({ session, set: setRef, members: memberSel, direction: S.enum(['forward', 'backward', 'sideways', 'clear']) }, ['session', 'set', 'members', 'direction']),
+    run(args, ctx) {
+      const s = sessionOf(ctx, args), index = setIndex(s.project, args.set);
+      if (index === 0) throw new ToolError('Set 1 has no incoming move.');
+      const people = members(s, args.members, 'members', s.project.sets[index - 1].positions), d = String(args.direction);
+      edit(s, `Declare ${d} for ${people.length} performer(s)`, draft => {
+        const m = draft.moves[index - 1], dirs = { ...(m.marchingDirections ?? {}) };
+        for (const x of people) { if (d === 'clear') delete dirs[x.id]; else dirs[x.id] = d as 'forward'; }
+        if (Object.keys(dirs).length) m.marchingDirections = dirs; else delete m.marchingDirections;
+      });
+      return { summary: `${people.length} performer(s) marked ${d}.` };
+    },
+  },
+  {
+    name: 'route_create', title: 'Create a route',
+    description: 'Adds shared route geometry for group movement: kind ellipse/circle {center, radius | radiusX, radiusY, startAngle (where the seam sits, default 90 = front), rotation}, curve {through: [points], closed} (smooth) or polyline {through, closed}. Returns its ID and length.',
+    inputSchema: S.obj({ session, name: S.str(), kind: S.enum(['ellipse', 'circle', 'curve', 'polyline']), center: pointS, radius: lengthS, radiusX: lengthS, radiusY: lengthS, startAngle: { type: ['number', 'string'] }, rotation: S.num(), through: S.arr(pointS), closed: S.bool() }, ['session']),
+    run(args, ctx) {
+      const s = sessionOf(ctx, args), route = routeFromSpec(s.project, args, 'route');
+      const { project } = edit(s, `Create route ${route.name}`, draft => { if ((draft.sharedRoutes ?? []).some(r => r.name.toLowerCase() === route.name.toLowerCase())) throw new ToolError(`A route named ${route.name} exists.`); draft.sharedRoutes = [...(draft.sharedRoutes ?? []), route]; });
+      const L = compileRoute(route).length;
+      return { summary: `Route ${route.name} (${route.id}): ${route.closed ? 'closed' : 'open'}, ${Math.round(L * 100) / 100} yd (${Math.round(L / STEP)} steps).`, data: { id: route.id, name: route.name, closed: route.closed, lengthYards: L, lengthSteps: L / STEP, routes: project.sharedRoutes!.length } };
+    },
+  },
+  {
+    name: 'group_motion', title: 'Group movement',
+    description: 'Moves a group along a shared route for the move into a set: conveyor (everyone rides the route together at fixed intervals; closed routes default to even spacing), follow (follow the leader: each member retraces the leader’s path `delay` counts later) or countermarch (follow with a reverse cue). Phases carry forward automatically from the same group on the same route in the previous move; otherwise members are placed by projecting the leader onto the route. Members not on the route get straight entry connectors (entry counts, computed when omitted) unless prepare is "source" (rewrite the previous set’s dots onto the route). Give speed (yd/count), travel (leader yards), laps (closed routes) or let it default to 1 step per count. Destination dots are written to the set. Reports passing counts and spacing warnings.',
+    inputSchema: S.obj({ session, set: setRef, mode: S.enum(['conveyor', 'follow', 'countermarch']), route: { description: 'Route ID/name, or an inline route spec (as route_create).' }, members: memberSel, speed: S.num('Yards per count along the route.'), travel: lengthS, laps: S.num('Closed routes: laps for the leader.'), direction: { type: 'integer', enum: [1, -1], description: '+1 along the route’s drawn direction, -1 against it.' }, interval: lengthS, delay: S.num('follow/countermarch: counts between successive members (default interval / speed).'), cues: S.arr(S.obj({ count: S.num(), direction: { type: 'integer', enum: [-1, 0, 1] } }, ['count', 'direction']), 'Stop/go/reverse cues on the route clock (0 = when route travel starts).'), reverseAt: S.num('countermarch: route-clock count where the column reverses.'), entry: S.num('Counts of straight connector onto the route.'), exit: S.num('Counts of connector from the route to existing destination dots.'), prepare: S.enum(['connectors', 'source', 'none'], 'When members are not on the route: entry connectors (default), rewrite the previous set onto the route, or fail.'), order: S.enum(['given', 'along-route'], 'Member order: as given (leader first) or by where they stand along the route.'), name: S.str('Group name.'), endpointPolicy: S.enum(['reject', 'hold'], 'Open routes: reject running off the ends (default) or hold at the ends.') }, ['session', 'set', 'mode', 'route', 'members']),
+    run(args, ctx) {
+      const s = sessionOf(ctx, args), p = s.project, index = setIndex(p, args.set);
+      if (index === 0) throw new ToolError('Group movement needs a move: name a set after Set 1.');
+      const moveIndex = index - 1, move = p.moves[moveIndex], mode = String(args.mode) as GroupMotion['mode'];
+      let route = findRoute(p, args.route), newRoute: SharedRoute | undefined;
+      if (!route) {
+        if (typeof args.route === 'string') throw new ToolError(`No route “${args.route}”. Routes: ${(p.sharedRoutes ?? []).map(r => r.name).join(', ') || 'none'}. Create one with route_create or pass a spec.`);
+        route = newRoute = routeFromSpec(p, args.route as Record<string, unknown>, 'route');
+      }
+      const compiled = compileRoute(route), L = compiled.length;
+      let people = members(s, args.members, 'members', p.sets[moveIndex].positions);
+      if (people.length < 2) throw new ToolError('Group movement needs at least two members.');
+      const from = p.sets[moveIndex].positions, warnings: string[] = [], snap: Record<string, Point> = {};
+      const direction = Number(args.direction ?? 1) as 1 | -1;
+      const proj = new Map(people.map(x => [x.id, routeProject(route!, from[x.id])]));
+      if ((args.order ?? (mode === 'conveyor' ? 'along-route' : 'given')) === 'along-route') {
+        // Leader is the member furthest along the travel direction.
+        people = [...people].sort((a, b) => direction * (proj.get(b.id)!.distance - proj.get(a.id)!.distance));
+      }
+      const ids = people.map(x => x.id);
+      // Carry forward: the same members ended the previous move on this route.
+      const prior = moveIndex > 0 ? p.moves[moveIndex - 1].groupMotions?.find(g => g.routeId === route!.id && g.members.length === ids.length && g.members.every(id => ids.includes(id))) : undefined;
+      let phase: number, interval: number, entry = Number(args.entry ?? 0), carried = false, offsetDirection = (-direction) as -1 | 1;
+      const counts = move.counts, exit = Number(args.exit ?? 0);
+      if (prior && !args.entry) {
+        const priorMove = p.moves[moveIndex - 1], priorDuration = priorMove.counts - prior.entryCounts - prior.exitCounts;
+        if (prior.exitCounts === 0) {
+          const ends = prior.members.map((id, r) => [id, memberDistance(prior, r, priorDuration)] as const);
+          if (mode === prior.mode || (mode !== 'conveyor' && prior.mode !== 'conveyor')) {
+            if (mode === 'conveyor' && prior.mode === 'conveyor') { people = prior.members.map(id => people.find(x => x.id === id)!); phase = leaderDistance(prior, priorDuration); interval = prior.interval; offsetDirection = prior.offsetDirection; carried = true; }
+            else if (mode !== 'conveyor') { const leader = ends.reduce((b, e) => direction * (e[1] - b[1]) > 0 ? e : b); people = [...prior.members].sort((a, b) => direction * ((ends.find(e => e[0] === b)![1]) - (ends.find(e => e[0] === a)![1]))).map(id => people.find(x => x.id === id)!); phase = leader[1]; interval = Math.abs(prior.speed * prior.delay) || prior.interval; carried = true; }
+          }
+        }
+      }
+      const speedArg = args.speed !== undefined ? Number(args.speed) : undefined;
+      interval ??= args.interval !== undefined ? length(args.interval as never, 'yards', 'interval') : mode === 'conveyor' && route.closed ? L / people.length : 2 * STEP;
+      const memberIds = people.map(x => x.id);
+      if (!carried) {
+        const leaderProj = proj.get(memberIds[0])!;
+        phase = leaderProj.distance;
+        const onRoute = memberIds.every((id, r) => {
+          const want = mode === 'conveyor' ? phase! + offsetDirection * r * interval! : phase! - direction * r * interval!;
+          return dist(compiled.atDistance(want), from[id]) < 1e-6;
+        });
+        const prepare = String(args.prepare ?? 'connectors');
+        const offsets = memberIds.map((id, r) => dist(compiled.atDistance(mode === 'conveyor' ? phase! + offsetDirection * r * interval! : phase! - direction * r * interval!), from[id]));
+        if (!onRoute && Math.max(...offsets) <= .1 && prepare !== 'none') {
+          // Within a tenth of a yard: snap the previous set's dots onto the route instead of adding connectors.
+          memberIds.forEach((id, r) => { snap[id] = compiled.atDistance(mode === 'conveyor' ? phase! + offsetDirection * r * interval! : phase! - direction * r * interval!); });
+          warnings.push(`Snapped ${memberIds.length} dot(s) in the previous set onto the route (moved at most ${Math.round(Math.max(...offsets) * 1000) / 1000} yd).`);
+        } else if (!onRoute) {
+          if (prepare === 'none') throw new ToolError(`${people.length} members are not standing on ${route.name} at ${Math.round(interval * 100) / 100} yd intervals. Use prepare: "connectors" or "source".`);
+          if (prepare === 'connectors' && !args.entry) {
+            const far = Math.max(...memberIds.map((id, r) => dist(from[id], compiled.atDistance(mode === 'conveyor' ? phase! + offsetDirection * r * interval! : phase! - direction * r * interval!))));
+            entry = Math.max(1, Math.ceil(far / .8));
+            const farthest = memberIds.map((id, r) => ({ id, d: offsets[r] })).sort((a, b) => b.d - a.d).slice(0, 3).map(x => `${p.performers.find(q => q.id === x.id)!.label} ${Math.round(x.d * 10) / 10} yd`).join(', ');
+            if (entry > counts / 2) throw new ToolError(`Getting onto ${route.name} needs about ${entry} counts of a ${counts}-count move (farthest from their route spots: ${farthest}). Place them on the route in the previous set first (form_place shape {type: "route", route: "${route.name}"}), or use prepare: "source".`);
+            warnings.push(`Members join the route with ${entry}-count entry connectors.`);
+          }
+        }
+      }
+      const duration = counts - entry - exit;
+      if (duration <= 0) throw new ToolError('Entry and exit connectors leave no time on the route.');
+      let speed = speedArg ?? (args.travel !== undefined ? length(args.travel as never, 'yards', 'travel') / duration : args.laps !== undefined ? Number(args.laps) * L / duration : STEP);
+      speed = Math.abs(speed);
+      let cues = (args.cues as GroupMotion['cues'] | undefined)?.map(c => ({ count: c.count, direction: (c.direction * direction) as -1 | 0 | 1 })) ?? [{ count: 0, direction }];
+      if (mode === 'countermarch') {
+        const at = Number(args.reverseAt ?? duration / 2);
+        if (!args.cues) cues = [{ count: 0, direction }, { count: at, direction: (-direction) as -1 | 1 }];
+      }
+      if (cues[0].count > 0) cues = [{ count: 0, direction: cues[0].direction === 0 ? direction : cues[0].direction }, ...cues];
+      const delay = mode === 'conveyor' ? 0 : Number(args.delay ?? interval / speed);
+      const history = mode === 'conveyor' ? 0 : (people.length - 1) * delay;
+      if (mode !== 'conveyor' && cues[0].count > -history) cues[0] = { ...cues[0], count: -history };
+      const g: GroupMotion = { id: `${s.project.moves[moveIndex].id}-g${(move.groupMotions?.length ?? 0) + 1}-${Date.now().toString(36)}`.slice(0, 128), name: String(args.name ?? `${mode} ${route.name}`).slice(0, 80), routeId: route.id, mode, members: memberIds, delay, interval: mode === 'conveyor' ? interval : Math.max(.01, interval), offsetDirection, phase: phase!, speed, entryCounts: entry, exitCounts: exit, endpointPolicy: (args.endpointPolicy as 'hold' | 'reject') ?? 'reject', cues };
+      if (cues.some(c => c.direction === 0) && mode !== 'conveyor') warnings.push('Stop cues in follow mode compress spacing: followers keep moving while the leader stops. Use a conveyor if the line should stop together.');
+      if (route.closed && mode === 'conveyor' && people.length * interval > L + 1e-6) throw new ToolError(`${people.length} members at ${Math.round(interval * 100) / 100} yd need ${Math.round(people.length * interval * 10) / 10} yd; ${route.name} is ${Math.round(L * 10) / 10} yd around. Reduce the interval or use a bigger route.`);
+      if (!route.closed && g.endpointPolicy === 'reject') {
+        for (let r = 0; r < people.length; r++) for (let k = 0; k <= 32; k++) {
+          const d = memberDistance(g, r, duration * k / 32);
+          if (d < -1e-6 || d > L + 1e-6) throw new ToolError(`${people[r].label} runs off the ${d < 0 ? 'start' : 'end'} of ${route.name} (${Math.round(d * 10) / 10} yd of ${Math.round(L * 10) / 10}). Reduce travel or delay, move the phase, choose endpointPolicy "hold", or lengthen the route.`);
+        }
+      }
+      // Destination dots: where each member is when route travel ends.
+      const updates: Record<string, Point> = {};
+      memberIds.forEach((id, r) => { if (!exit) updates[id] = compiled.atDistance(memberDistance(g, r, duration)); });
+      const prepared: Record<string, Point> = {};
+      if (!carried && String(args.prepare ?? 'connectors') === 'source' && !entry) memberIds.forEach((id, r) => { prepared[id] = compiled.atDistance(memberDistance(g, r, 0)); });
+      // Passing counts for follow/countermarch: when two members are at the same route distance.
+      const passes: { pair: string; atCount: number }[] = [];
+      if (mode !== 'conveyor') for (let a = 0; a < people.length && passes.length < 20; a++) for (let b = a + 1; b < people.length && passes.length < 20; b++) {
+        let prev = memberDistance(g, a, 0) - memberDistance(g, b, 0);
+        for (let k = 1; k <= 64; k++) { const t = duration * k / 64, d = memberDistance(g, a, t) - memberDistance(g, b, t); if (Math.sign(d) !== Math.sign(prev) && Math.abs(prev) > 1e-9) { passes.push({ pair: `${people[a].label}/${people[b].label}`, atCount: Math.round((entry + t) * 4) / 4 }); break; } prev = d; }
+      }
+      const { project, notes } = edit(s, `${mode} on ${route.name} into ${setLabel(p, index)}`, draft => {
+        if (newRoute) draft.sharedRoutes = [...(draft.sharedRoutes ?? []), newRoute];
+        const n: string[] = [];
+        if (Object.keys(prepared).length) n.push(...placeDots(draft, moveIndex, prepared), `Rewrote ${Object.keys(prepared).length} dot(s) in ${setLabel(draft, moveIndex)} onto the route.`);
+        if (Object.keys(snap).length) n.push(...placeDots(draft, moveIndex, snap, { keepPaths: true }));
+        const m = draft.moves[moveIndex];
+        if (m.groupMotions) { m.groupMotions = m.groupMotions.filter(x => !x.members.some(id => memberIds.includes(id))); if (!m.groupMotions.length) delete m.groupMotions; }
+        n.push(...placeDots(draft, index, updates, { keepPaths: true }));
+        for (const id of memberIds) delete draft.moves[moveIndex].paths[id];
+        const target = draft.moves[moveIndex];
+        target.groupMotions = [...(target.groupMotions ?? []), g];
+        return n;
+      });
+      return { summary: `${mode} of ${people.length} on ${route.name} into ${setLabel(project, index)}: ${Math.round(speed * duration * 100) / 100} yd for the leader at ${Math.round(speed * 1000) / 1000} yd/count${carried ? ' (phase carried forward)' : ''}${entry ? `, ${entry}-count entry` : ''}.`, data: { group: { name: g.name, mode, route: route.name, leader: people[0].label, order: labels(people, 40), phase: g.phase, speed, interval: g.interval, delay, entryCounts: entry, exitCounts: exit, cues: g.cues, carried }, passes, warnings, set: setFacts(project, index), incomingMove: moveReport(project, index, new Set(memberIds)), ...(notes.length ? { notes } : {}) } };
+    },
+  },
+];
+export { generateFormation };

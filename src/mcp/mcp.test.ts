@@ -1,0 +1,310 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { deflateSync } from 'node:zlib';
+import { createServer } from './index';
+import { validateLiveFormations } from '../liveFormations';
+import { parseProject } from '../domain';
+import { closestApproach } from '../authoring/geometry';
+import type { Project } from '../types';
+
+const server = createServer(process.cwd());
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'squidware-mcp-'));
+afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
+type Out = Record<string, any>;
+async function call(name: string, args: Record<string, unknown> = {}): Promise<Out> {
+  const r = await server.call(name, args) as { content: { text: string }[]; structuredContent?: Out; isError?: boolean };
+  if (r.isError) throw new Error(r.content[0].text);
+  return r.structuredContent ?? {};
+}
+async function fails(name: string, args: Record<string, unknown>): Promise<Out> {
+  const r = await server.call(name, args) as { structuredContent: Out; isError?: boolean };
+  expect(r.isError).toBe(true);
+  return r.structuredContent.error;
+}
+const sessionProject = (id: string): Project => (server as unknown as { context: { sessions: { get(id: string): { project: Project } } } }).context.sessions.get(id).project;
+
+describe('protocol', () => {
+  it('initializes, lists tools with schemas and rejects bad arguments as tool errors', async () => {
+    const init = await server.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {} } }) as Out;
+    expect(init.result.protocolVersion).toBe('2025-03-26');
+    expect(init.result.capabilities.tools).toBeTruthy();
+    const list = await server.handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) as Out;
+    const names = list.result.tools.map((t: Out) => t.name);
+    for (const name of ['project_open', 'project_create', 'project_validate', 'project_save', 'project_summary', 'timing_import', 'music_cues', 'anchors_fit', 'cast_create', 'cast_roles', 'groups_set', 'form_place', 'form_preview', 'move_transform', 'move_schedule', 'route_create', 'group_motion', 'analysis_run', 'analysis_explain', 'analysis_budget', 'repair_suggest', 'repair_apply', 'render_set', 'render_contact_sheet', 'render_move', 'query_positions', 'query_nearest', 'query_spacing', 'query_clearance', 'query_free_space', 'drill_lint', 'project_patch', 'project_diff', 'history_list', 'history_undo', 'audio_attach', 'package_build', 'audio_detect_beats', 'audio_check_alignment']) expect(names).toContain(name);
+    for (const t of list.result.tools) expect(t.inputSchema.type).toBe('object');
+    const bad = await fails('project_open', { file: 'x' });
+    expect(bad.message).toMatch(/path is required/);
+    const unknown = await server.handle({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'nope', arguments: {} } }) as Out;
+    expect(unknown.error.code).toBe(-32602);
+    const resources = await server.handle({ jsonrpc: '2.0', id: 4, method: 'resources/read', params: { uri: 'squidware://limits' } }) as Out;
+    expect(JSON.parse(resources.result.contents[0].text).project.performers).toBe(500);
+  });
+});
+
+describe('project I/O', () => {
+  it('round-trips the Tether demo byte for byte', async () => {
+    const opened = await call('project_open', { path: 'examples/tether-space-show.squid' });
+    expect(opened.performers).toBe(165);
+    const out = path.join(tmp, 'tether.squid');
+    await call('project_save', { session: opened.session, path: out });
+    expect(fs.readFileSync(out).equals(fs.readFileSync('examples/tether-space-show.squid'))).toBe(true);
+    const refused = await fails('project_save', { session: opened.session, path: out });
+    expect(refused.message).toMatch(/overwrite/);
+  });
+  it('reports validation errors as {path, message}', async () => {
+    const bad = JSON.parse(fs.readFileSync('src/fixtures/schema-v2.squid', 'utf8'));
+    bad.moves[0].counts = 0;
+    const file = path.join(tmp, 'bad.squid'); fs.writeFileSync(file, JSON.stringify(bad));
+    const result = await call('project_validate', { path: file });
+    expect(result.valid).toBe(false);
+    expect(result.errors[0].path).toBe('moves[0].counts');
+    expect(result.errors[0].message).toMatch(/integer from 1/);
+    const live = JSON.parse(fs.readFileSync('src/fixtures/schema-v2.squid', 'utf8'));
+    live.schemaVersion = 7; live.sets[1].liveFormations = [{ id: 'x', name: 'X', kind: 'line', options: { center: { x: 50, y: 20 }, width: 10, height: 0, rotation: 0, columns: 1, assignment: 'position' }, slotCount: 2, members: [{ performerId: Object.keys(live.sets[1].positions)[0], slot: 0 }, { performerId: Object.keys(live.sets[1].positions)[1], slot: 1 }] }];
+    fs.writeFileSync(file, JSON.stringify(live));
+    const located = await call('project_validate', { path: file });
+    expect(located.errors[0].path).toBe('sets[1].liveFormations');
+  });
+});
+
+describe('cast and timing', () => {
+  it('creates the Tether cast from the World Class preset with unique short labels', async () => {
+    const s = await call('project_create', { title: 'Preset', preset: 'dci-world-class-165' });
+    const counts = Object.fromEntries((s.sections as Out[]).map(x => [x.name, x.count]));
+    expect(counts).toMatchObject({ Sopranos: 24, Mellophones: 16, Trombones: 8, Baritones: 8, Euphoniums: 12, Tubas: 16, Snares: 10, Tenors: 5, 'Bass drums': 5, Cymbals: 4, 'Front ensemble': 13, 'Guard · flags': 24, 'Guard · rifles': 12, 'Guard · sabres': 8 });
+    const p = sessionProject(s.session), labels = p.performers.map(x => x.label);
+    expect(new Set(labels).size).toBe(165);
+    expect(labels.every(l => l.length <= 32)).toBe(true);
+    expect(s.roles).toMatchObject({ S1: 'soloist', TB1: 'soloist' });
+  });
+  it('reproduces the demo’s tempo map, holds, score map and anchors from the Squidwriter timing', async () => {
+    const tether = parseProject(fs.readFileSync('examples/tether-space-show.squid', 'utf8'));
+    const s = await call('project_open', { path: 'examples/tether-space-show.squid' });
+    await call('timing_import', { session: s.session, source: { kind: 'squidwriter', path: 'scripts/demo-show/space-show-timing.json' } });
+    const fit = await call('anchors_fit', { session: s.session, tolerance: .001, extraCounts: tether.audioAnchors!.map(a => a.count) });
+    const p = sessionProject(s.session);
+    expect(p.tempoMap).toEqual(tether.tempoMap);
+    expect(p.score).toEqual(tether.score);
+    expect(p.meter).toEqual(tether.meter);
+    expect(p.audioAnchors).toEqual(tether.audioAnchors);
+    expect(fit.worstAfterMs).toBeLessThan(1);
+    const info = await call('count_info', { session: s.session, measure: 9 });
+    expect(info.count).toBe(32);
+    const cues = await call('music_cues', { session: s.session, to: 200 });
+    expect(cues.cues.some((c: Out) => c.kind === 'fermata' && c.count === 178)).toBe(true);
+  });
+  it('imports sections, MusicXML and MIDI, and rejects music beyond the limits', async () => {
+    const s = await call('project_create', { title: 'Timing', preset: 'small-band-40' });
+    const t = await call('timing_import', { session: s.session, source: { kind: 'sections', sections: [{ label: 'A', measures: 4, meter: '4/4', tempo: 120 }, { label: 'B', measures: 2, meter: '7/8', tempo: 300, endTempo: 240 }, { fermata: 3 }, { label: 'C', measures: 2, meter: '6/8', tempo: 132, tempoUnit: 'dotted-quarter' }] } });
+    expect(t.counts).toBe(16 + 14 + 12);
+    expect(t.meterChanges.map((m: Out) => m.meter)).toEqual(['7/8', '6/8']);
+    await call('set_add', { session: s.session, arriveAt: { mark: 'C' } });
+    expect(sessionProject(s.session).tempoMap!.holds).toEqual([]);
+    await call('set_add', { session: s.session, counts: 4 });
+    const p = sessionProject(s.session);
+    expect(p.tempoMap!.holds).toEqual([{ count: 30, seconds: 3 }]);
+    expect(p.moves[0].counts).toBe(30);
+    const xml = `<?xml version="1.0"?><score-partwise><part id="P1"><measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes><direction><direction-type><rehearsal>A</rehearsal></direction-type><sound tempo="96"/></direction><note><duration>4</duration></note></measure><measure number="2"><note><duration>4</duration><notations><fermata/></notations></note></measure><measure number="3"><attributes><time><beats>3</beats><beat-type>4</beat-type></time></attributes><direction><direction-type><words>rit.</words></direction-type></direction><note><duration>3</duration></note></measure><measure number="4"><direction><sound tempo="72"/></direction><note><duration>3</duration></note></measure></part></score-partwise>`;
+    const s2 = await call('project_create', { title: 'XML' });
+    const x = await call('timing_import', { session: s2.session, source: { kind: 'musicxml', data: xml } });
+    expect(x.counts).toBe(14);
+    expect(x.holds).toEqual([{ count: 4, seconds: 2.5 }]);
+    expect(x.meterChanges).toEqual([{ count: 8, meter: '3/4' }]);
+    expect(x.marks[0]).toEqual({ count: 0, label: 'A' });
+    const midiPath = path.join(tmp, 'tempo.mid');
+    fs.writeFileSync(midiPath, midiFile());
+    const s3 = await call('project_create', { title: 'MIDI' });
+    const m = await call('timing_import', { session: s3.session, source: { kind: 'midi', path: midiPath } });
+    expect(m.counts).toBe(16);
+    expect(m.marks[0].label).toBe('Intro');
+    const huge = await fails('timing_import', { session: s3.session, source: { kind: 'sections', sections: Array.from({ length: 300 }, (_, i) => ({ label: `S${i}`, measures: 1, tempo: 100 + (i % 2) * 10 })) } });
+    expect(huge.message).toMatch(/at most 256/);
+  });
+});
+
+function midiFile(): Buffer {
+  const vlq = (n: number) => { const out = [n & 0x7f]; while ((n >>= 7)) out.unshift((n & 0x7f) | 0x80); return out; };
+  const events = [...vlq(0), 0xff, 0x51, 3, 0x07, 0xa1, 0x20, ...vlq(0), 0xff, 0x58, 4, 4, 2, 24, 8, ...vlq(0), 0xff, 0x06, 5, ...Buffer.from('Intro'), ...vlq(0), 0x90, 60, 100, ...vlq(480 * 16), 0x80, 60, 0, ...vlq(0), 0xff, 0x2f, 0];
+  const header = Buffer.from([0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xe0]);
+  const track = Buffer.concat([Buffer.from('MTrk'), Buffer.from([0, 0, 0, events.length]), Buffer.from(events)]);
+  return Buffer.concat([header, track]);
+}
+
+describe('forms and transitions', () => {
+  it('places unions of curves, arcs and circles as valid live formations with joint minimum travel', async () => {
+    const s = await call('project_create', { title: 'Forms', preset: 'dci-world-class-165' });
+    await call('set_add', { session: s.session, counts: 24 });
+    const placed = await call('form_place', { session: s.session, set: 2, placements: [
+      { members: ['Sopranos', 'Mellophones'], shape: { type: 'union', parts: [{ type: 'curve', points: ['S1 4 inside 25, 4 behind FH', 'S1 on the 40, 8 behind FH', 'S1 2 inside 45, 4 behind FH'] }, { type: 'curve', points: ['S2 2 inside 45, 4 behind FH', 'S2 on the 40, 8 behind FH', 'S2 4 inside 25, 4 behind FH'] }] } },
+      { members: ['Trombones', 'Baritones', 'Euphoniums', 'Tubas'], shape: { type: 'union', parts: [{ type: 'arc', center: '50, 4 behind BH', radius: 8, startAngle: 200, endAngle: 340 }, { type: 'arc', center: '50, 4 behind BH', radius: 11, startAngle: 200, endAngle: 340 }, { type: 'arc', center: '50, 4 behind BH', radius: 14, startAngle: 200, endAngle: 340 }] }, assign: 'section-runs' },
+      { members: 'Guard · flags', shape: { type: 'union', parts: [{ type: 'circle', center: 'S1 on the 20, on BH', radius: 4 }, { type: 'circle', center: 'S2 on the 20, on BH', radius: 4 }] } },
+    ] });
+    expect(placed.placements[0].liveFormations).toHaveLength(2);
+    expect(placed.placements[1].liveFormations).toHaveLength(3);
+    expect(placed.placements[2].liveFormations).toHaveLength(2);
+    const p = sessionProject(s.session);
+    expect(validateLiveFormations(p.sets[1].liveFormations, p.sets[1].positions, p.field, p.performers, p.sections.map(x => x.id))).toHaveLength(7);
+    // Within each min-travel group, straight simultaneous paths never meet.
+    const brass = p.performers.filter(x => ['sec-sop', 'sec-mel'].includes(x.sectionId)).map(x => x.id);
+    for (let a = 0; a < brass.length; a++) for (let b = a + 1; b < brass.length; b++) expect(closestApproach(p.sets[0].positions[brass[a]], p.sets[1].positions[brass[a]], p.sets[0].positions[brass[b]], p.sets[1].positions[brass[b]]).distance).toBeGreaterThan(.5);
+    const preview = await call('form_preview', { session: s.session, set: 2, placements: [{ members: 'Snares', shape: { type: 'line', center: '50, 6 behind FH', interval: '2 steps' } }] });
+    expect(preview.placements[0].intervalSteps.mean).toBeCloseTo(2, 1);
+    expect(sessionProject(s.session).sets[1].positions).toEqual(p.sets[1].positions);
+    const off = await fails('form_place', { session: s.session, set: 2, placements: [{ members: 'Tubas', shape: { type: 'line', center: 'S1 on the 5, on FH', interval: '4 steps' } }] });
+    expect(off.message).toMatch(/off the field/);
+  });
+  it('rotates on arcs, ripples, and carries a conveyor across moves without manual phase', async () => {
+    const s = await call('project_create', { title: 'Motion', preset: 'small-band-40' });
+    await call('set_add', { session: s.session, counts: 16 });
+    await call('form_place', { session: s.session, set: 2, placements: [{ members: 'Trumpets, Mellophones', shape: { type: 'line', center: '50, 4 behind FH', interval: '2 steps' }, assign: 'by-label' }] });
+    await call('set_add', { session: s.session, counts: 16 });
+    const turned = await call('move_transform', { session: s.session, set: 3, members: 'Trumpets, Mellophones', op: 'rotate', pivot: 'TP1', degrees: 90 });
+    expect(turned.pivot.x).toBeGreaterThan(0);
+    let p = sessionProject(s.session);
+    expect(Object.keys(p.moves[1].paths)).toHaveLength(7);
+    expect(p.sets[2].liveFormations?.[0].options.rotation).toBeCloseTo(90);
+    await call('move_schedule', { session: s.session, set: 3, members: 'Trumpets', pattern: 'ripple', counts: 1, order: 'by-label' });
+    p = sessionProject(s.session);
+    // TP1 is the pivot and does not travel, so the ripple starts with TP2 and TP3 leaves one count later.
+    expect(p.moves[1].paths[p.performers.find(x => x.label === 'TP3')!.id].segments[0]).toMatchObject({ kind: 'hold', endCount: 1 });
+    await call('route_create', { session: s.session, name: 'Orbit', kind: 'circle', center: '50, 8 behind FH', radius: 8 });
+    const tooFar = await fails('group_motion', { session: s.session, set: 3, mode: 'conveyor', route: 'Orbit', members: 'Low brass', speed: .5 });
+    expect(tooFar.message).toMatch(/type: "route"/);
+    await call('form_place', { session: s.session, set: 3, placements: [{ members: 'Low brass', shape: { type: 'route', route: 'Orbit' } }] });
+    await call('set_add', { session: s.session, counts: 16 });
+    const first = await call('group_motion', { session: s.session, set: 4, mode: 'conveyor', route: 'Orbit', members: 'Low brass', speed: .5 });
+    expect(first.group.entryCounts).toBe(0);
+    await call('set_add', { session: s.session, counts: 16 });
+    const second = await call('group_motion', { session: s.session, set: 5, mode: 'conveyor', route: 'Orbit', members: 'Low brass', speed: .5 });
+    expect(second.group.carried).toBe(true);
+    expect(second.group.entryCounts).toBe(0);
+    await call('set_add', { session: s.session, counts: 16 });
+    const third = await call('group_motion', { session: s.session, set: 6, mode: 'conveyor', route: 'Orbit', members: 'Low brass', speed: .5, cues: [{ count: 0, direction: 1 }, { count: 4, direction: 0 }, { count: 8, direction: 1 }] });
+    expect(third.group.carried).toBe(true);
+    const follow = await fails('group_motion', { session: s.session, set: 6, mode: 'follow', route: { kind: 'curve', through: ['S1 on the 10, on FH', 'S1 on the 20, on BH'] }, members: 'Flutes', speed: 2, prepare: 'none' });
+    expect(follow.message).toMatch(/not standing on/);
+  });
+});
+
+describe('analysis, repair, lint and queries', () => {
+  it('returns the demo’s explained teaching finding as structured data', async () => {
+    const s = await call('project_open', { path: 'examples/tether-space-show.squid' });
+    const a = await call('analysis_run', { session: s.session, sets: [41] });
+    expect(a.total).toBe(1);
+    const f = a.findings[0];
+    expect(f.performers.sort()).toEqual(['R11', 'R12']);
+    expect(f.distanceYards).toBeLessThan(1);
+    expect(f.atCount).toBeGreaterThan(0);
+    expect(f.measure).toBeGreaterThan(0);
+    const e = await call('analysis_explain', { session: s.session, finding: f.id });
+    expect(e.track.length).toBeGreaterThan(4);
+    expect(e.travel[0].travel).toMatch(/group movement/);
+  });
+  it('suggests validated repairs that remove a collision', async () => {
+    const s = await call('project_create', { title: 'Repair', sections: [{ name: 'Trumpets', count: 2, label: 'T', kind: 'brass' }] });
+    await call('dots_set', { session: s.session, set: 1, dots: { T1: 'S1 on the 40, on FH', T2: 'S1 on the 45, 4 behind FH' } });
+    await call('set_add', { session: s.session, counts: 16 });
+    await call('dots_set', { session: s.session, set: 2, dots: { T1: 'S1 on the 45, 4 behind FH', T2: 'S1 on the 40, on FH' } });
+    const before = await call('analysis_run', { session: s.session });
+    expect(before.total).toBeGreaterThan(0);
+    const r = await call('repair_suggest', { session: s.session, set: 2 });
+    expect(r.suggestions.length).toBeGreaterThan(0);
+    expect(r.suggestions[0].findingsAfter).toBeLessThan(r.suggestions[0].findingsBefore);
+    await call('repair_apply', { session: s.session, suggestion: r.suggestions[0].id });
+    const after = await call('analysis_run', { session: s.session });
+    expect(after.total).toBeLessThan(before.total);
+    const history = await call('history_list', { session: s.session });
+    expect(history.undo[0].label).toMatch(/^Repair/);
+  });
+  it('lints the demo cleanly once its documented exceptions apply', async () => {
+    const s = await call('project_open', { path: 'examples/tether-space-show.squid' });
+    const exceptions = JSON.parse(fs.readFileSync('examples/tether-lint-exceptions.json', 'utf8')).exceptions;
+    const l = await call('drill_lint', { session: s.session, profile: 'dci-world-class', exceptions });
+    expect(l.warnings.filter((w: Out) => w.severity === 'warning')).toEqual([]);
+    expect(l.documentedExceptions.length).toBeGreaterThan(0);
+  });
+  it('answers spatial questions at counts between sets', async () => {
+    const s = await call('project_open', { path: 'examples/tether-space-show.squid' });
+    const at = await call('query_positions', { session: s.session, count: 100.5, members: 'R1' });
+    expect(at.positions[0].drill).toMatch(/Side|On the/);
+    const near = await call('query_nearest', { session: s.session, set: 10, performer: 'S2', k: 3 });
+    expect(near.nearest).toHaveLength(3);
+    const lane = await call('query_clearance', { session: s.session, set: 1, region: { type: 'front-sideline', width: 2 } });
+    expect(lane.inside.length).toBeGreaterThanOrEqual(13);
+    const free = await call('query_free_space', { session: s.session, set: 1 });
+    expect(free.openAreas.length).toBeGreaterThan(0);
+  });
+});
+
+describe('render, patch, diff and audio', () => {
+  it('renders deterministic PNGs', async () => {
+    const s = await call('project_open', { path: 'examples/tether-space-show.squid' });
+    const a = await server.call('render_set', { session: s.session, set: 12, width: 640 }) as Out, b = await server.call('render_set', { session: s.session, set: 12, width: 640 }) as Out;
+    expect(a.content[1].data).toBe(b.content[1].data);
+    expect(Buffer.from(a.content[1].data, 'base64').subarray(1, 4).toString()).toBe('PNG');
+    const gif = path.join(tmp, 'move.gif');
+    await call('render_move', { session: s.session, set: 12, format: 'gif', frames: 6, width: 400, out: gif });
+    expect(fs.readFileSync(gif).subarray(0, 6).toString()).toBe('GIF89a');
+  });
+  it('applies atomic patches with inverses, refuses invalid ones and diffs stably', async () => {
+    const s = await call('project_open', { path: 'examples/tether-space-show.squid' });
+    const before = structuredClone(sessionProject(s.session));
+    const bad = await fails('project_patch', { session: s.session, operations: [{ op: 'replace', path: '/sets/3/name', value: 'Renamed' }, { op: 'replace', path: '/moves/2/counts', value: 0 }] });
+    expect(bad.details.errors.some((e: Out) => e.path === 'moves[2].counts')).toBe(true);
+    expect(sessionProject(s.session)).toEqual(before);
+    const ok = await call('project_patch', { session: s.session, operations: [{ op: 'replace', path: '/sets/3/name', value: 'Renamed' }, { op: 'replace', path: '/sets/3/positions/sop-01', value: { x: 40, y: 30 } }] });
+    const diff = await call('project_diff', { session: s.session, against: { path: 'examples/tether-space-show.squid' } });
+    expect(diff.sets.renamed[0]).toMatch(/Renamed/);
+    expect(diff.sets.moved[0].performers).toEqual(['S1']);
+    expect(diff.markdown).toMatch(/Renamed/);
+    await call('project_patch', { session: s.session, operations: ok.inverse });
+    expect(sessionProject(s.session)).toEqual(before);
+    await call('history_undo', { session: s.session, steps: 2 });
+    expect(sessionProject(s.session)).toEqual(before);
+  });
+  it('detects beats in a click track and builds a package that decodes', async () => {
+    const rate = 22050, seconds = 12, samples = new Int16Array(rate * seconds);
+    for (let beat = 0; beat < seconds * 2; beat++) { const at = Math.round((0.5 + beat * .5) * rate); for (let i = 0; i < 400; i++) samples[at + i] = Math.round(Math.sin(i / 3) * 20000 * Math.exp(-i / 120)); }
+    const wav = Buffer.alloc(44 + samples.byteLength);
+    wav.write('RIFF', 0); wav.writeUInt32LE(36 + samples.byteLength, 4); wav.write('WAVE', 8); wav.write('fmt ', 12); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(samples.byteLength, 40);
+    Buffer.from(samples.buffer).copy(wav, 44);
+    const file = path.join(tmp, 'click.wav'); fs.writeFileSync(file, wav);
+    const beats = await call('audio_detect_beats', { path: file });
+    expect(beats.bpm).toBeGreaterThan(116); expect(beats.bpm).toBeLessThan(124);
+    expect(beats.beats.length).toBeGreaterThan(18);
+    const s = await call('project_create', { title: 'Audio', preset: 'small-band-40', tempo: 120 });
+    await call('set_add', { session: s.session, counts: 8 });
+    await call('audio_attach', { session: s.session, path: file, offsetSeconds: .5 });
+    const check = await call('audio_check_alignment', { session: s.session });
+    expect(Math.abs(check.worst.driftMs)).toBeLessThan(40);
+    const pack = path.join(tmp, 'show.squidpack');
+    const built = await call('package_build', { session: s.session, out: pack });
+    expect(built.audio.mode).toBe('bundle');
+    expect(fs.existsSync(pack)).toBe(true);
+    void deflateSync;
+  });
+});
+
+describe('stdio transport', () => {
+  it('serves initialize, tools/list and a tool call over stdio through the launcher', async () => {
+    const { spawn } = await import('node:child_process');
+    const child = spawn(process.execPath, ['scripts/squidware-mcp.mjs'], { stdio: ['pipe', 'pipe', 'inherit'] });
+    const replies: Out[] = [];
+    let buffer = '';
+    child.stdout.on('data', chunk => { buffer += chunk; let i; while ((i = buffer.indexOf('\n')) >= 0) { replies.push(JSON.parse(buffer.slice(0, i))); buffer = buffer.slice(i + 1); } });
+    const send = (m: Out) => child.stdin.write(`${JSON.stringify(m)}\n`);
+    send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } });
+    send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'project_create', arguments: { title: 'Stdio', preset: 'small-band-40' } } });
+    send('not json' as unknown as Out);
+    await new Promise<void>((resolve, reject) => { const t = setTimeout(() => reject(new Error(`timed out with ${replies.length} replies`)), 60000); const check = setInterval(() => { if (replies.length >= 4) { clearInterval(check); clearTimeout(t); resolve(); } }, 20); });
+    child.stdin.end();
+    expect(replies.find(r => r.id === 1)!.result.serverInfo.name).toBe('squidware-mcp');
+    expect(replies.find(r => r.id === 2)!.result.tools.length).toBeGreaterThan(40);
+    expect(replies.find(r => r.id === 3)!.result.structuredContent.performers).toBe(40);
+    expect(replies.some(r => r.error?.code === -32700 || r.error?.code === -32600)).toBe(true);
+  }, 90000);
+});

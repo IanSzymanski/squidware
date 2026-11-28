@@ -1,0 +1,280 @@
+// The app's own show-wide analysis as data, explanations, and repair suggestions that are validated before they are offered.
+import { TransitionAnalyzer } from '../../analysis/engine';
+import { transitionInput, type AnalysisInput } from '../../analysis/input';
+import { resolveAnalysisRules } from '../../analysis/rules';
+import { effectiveMove } from '../../groupMotion';
+import { sampleMovement } from '../../movementPaths';
+import { setStartCount, validateProject } from '../../domain';
+import { minTravelAssignment } from '../../authoring/assignment';
+import { detourPath, earlyPath, latePath } from '../../authoring/paths';
+import { dist } from '../../authoring/geometry';
+import { S } from '../schema';
+import { ToolError, type Tool } from '../server';
+import { measureOf, sessionOf, setFacts, byLabel, type Context } from '../context';
+import { setIndex, setLabel, steps } from '../resolve';
+import { sectionStrides, moveConflicts, strideText } from '../metrics';
+import { diffMarkdown, diffProjects } from '../patch';
+import { detachMoved, type FindingRecord, type Session } from '../session';
+import type { Point, Project, TransitionIssue } from '../../types';
+
+const session = S.str('Session ID.');
+const yieldNow = () => Promise.resolve();
+let epoch = 1000;
+
+export interface MoveResult { moveIndex: number; issues: TransitionIssue[]; elapsedMs: number; error?: string; pairs?: number }
+export async function analyzeMove(project: Project, index: number, analyzer = new TransitionAnalyzer(), only?: Set<string>): Promise<MoveResult> {
+  const started = performance.now();
+  try {
+    let input = transitionInput(project, index, ++epoch);
+    if (!input) return { moveIndex: index - 1, issues: [], elapsedMs: 0 };
+    if (only) input = { ...input, tracks: input.tracks.filter(t => only.has(t.id)), projectKey: `${input.projectKey}:subset` } as AnalysisInput;
+    const result = await analyzer.analyze(input, () => false, yieldNow);
+    return { moveIndex: index - 1, issues: result?.issues ?? [], elapsedMs: performance.now() - started, pairs: result?.stats.exactPairs };
+  } catch (e) { return { moveIndex: index - 1, issues: [], elapsedMs: performance.now() - started, error: (e as Error).message }; }
+}
+
+/** Positions of two performers near a count, for measuring and explaining a finding. */
+function pairTrack(project: Project, moveIndex: number, ids: string[], center: number, span: number, n: number) {
+  const move = effectiveMove(project, moveIndex), from = project.sets[moveIndex].positions, to = project.sets[moveIndex + 1].positions;
+  const lo = Math.max(0, center - span), hi = Math.min(move.counts, center + span);
+  return Array.from({ length: n + 1 }, (_, k) => {
+    const t = lo + (hi - lo) * k / n;
+    return { local: t, at: Object.fromEntries(ids.map(id => [id, sampleMovement(from[id], to[id], move.paths[id], t, move.counts, move.transition)])) as Record<string, Point> };
+  });
+}
+function measure(project: Project, moveIndex: number, issue: TransitionIssue) {
+  const start = setStartCount(project, moveIndex), counts = project.moves[moveIndex].counts;
+  const local = Math.max(0, Math.min(counts, (issue.atCount ?? start + counts / 2) - start));
+  if (issue.type === 'collision' && issue.performerIds.length === 2) {
+    const [a, b] = issue.performerIds;
+    let best = { d: Infinity, t: local };
+    for (const pass of [{ c: local, s: Math.max(1, counts / 8), n: 64 }]) for (const x of pairTrack(project, moveIndex, [a, b], pass.c, pass.s, pass.n)) { const d = dist(x.at[a], x.at[b]); if (d < best.d) best = { d, t: x.local }; }
+    for (const x of pairTrack(project, moveIndex, [a, b], best.t, counts / 64 + .05, 32)) { const d = dist(x.at[a], x.at[b]); if (d < best.d) best = { d, t: x.local }; }
+    return { distance: best.d, local: best.t };
+  }
+  if (issue.type === 'stride' && issue.performerIds.length === 1) {
+    const id = issue.performerIds[0], n = Math.max(32, counts * 16), track = pairTrack(project, moveIndex, [id], counts / 2, counts / 2, n);
+    let peak = 0, at = local;
+    for (let k = 1; k < track.length; k++) { const v = dist(track[k].at[id], track[k - 1].at[id]) / (track[k].local - track[k - 1].local); if (v > peak) { peak = v; at = (track[k].local + track[k - 1].local) / 2; } }
+    return { stride: Math.max(peak, issue.measurement?.lower ?? 0), local: at };
+  }
+  return { local };
+}
+
+export function findingRecord(project: Project, moveIndex: number, issue: TransitionIssue, n: number): FindingRecord {
+  const label = byLabel(project), m = measure(project, moveIndex, issue), start = setStartCount(project, moveIndex);
+  const people = issue.performerIds.map(id => project.performers.find(p => p.id === id)!).filter(Boolean);
+  const rules = people.map(p => resolveAnalysisRules(project, moveIndex, p));
+  const sections = [...new Set(people.map(p => project.sections.find(s => s.id === p.sectionId)?.name))];
+  const at = start + m.local, pos = measureOf(project, at);
+  const data: Record<string, unknown> = {
+    id: `F${moveIndex + 2}.${n}`, type: issue.type, severity: issue.severity, certainty: issue.certainty ?? 'confirmed',
+    move: { fromSet: moveIndex + 1, toSet: moveIndex + 2, name: project.sets[moveIndex + 1].name, counts: project.moves[moveIndex].counts },
+    performers: issue.performerIds.map(label), sections, atCount: Math.round(at * 100) / 100, localCount: Math.round(m.local * 100) / 100,
+    ...(pos ? { measure: pos.measure, beat: Math.round(pos.beat * 100) / 100 } : {}),
+    ...(m.distance !== undefined ? { distanceYards: Math.round(m.distance * 1000) / 1000, distanceSteps: steps(m.distance), minimumYards: Math.max(...rules.map(r => r.minimumSpacing)) } : {}),
+    ...(m.stride !== undefined ? { strideYardsPerCount: Math.round(m.stride * 1000) / 1000, stepSize: strideText(m.stride), maximumYardsPerCount: rules[0].maximumStride, allowedStepSize: strideText(rules[0].maximumStride) } : {}),
+    ...(issue.countRange ? { countRange: issue.countRange.map(c => Math.round(c * 100) / 100) } : {}),
+    ...(issue.propIds?.length ? { props: issue.propIds } : {}),
+    rule: rules.map(r => r.context).filter(Boolean).join('; ') || 'production defaults',
+    message: issue.message,
+  };
+  return { id: data.id as string, moveIndex, issue, data };
+}
+
+async function runAnalysis(s: Session, which: number[]) {
+  const analyzer = new TransitionAnalyzer(), results: MoveResult[] = [];
+  for (const i of which) results.push(await analyzeMove(s.project, i, analyzer));
+  s.findings.clear();
+  const findings: FindingRecord[] = [];
+  for (const r of results) r.issues.forEach((issue, k) => { const f = findingRecord(s.project, r.moveIndex, issue, k + 1); s.findings.set(f.id, f); findings.push(f); });
+  return { results, findings };
+}
+const moveList = (project: Project, input: unknown): number[] => {
+  if (input === undefined || input === 'all') return project.sets.map((_, i) => i).filter(i => i > 0 || !!project.stagingObjects?.length && !!project.clearanceRules);
+  const list = Array.isArray(input) ? input : [input];
+  return list.map(v => setIndex(project, v)).filter(i => i > 0);
+};
+
+/** Neighbourhood of a finding: performers whose travel passes near the pair’s travel. */
+function neighbourhood(project: Project, moveIndex: number, ids: string[], radius = 5): Set<string> {
+  const from = project.sets[moveIndex].positions, to = project.sets[moveIndex + 1].positions;
+  const box = ids.reduce((b, id) => ({ x0: Math.min(b.x0, from[id].x, to[id].x), x1: Math.max(b.x1, from[id].x, to[id].x), y0: Math.min(b.y0, from[id].y, to[id].y), y1: Math.max(b.y1, from[id].y, to[id].y) }), { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity });
+  return new Set(project.performers.filter(p => { const a = from[p.id], b = to[p.id]; return Math.max(a.x, b.x) >= box.x0 - radius && Math.min(a.x, b.x) <= box.x1 + radius && Math.max(a.y, b.y) >= box.y0 - radius && Math.min(a.y, b.y) <= box.y1 + radius; }).map(p => p.id));
+}
+const score = (issues: TransitionIssue[]) => issues.reduce((n, i) => n + (i.severity === 'danger' ? 3 : 1), 0);
+
+export const analysisTools: Tool<Context>[] = [
+  {
+    name: 'analysis_run', title: 'Analyze moves',
+    description: 'Runs Squidware’s show-wide spacing and stride analysis (the same engine as the Problems panel, including curves, holds and group movement) for every move or chosen destination sets. Findings come back as data: id, type (collision/stride/clearance), severity, performers, sections, show count, count within the move, measure, measured distance (yards and steps) or peak step size, and the rule that applied. Also per-move largest step size per section and closest approach. Use analysis_explain for detail and repair_suggest for fixes.',
+    inputSchema: S.obj({ session, sets: { description: 'Destination sets of the moves to check: "all" (default), a number/name, or a list.' }, limit: S.int('Most findings to return (default 200).') }, ['session']),
+    annotations: { readOnlyHint: true },
+    async run(args, ctx) {
+      const s = sessionOf(ctx, args), which = moveList(s.project, args.sets);
+      const { results, findings } = await runAnalysis(s, which);
+      const errors = results.filter(r => r.error).map(r => ({ set: r.moveIndex + 2, error: r.error }));
+      const moves = results.filter(r => r.moveIndex >= 0).map(r => {
+        const close = moveConflicts(s.project, r.moveIndex, 4, 3)[0], label = byLabel(s.project);
+        return { set: r.moveIndex + 2, name: s.project.sets[r.moveIndex + 1].name, findings: r.issues.length, ...(r.error ? { error: r.error } : {}), closestApproach: close ? { pair: `${label(close.a)}/${label(close.b)}`, yards: Math.round(close.distance * 100) / 100, atLocalCount: Math.round(close.at * 4) / 4 } : undefined, largestStepBySection: sectionStrides(s.project, r.moveIndex).map(x => `${x.section} ${x.peakStepSize}`) };
+      });
+      const limit = Number(args.limit ?? 200), counts = { collision: 0, stride: 0, clearance: 0, danger: 0, warning: 0 };
+      for (const f of findings) { counts[f.issue.type]++; counts[f.issue.severity]++; }
+      return { summary: `${findings.length} finding(s) in ${which.length} move(s)${errors.length ? `, ${errors.length} move(s) could not be checked` : ''}: ${counts.collision} spacing, ${counts.stride} step-size, ${counts.clearance} clearance (${counts.danger} danger).`, data: { findings: findings.slice(0, limit).map(f => f.data), total: findings.length, counts, errors, moves } };
+    },
+  },
+  {
+    name: 'analysis_explain', title: 'Explain a finding',
+    description: 'Detail for one finding from the last analysis_run: both performers’ positions sampled around the flagged count with their distance, how each travels (straight, curved, timed, group movement), the rule that applied (section and direction overrides) and the repair strategies likely to help.',
+    inputSchema: S.obj({ session, finding: S.str('Finding ID such as F12.1.') }, ['session', 'finding']),
+    annotations: { readOnlyHint: true },
+    run(args, ctx) {
+      const s = sessionOf(ctx, args), f = s.findings.get(String(args.finding));
+      if (!f) throw new ToolError(`No finding ${args.finding} in the last analysis of this revision. Run analysis_run again (edits clear findings).`);
+      const p = s.project, ids = f.issue.performerIds, move = effectiveMove(p, f.moveIndex), local = Number((f.data.localCount as number) ?? 0);
+      const track = pairTrack(p, f.moveIndex, ids, local, 2, 8).map(x => ({ localCount: Math.round(x.local * 100) / 100, positions: Object.fromEntries(Object.entries(x.at).map(([id, q]) => [byLabel(p)(id), { x: Math.round(q.x * 100) / 100, y: Math.round(q.y * 100) / 100 }])), ...(ids.length === 2 ? { distanceYards: Math.round(dist(x.at[ids[0]], x.at[ids[1]]) * 1000) / 1000 } : {}) }));
+      const travel = ids.map(id => {
+        const g = move.groupMotions?.find(x => x.members.includes(id)), own = p.moves[f.moveIndex].paths[id];
+        const kind = g ? `group movement “${g.name}” (${g.mode}, member ${g.members.indexOf(id) + 1}/${g.members.length})` : !own ? 'straight' : own.segments.some(x => x.kind === 'hold') ? 'timed path with holds' : own.segments.some(x => x.kind === 'cubic') ? 'curved path' : 'timed straight path';
+        const a = p.sets[f.moveIndex].positions[id], b = p.sets[f.moveIndex + 1].positions[id];
+        return { performer: byLabel(p)(id), travel: kind, yards: Math.round(dist(a, b) * 100) / 100, rule: resolveAnalysisRules(p, f.moveIndex, p.performers.find(x => x.id === id)!) };
+      });
+      const grouped = travel.some(t => t.travel.startsWith('group'));
+      const suggestions = f.issue.type === 'stride' ? ['extend (more counts, if the music allows)', 'reassign (shorter travel inside the section)', 'move the destination closer'] : grouped ? ['adjust group spacing/interval or cues', 'move one member out of the group'] : ['stagger (hold then go / arrive early)', 'detour (bow one path)', 'swap (exchange destinations)', 'reassign (joint minimum travel for the cluster)'];
+      return { summary: `${f.id}: ${f.data.type} between ${(f.data.performers as string[]).join(' and ')} near count ${f.data.atCount}.`, data: { finding: f.data, track, travel, suggestions } };
+    },
+  },
+  {
+    name: 'analysis_budget', title: 'Analysis cost', description: 'Time spent analysing each move (and pairs checked), to spot pathological inputs before running repairs or long loops.',
+    inputSchema: S.obj({ session }, ['session']), annotations: { readOnlyHint: true },
+    async run(args, ctx) {
+      const s = sessionOf(ctx, args), analyzer = new TransitionAnalyzer(), rows: { set: number; ms: number; pairs?: number; findings: number; error?: string }[] = [];
+      for (let i = 1; i < s.project.sets.length; i++) { const r = await analyzeMove(s.project, i, analyzer); rows.push({ set: i + 1, ms: Math.round(r.elapsedMs * 10) / 10, pairs: r.pairs, findings: r.issues.length, ...(r.error ? { error: r.error } : {}) }); }
+      const total = rows.reduce((n, r) => n + r.ms, 0);
+      return { summary: `Analysis takes ${Math.round(total)} ms for ${rows.length} moves; slowest Set ${[...rows].sort((a, b) => b.ms - a.ms)[0]?.set ?? '—'}.`, data: { totalMs: Math.round(total), moves: rows } };
+    },
+  },
+  {
+    name: 'repair_suggest', title: 'Suggest repairs',
+    description: 'Proposes concrete, validated fixes for the findings in the move into a set. Strategies: stagger (hold-then-go or arrive-early for one performer of a pair), detour (bow one path ±1–3 yd), swap (exchange two same-section destinations), reassign (joint minimum-travel re-assignment of the cluster around the finding, same destination dots), clear-lane (stagger or bow a nearby third performer), wave (staggered departures for the whole group along its direction of travel, for systemic compression), extend (add counts to the move: changes the show’s timing), combined (greedy sequence of the best fixes). Each suggestion lists the findings before and after and a diff; apply one with repair_apply.',
+    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to repair.' }, strategies: S.arr(S.enum(['stagger', 'detour', 'swap', 'reassign', 'clear-lane', 'wave', 'extend', 'combined'])), maxSuggestions: S.int('Default 8.') }, ['session', 'set']),
+    async run(args, ctx) {
+      const s = sessionOf(ctx, args), base = s.project, index = setIndex(base, args.set);
+      if (index === 0) throw new ToolError('Set 1 has no incoming move.');
+      const mi = index - 1, strategies = new Set((args.strategies as string[] | undefined) ?? ['stagger', 'detour', 'swap', 'reassign', 'clear-lane', 'combined']);
+      const before = await analyzeMove(base, index);
+      if (before.error) throw new ToolError(`The move could not be analysed: ${before.error}`);
+      if (!before.issues.length) return { summary: `No findings in the move into ${setLabel(base, index)}.`, data: { suggestions: [] } };
+      const label = byLabel(base);
+      type Candidate = { strategy: string; description: string; project: Project; focus?: Set<string> };
+      const candidates: Candidate[] = [];
+      const counts = base.moves[mi].counts, grouped = new Set(base.moves[mi].groupMotions?.flatMap(g => g.members) ?? []);
+      const free = (id: string) => !grouped.has(id) && !base.moves[mi].paths[id] && dist(base.sets[mi].positions[id], base.sets[index].positions[id]) > 1e-6;
+      let focusNow: Set<string> | undefined;
+      const variant = (strategy: string, description: string, change: (d: Project) => void) => { const d = structuredClone(base); change(d); try { candidates.push({ strategy, description, project: validateProject(d), focus: focusNow }); } catch { /* invalid candidates are never offered */ } };
+      const pairs = before.issues.filter(i => i.type === 'collision').slice(0, 6);
+      for (const issue of pairs) {
+        const [a, b] = issue.performerIds;
+        focusNow = neighbourhood(base, mi, issue.performerIds, 3);
+        for (const id of [a, b].filter(free)) {
+          if (strategies.has('stagger')) for (const d of [1, 2, 4, 6].filter(d => d < counts)) {
+            variant('stagger', `${label(id)} holds ${d} count(s), then goes`, p => { p.moves[mi].paths[id] = latePath(d, counts); });
+            variant('stagger', `${label(id)} arrives ${d} count(s) early`, p => { p.moves[mi].paths[id] = earlyPath(d, counts); });
+          }
+          if (strategies.has('detour')) for (const off of [1, -1, 2, -2]) {
+            const path = detourPath(base.sets[mi].positions[id], base.sets[index].positions[id], off, counts, base.field);
+            if (path) variant('detour', `${label(id)} bows ${Math.abs(off)} yd to the ${off > 0 ? 'left' : 'right'} of travel`, p => { p.moves[mi].paths[id] = path; });
+          }
+        }
+        const pa = base.performers.find(p => p.id === a)!, pb = base.performers.find(p => p.id === b)!;
+        if (strategies.has('swap') && pa.sectionId === pb.sectionId && !grouped.has(a) && !grouped.has(b)) variant('swap', `${label(a)} and ${label(b)} exchange destinations`, p => { const before = { ...p.sets[index].positions }, t = p.sets[index].positions[a]; p.sets[index].positions[a] = p.sets[index].positions[b]; p.sets[index].positions[b] = t; p.sets[index] = detachMoved(p.sets[index], before); delete p.moves[mi].paths[a]; delete p.moves[mi].paths[b]; });
+        if (strategies.has('reassign')) {
+          const near = [...neighbourhood(base, mi, [a, b], 3)].filter(id => !grouped.has(id) && base.performers.find(p => p.id === id)!.sectionId === pa.sectionId);
+          if (near.length >= 2 && near.length <= 40) variant('reassign', `Joint minimum-travel re-assignment of ${near.length} ${base.sections.find(x => x.id === pa.sectionId)?.name ?? ''} around ${label(a)}/${label(b)}`, p => {
+            const before = { ...p.sets[index].positions }, slots = near.map(id => p.sets[index].positions[id]), pick = minTravelAssignment(near.map(id => p.sets[mi].positions[id]), slots);
+            near.forEach((id, k) => { p.sets[index].positions[id] = slots[pick[k]]; delete p.moves[mi].paths[id]; });
+            p.sets[index] = detachMoved(p.sets[index], before);
+          });
+        }
+        if (strategies.has('clear-lane')) {
+          const mid = sampleMovement(base.sets[mi].positions[a], base.sets[index].positions[a], undefined, (issue.atCount ?? 0) - setStartCount(base, mi), counts);
+          const third = base.performers.filter(p => p.id !== a && p.id !== b && free(p.id)).map(p => ({ id: p.id, d: dist(sampleMovement(base.sets[mi].positions[p.id], base.sets[index].positions[p.id], undefined, (issue.atCount ?? 0) - setStartCount(base, mi), counts), mid) })).sort((x, y) => x.d - y.d).slice(0, 3);
+          for (const t of third) for (const d of [2, 4]) if (d < counts) variant('clear-lane', `${label(t.id)} (nearby) holds ${d} count(s) to clear the lane`, p => { p.moves[mi].paths[t.id] = latePath(d, counts); });
+        }
+      }
+      focusNow = undefined;
+      if (strategies.has('wave') && before.issues.length >= 4) {
+        // Whole-group staggered departures along the direction of travel: the front of the group leaves first.
+        const movers = base.performers.filter(p => free(p.id)), from = base.sets[mi].positions, to = base.sets[index].positions;
+        const dir = movers.reduce((v, p) => ({ x: v.x + to[p.id].x - from[p.id].x, y: v.y + to[p.id].y - from[p.id].y }), { x: 0, y: 0 }), len = Math.hypot(dir.x, dir.y) || 1;
+        const along = (id: string) => (from[id].x * dir.x + from[id].y * dir.y) / len;
+        for (const [label, sign] of [['front of the travel first', -1], ['back of the travel first', 1]] as const) for (const spread of [counts / 4, counts / 2]) {
+          const order = [...movers].sort((x, y) => sign * (along(x.id) - along(y.id)));
+          variant('wave', `Staggered departures, ${label}, spread over ${Math.round(spread * 100) / 100} counts`, p => { order.forEach((m, k) => { const wait = spread * k / Math.max(1, order.length - 1); if (wait > 1e-9 && wait < counts) p.moves[mi].paths[m.id] = latePath(wait, counts); }); });
+        }
+      }
+      if (strategies.has('extend')) for (const extra of [2, 4]) variant('extend', `Extend the move to ${counts + extra} counts (later sets arrive ${extra} counts later)`, p => { const m = p.moves[mi]; const r = (counts + extra) / counts; for (const path of Object.values(m.paths)) for (const seg of path.segments) { seg.startCount *= r; seg.endCount *= r; } m.counts += extra; delete m.groupMotions; });
+      // Evaluate on the neighbourhood first, then confirm on the whole move.
+      // Each local fix is judged on its own neighbourhood; whole-group strategies on the whole move.
+      const focus = new Set(before.issues.flatMap(i => [...neighbourhood(base, mi, i.performerIds, 4)]));
+      const baseline = new Map<Set<string> | undefined, number>();
+      const scoreOn = async (project: Project, area?: Set<string>) => { const r = await analyzeMove(project, index, new TransitionAnalyzer(), area); return r.error ? Infinity : score(r.issues); };
+      const scored: (Candidate & { local: number })[] = [];
+      for (const c of candidates) {
+        const area = c.focus;
+        if (!baseline.has(area)) baseline.set(area, await scoreOn(base, area));
+        const value = await scoreOn(c.project, area);
+        if (value < baseline.get(area)!) scored.push({ ...c, local: value - baseline.get(area)! });
+      }
+      scored.sort((x, y) => x.local - y.local);
+      const out: { id: string; strategy: string; description: string; findingsBefore: number; findingsAfter: number; remaining: unknown[]; diff: string }[] = [];
+      s.suggestions.clear();
+      const offer = async (c: Candidate) => {
+        const full = await analyzeMove(c.project, index);
+        if (full.error || score(full.issues) >= score(before.issues)) return;
+        const id = `R${index}.${out.length + 1}`;
+        const d = diffProjects(base, c.project);
+        s.suggestions.set(id, { id, label: c.description, project: c.project, moveIndex: mi, summary: {} });
+        out.push({ id, strategy: c.strategy, description: c.description, findingsBefore: before.issues.length, findingsAfter: full.issues.length, remaining: full.issues.slice(0, 5).map((i, k) => findingRecord(c.project, mi, i, k + 1).data), diff: diffMarkdown(d) });
+      };
+      const seen = new Set<string>();
+      for (const c of scored) { if (out.length >= Number(args.maxSuggestions ?? 8) - (strategies.has('combined') ? 1 : 0)) break; if (seen.has(c.description)) continue; seen.add(c.description); await offer(c); }
+      if (strategies.has('combined') && scored.length) {
+        // Greedy: keep applying the best local fix while the whole move improves.
+        let current = base, currentScore = score(before.issues); const steps: string[] = [];
+        for (let round = 0; round < 8; round++) {
+          let best: { project: Project; description: string; score: number } | undefined;
+          for (const c of scored.filter(c => c.strategy !== 'wave').slice(0, 12)) {
+            if (steps.includes(c.description)) continue;
+            const d = structuredClone(current); const mv = d.moves[mi], src = c.project.moves[mi];
+            for (const id of Object.keys(src.paths)) if (JSON.stringify(src.paths[id]) !== JSON.stringify(base.moves[mi].paths[id])) mv.paths[id] = structuredClone(src.paths[id]);
+            if (c.strategy === 'swap' || c.strategy === 'reassign') { const prior = { ...d.sets[index].positions }; d.sets[index].positions = { ...d.sets[index].positions, ...Object.fromEntries(Object.entries(c.project.sets[index].positions).filter(([id, q]) => dist(q, base.sets[index].positions[id]) > 1e-9)) }; d.sets[index] = detachMoved(d.sets[index], prior); }
+            let checked: Project; try { checked = validateProject(d); } catch { continue; }
+            const r = await analyzeMove(checked, index, new TransitionAnalyzer(), focus);
+            if (!r.error && score(r.issues) < (best?.score ?? currentScore)) best = { project: checked, description: c.description, score: score(r.issues) };
+          }
+          if (!best) break;
+          current = best.project; currentScore = best.score; steps.push(best.description);
+          if (!currentScore) break;
+        }
+        if (steps.length > 1) await offer({ strategy: 'combined', description: steps.join('; '), project: current });
+      }
+      out.sort((a, b) => a.findingsAfter - b.findingsAfter);
+      const stored = out.map(x => s.suggestions.get(x.id)!);
+      s.suggestions.clear();
+      out.forEach((x, k) => { x.id = `R${index}.${k + 1}`; s.suggestions.set(x.id, { ...stored[k], id: x.id }); });
+      return { summary: `${out.length} validated suggestion(s) for ${before.issues.length} finding(s) in the move into ${setLabel(base, index)}${out[0] ? `; best: ${out[0].description} (${out[0].findingsBefore} → ${out[0].findingsAfter})` : ''}.`, data: { set: setFacts(base, index), findings: before.issues.map((i, k) => findingRecord(base, mi, i, k + 1).data), suggestions: out } };
+    },
+  },
+  {
+    name: 'repair_apply', title: 'Apply a repair', description: 'Applies a suggestion from the last repair_suggest (one named undo step).',
+    inputSchema: S.obj({ session, suggestion: S.str('Suggestion ID such as R12.1.') }, ['session', 'suggestion']),
+    async run(args, ctx) {
+      const s = sessionOf(ctx, args), sug = s.suggestions.get(String(args.suggestion));
+      if (!sug) throw new ToolError(`No suggestion ${args.suggestion} for the current revision. Run repair_suggest again.`);
+      s.commit(`Repair: ${sug.label}`, sug.project);
+      const after = await analyzeMove(s.project, sug.moveIndex + 1);
+      return { summary: `Applied ${sug.id}: ${sug.label}. ${after.issues.length} finding(s) remain in that move.`, data: { remaining: after.issues.map((i, k) => findingRecord(s.project, sug.moveIndex, i, k + 1).data) } };
+    },
+  },
+];

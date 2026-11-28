@@ -1,0 +1,54 @@
+// Reference text served as MCP resources and instructions: conventions, glossary and the drill-writing loop.
+export const INSTRUCTIONS = `Squidware MCP: author marching drill with the app's own codec, geometry and analysis.
+Coordinates: yards, x from the Side 1 goal line (0) to Side 2 (100); y from the back sideline (0) toward the audience (53.33 on a football field). Points may also be drill text: "S1 4 outside 40, 8 behind FH", "50, front hash", "S2 2 in 35, on BH". Steps are 8-to-5 (0.625 yd); lengths accept "2 steps" or yards.
+Angles: 0° toward Side 2, 90° toward the front sideline. Sets are numbered from 1 (the opening picture). "all" means everyone except a fixed front ensemble; "everyone" includes them.
+Loop per set: set_add (counts or arriveAt a measure/mark) → form_place / move_transform / group_motion / move_schedule → render_set (image) and analysis_run → repair_suggest/repair_apply → drill_lint at milestones → project_save. Read squidware://guide for the full workflow and design checklist.`;
+
+export const GUIDE = `# Writing drill with Squidware MCP
+
+## Conventions
+- Field: x = 0 at the Side 1 goal line, 100 at Side 2; y = 0 at the back sideline, 53.33 at the front sideline (audience). College hashes are 20 yd from each sideline; high school hashes 17.78 yd.
+- Steps are 8-to-5: 1 step = 0.625 yd. Step size reads "6 to 5" = 6 steps per 5 yards (0.83 yd per count). Bigger numbers are smaller steps.
+- Counts are the meter's denominator beats (6/8 counts eighth notes). Tempo is counts per minute.
+- Sets are numbered from 1. Set 1 is the opening picture; every later set has an incoming move whose counts and tempo belong to it.
+- Selectors: labels (S1), ranges (S1-S12), section names (Sopranos), groups, role:soloist, "all" (marching members; a fixed front ensemble is left out), "everyone", lists, and {include, exclude}.
+
+## The loop
+1. project_create with a cast preset (or cast_create), then timing_import the music (sections, MusicXML, MIDI, Squidwriter or a beat list). music_cues lists rehearsal marks, meter and tempo changes and fermatas with counts and measures: plan sets on phrases.
+2. For each set: set_add with counts or arriveAt {measure} / {mark}. The new set holds the previous picture.
+3. Shape it: form_place with one placement per group (line, arc, circle, block, box, wedge, curve, wave, spiral, scatter, cluster, union). Choose the assignment: min-travel (default; no crossings inside the group), section-runs (sections contiguous along the shape), keep-order, by-label. Or transform the previous picture: move_transform (rotate on arcs, spiral, translate, expand, mirror). Or move along a route: route_create + group_motion (conveyor, follow the leader, counter-march); phases carry from move to move.
+4. Time it: move_schedule (late, early, ripple, cascade, canon, stabs, window, hold); path_curve to bend travel.
+5. Look at it: render_set (image, incoming paths and ghost dots), render_move (png-strip or gif), render_contact_sheet for the whole show.
+6. Check it: form_place already reports the move's largest steps and close calls. analysis_run gives the app's findings as data; analysis_explain details one; repair_suggest proposes validated fixes; repair_apply applies one. drill_lint checks performability and style against a profile (dci-world-class, high-school, indoor, college-band).
+7. history_undo / project_diff / project_patch for review and exact edits; project_save writes the .squid file.
+
+## Design checklist (what experienced designers look for)
+- Phrase the drill: land sets on phrase starts, hits and rehearsal marks; let ballads breathe with longer moves, and give fast passages achievable steps.
+- Staging follows the music: featured sections forward and centred; brass between the hashes or in front of the front hash for impacts; battery central and close to the brass for timing; front ensemble fixed on the front sideline with clear space in front of it; guard framing, layered behind or beside winds, featured in front during solos.
+- Intervals: 2-step for brass lines and arcs, 3–4 steps for spread forms, guard with equipment 2+ yards apart. Keep intervals even along a form.
+- Transitions: minimum travel keeps sections from crossing; use ripples, follow-the-leader and curved paths for visual interest; avoid big backward steps at fast tempos.
+- Development and contrast: evolve shapes from set to set (a curve unwinds into a line; a block rotates into a wedge), contrast tight clusters with expansive forms, save the biggest picture (company front, giant arc) for the climax.
+- Check every set: no collisions, steps within the profile, nobody hidden in front of a soloist, sections not split when featured.
+`;
+
+export const GLOSSARY = `# Drill terms ↔ Squidware fields
+| Drill term | Squidware |
+| --- | --- |
+| Set (picture), set number | project.sets[i] (Set i+1); positions map performer → {x, y} yards |
+| Move, counts, tempo | project.moves[i-1] into set i: counts, tempo (counts/min), transition (linear/ease) |
+| Opening tempo | openingTiming.tempo |
+| Side 1 / Side 2 | x < 50 / x > 50 (chart left/right) |
+| Front / back sideline, hashes | y = 53.33 / 0; hashes at 20 and 33.33 yd (college) or 17.78 and 35.56 (high school) |
+| Inside / outside a yard line | toward / away from the 50 |
+| Step size "6 to 5" | 6 steps per 5 yards = 0.833 yd per count; analysis stride is yd/count |
+| Interval | distance between neighbours in a form (2 steps = 1.25 yd) |
+| Form (line, arc, block, curve, scatter) | sets[i].liveFormations (kind + options, bezier, scatter, slots, assignment constraints) |
+| Path, curved travel, hold, early/late | moves[i].paths[performer].segments (line, cubic, hold with counts) |
+| Follow the leader, conveyor, counter-march | moves[i].groupMotions on sharedRoutes (phase, speed, interval, delay, cues) |
+| Marching direction (forward/backward/slide) | moves[i].marchingDirections |
+| Spacing / stride rules | analysisRules (defaults, sections, directions) |
+| Rehearsal marks, meter changes | score.marks, score.changes, meter |
+| Tempo changes, ramps, fermatas | tempoMap.regions (start/end tempo), tempoMap.holds (seconds) |
+| Recording alignment | audioAnchors (count → seconds), audioOffsetSeconds |
+| Front ensemble / pit | a fixed section (cast_create fixed: true; saved as the "Fixed: front ensemble" group) |
+`;

@@ -47,7 +47,9 @@
     "test:sets": "node scripts/set-creation-qa.mjs",
     "test:playback": "node scripts/playback-qa.mjs",
     "test:rehearsal": "node scripts/rehearsal-qa.mjs",
-    "test:analysis-rules": "node scripts/analysis-rules-qa.mjs"
+    "test:analysis-rules": "node scripts/analysis-rules-qa.mjs",
+    "mcp": "node scripts/squidware-mcp.mjs",
+    "mcp:shows": "node scripts/mcp-shows/fault-lines.mjs && node scripts/mcp-shows/glass-city.mjs && node scripts/mcp-shows/pulse.mjs && node scripts/mcp-shows/gridiron-classic.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",

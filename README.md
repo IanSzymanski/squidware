@@ -135,6 +135,10 @@ Use `Ctrl` on Windows and Linux and `⌘` on macOS. Change any of these in **Pre
 
 The field is one Tab stop: arrow keys move between performers, Enter or Space selects, and Shift adds to the selection. See [commands, drill phrases and rebinding](docs/COMMAND_PALETTE.md).
 
+## Write drill with an AI agent
+
+`pnpm mcp` starts a [Model Context Protocol server](docs/mcp.md) that gives an agent the same tools a writer uses: cast presets, music timing from MusicXML, MIDI or a description of the form, shapes with assignment strategies, rotations, schedules and follow-the-leader routes, the app's own spacing and stride analysis with validated repairs, a style lint for performability, and rendered charts. Four test shows written entirely through it live in `scripts/mcp-shows/`.
+
 ## Your files stay on your computer
 
 | File | What it holds |
