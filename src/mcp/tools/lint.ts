@@ -62,12 +62,16 @@ function travelsFar(p: Project, m: number, ids: string[], yards: number): boolea
 }
 export const median = (v: number[]) => { const a = [...v].sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };
 /** Where the guard stands against the band in one set: featured (in front of it centrally, or inside it), framing (beside or behind it), or neither. */
-export function guardRole(pos: Record<string, { x: number; y: number }>, guard: string[], body: string[], axis: number): 'feature' | 'frame' | 'other' {
+export function guardRole(pos: Record<string, { x: number; y: number }>, guard: string[], body: string[], axis: number, sectionOf?: (id: string) => string): 'feature' | 'frame' | 'other' {
   const bx = body.map(id => pos[id].x), by = body.map(id => pos[id].y), x0 = Math.min(...bx), x1 = Math.max(...bx), y0 = Math.min(...by), y1 = Math.max(...by);
-  const gs = guard.map(id => pos[id]);
-  const front = gs.filter(q => q.y > median(by) && Math.abs(q.x - axis) < Math.max(12, (x1 - x0) / 2) && q.x > x0 - 2 && q.x < x1 + 2).length;
-  const inside = gs.filter(q => q.x > x0 + 2 && q.x < x1 - 2 && q.y > y0 + 2 && q.y < y1 - 2).length;
-  if (front + inside >= gs.length / 2) return 'feature';
+  const gs = guard.map(id => pos[id]), mid = median(by);
+  const featured = (q: { x: number; y: number }) => (q.y > mid && Math.abs(q.x - axis) < Math.max(12, (x1 - x0) / 2) && q.x > x0 - 2 && q.x < x1 + 2) || (q.x > x0 + 2 && q.x < x1 - 2 && q.y > y0 + 2 && q.y < y1 - 2);
+  // A feature: half the guard, or half of any guard section of four or more (a rifle or sabre feature on its own counts).
+  if (gs.filter(featured).length >= gs.length / 2) return 'feature';
+  if (sectionOf) {
+    const bySection = new Map<string, string[]>(); for (const id of guard) bySection.set(sectionOf(id), [...(bySection.get(sectionOf(id)) ?? []), id]);
+    if ([...bySection.values()].some(ids => ids.length >= 4 && ids.filter(id => featured(pos[id])).length >= ids.length / 2)) return 'feature';
+  }
   const out = gs.filter(q => q.x < x0 - 1 || q.x > x1 + 1 || q.y < y0 - 1).length;
   return out >= .7 * gs.length ? 'frame' : 'other';
 }
@@ -277,10 +281,11 @@ export function lint(s: Session, profile: LintProfile, options: { sets?: number[
   const guardPeople = marching.filter(x => kinds.get(x.id) === 'guard'), windsAll = marching.filter(x => kinds.get(x.id) === 'brass' || kinds.get(x.id) === 'woodwind'), batteryAll = marching.filter(x => kinds.get(x.id) === 'battery');
   const body = windsAll.length >= 4 ? windsAll : batteryAll;
   if (guardPeople.length >= 4 && body.length >= 4 && p.sets.length >= 6) {
-    const roles = p.sets.map(set => guardRole(set.positions, guardPeople.map(x => x.id), body.map(x => x.id), p.field.width / 2));
+    const sectionOfId = (id: string) => p.performers.find(x => x.id === id)!.sectionId;
+    const roles = p.sets.map(set => guardRole(set.positions, guardPeople.map(x => x.id), body.map(x => x.id), p.field.width / 2, sectionOfId));
     const featured = roles.filter(r => r === 'feature').length, framing = roles.filter(r => r === 'frame').length;
     const share = profile.staging?.guardFrameShare ?? .7;
-    if (!featured && framing >= share * p.sets.length) out.push({ rule: 'guard-frame', severity: 'warning', set: p.sets.length, performers: [], rationale: `The guard frames the band (flanks, corners or behind it) in ${framing} of ${p.sets.length} sets and is never featured in front of the band or inside it. Give the guard staged features phrased to the music: front and centre with the band behind it, or inside an opening in the form.`, data: { framing, featured, sets: p.sets.length } });
+    if (!featured && framing >= share * p.sets.length) out.push({ rule: 'guard-frame', severity: 'warning', set: p.sets.length, performers: [], rationale: `The guard frames the band (flanks, corners or behind it) in ${framing} of ${p.sets.length} sets and is never featured in front of the band or inside it. Give the guard (or one of its sections) staged features phrased to the music: front and centre with the band behind it, or inside an opening in the form.`, data: { framing, featured, sets: p.sets.length } });
   }
   // A battery parked at the 50 all show.
   if (batteryAll.length >= 3 && windsAll.length >= 4 && p.sets.length >= 6) {

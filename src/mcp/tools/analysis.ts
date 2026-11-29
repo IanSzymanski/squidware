@@ -236,21 +236,29 @@ export const analysisTools: Tool<Context>[] = [
       const involved = new Map<string, number>();
       for (const i of before.issues) for (const id of i.performerIds) involved.set(formOf(id), (involved.get(formOf(id)) ?? 0) + 1);
       const groupIds = (name: string) => base.performers.filter(p => formOf(p.id) === name && free(p.id)).map(p => p.id);
-      if (strategies.has('regroup')) for (const [name] of [...involved].sort((a, b) => b[1] - a[1]).slice(0, 3)) {
+      // Whole-group fixes are scored first on the findings' neighbourhood plus the group, then confirmed on the whole move.
+      const around = new Set(before.issues.flatMap(i => [...neighbourhood(base, mi, i.performerIds, 4)]));
+      const collisions = before.issues.filter(i => i.type === 'collision').length;
+      if (strategies.has('regroup') && collisions >= 2) for (const [name] of [...involved].sort((a, b) => b[1] - a[1]).slice(0, 2)) {
         const ids = groupIds(name); if (ids.length < 2) continue;
-        for (const d of [2, 4, Math.round(counts / 4)].filter((d, k, a) => d > 0 && d < counts && a.indexOf(d) === k)) {
+        focusNow = new Set([...around, ...ids]);
+        for (const d of [2, Math.max(3, Math.round(counts / 4))].filter((d, k, a) => d > 0 && d < counts && a.indexOf(d) === k)) {
           variant('regroup', `${name} (${ids.length}) leave ${d} count(s) late`, p => { for (const id of ids) p.moves[mi].paths[id] = latePath(d, counts); });
           variant('regroup', `${name} (${ids.length}) arrive ${d} count(s) early`, p => { for (const id of ids) p.moves[mi].paths[id] = earlyPath(d, counts); });
         }
       }
-      if (strategies.has('section-reassign')) for (const sec of [...new Set(before.issues.flatMap(i => i.performerIds.map(id => base.performers.find(p => p.id === id)!.sectionId)))].slice(0, 4)) {
+      const perSection = new Map<string, number>();
+      for (const i of before.issues) for (const id of i.performerIds) { const sec = base.performers.find(p => p.id === id)!.sectionId; perSection.set(sec, (perSection.get(sec) ?? 0) + 1); }
+      if (strategies.has('section-reassign')) for (const [sec] of [...perSection].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 2)) {
         const ids = base.performers.filter(p => p.sectionId === sec && !grouped.has(p.id)).map(p => p.id); if (ids.length < 2) continue;
+        focusNow = new Set([...around, ...ids]);
         variant('section-reassign', `Re-assign all ${ids.length} ${base.sections.find(x => x.id === sec)?.name ?? ''} to the same dots by joint minimum travel`, p => {
           const prior = { ...p.sets[index].positions }, slots = ids.map(id => p.sets[index].positions[id]), pick = minTravelAssignment(ids.map(id => p.sets[mi].positions[id]), slots);
           ids.forEach((id, k) => { p.sets[index].positions[id] = slots[pick[k]]; delete p.moves[mi].paths[id]; });
           p.sets[index] = detachMoved(p.sets[index], prior);
         });
       }
+      focusNow = undefined;
       if (strategies.has('extend')) for (const extra of [2, 4]) variant('extend', `Extend the move to ${counts + extra} counts (later sets arrive ${extra} counts later)`, p => { const m = p.moves[mi]; const r = (counts + extra) / counts; for (const path of Object.values(m.paths)) for (const seg of path.segments) { seg.startCount *= r; seg.endCount *= r; } m.counts += extra; delete m.groupMotions; });
       // Evaluate on the neighbourhood first, then confirm on the whole move.
       // Each local fix is judged on its own neighbourhood; whole-group strategies on the whole move.

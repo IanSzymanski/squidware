@@ -66,7 +66,7 @@ export function measureShow(project: Project, fixed: ReadonlySet<string>, profil
       ...(motion === undefined ? {} : { motion: Math.round(motion * 1000) / 1000 }),
       ...(gap !== undefined ? { batteryGap: Math.round(gap * 10) / 10, ...(phaseLimit ? { phaseLimit } : {}) } : {}),
       ...(guard.length >= 2 && winds.length >= 4 ? { guardFromWinds: Math.round(dist(centroid(guard.map(p => pos[p.id])), centroid(winds.map(p => pos[p.id]))) * 10) / 10 } : {}),
-      ...(guard.length >= 4 && body.length >= 4 ? { guard: guardRole(pos, guard.map(p => p.id), (winds.length >= 4 ? winds : battery).map(p => p.id), axis) } : {}),
+      ...(guard.length >= 4 && body.length >= 4 ? { guard: guardRole(pos, guard.map(p => p.id), (winds.length >= 4 ? winds : battery).map(p => p.id), axis, id => project.performers.find(x => x.id === id)!.sectionId) } : {}),
       ...(battery.length >= 3 ? { batteryX: Math.round(centroid(battery.map(p => pos[p.id])).x * 10) / 10, ...(winds.length >= 4 ? { batteryForward: median(battery.map(p => pos[p.id].y)) > median(winds.map(p => pos[p.id].y)) + 1 } : {}) } : {}),
       ...(basses.length >= 3 ? { bassOrder: inVoiceOrder(basses.map(p => pos[p.id])) } : {}),
       forms: (set.liveFormations ?? []).map(f => f.scatter ? 'scatter' : f.kind),

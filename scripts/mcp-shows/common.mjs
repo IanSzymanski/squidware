@@ -55,6 +55,8 @@ export async function show(name, build, { profile, features = [], exceptions = [
 /** Applies validated repairs move by move, only while they lower the dangers or the findings. By default only moves with
  * dangers or step-size findings are repaired (what the gate checks); `all` also works on moves with spacing warnings. */
 export async function cleanUp(call, session, rounds = 3, { all = false } = {}) {
+  // NO_REPAIR=1 skips the repair pass while iterating on geometry; the gate build runs it.
+  if (process.env.NO_REPAIR) return undefined;
   for (let round = 0; round < rounds; round++) {
     const check = await call('analysis_run', { session });
     const serious = check.data.findings.filter(f => all || f.severity === 'danger' || f.type === 'stride');
