@@ -27,6 +27,19 @@ export function arcPath(from: Point, pivot: Point, degrees: number, counts: numb
   return { segments: [{ id, kind: 'cubic', startCount: 0, endCount: counts, control1: c1, control2: c2 }] };
 }
 
+/** A path through any parametric motion pos(u), u from 0 to 1, as cubic Hermite pieces (derivatives by central differences). */
+export function sampledPath(pos: (u: number) => Point, counts: number, field: FieldSize, pieces = 4, id = 'motion'): PerformerPath | undefined {
+  const h = 1e-4, deriv = (u: number) => { const lo = Math.max(0, u - h), hi = Math.min(1, u + h), a = pos(lo), b = pos(hi); return P((b.x - a.x) / (hi - lo), (b.y - a.y) / (hi - lo)); };
+  const segments: PathSegment[] = [];
+  for (let i = 0; i < pieces; i++) {
+    const u0 = i / pieces, u1 = (i + 1) / pieces, a = pos(u0), b = pos(u1), da = deriv(u0), db = deriv(u1), du = u1 - u0;
+    const c1 = P(a.x + da.x * du / 3, a.y + da.y * du / 3), c2 = P(b.x - db.x * du / 3, b.y - db.y * du / 3);
+    if (!inside(c1, field) || !inside(c2, field)) return undefined;
+    segments.push({ id: `${id}${i}`, kind: 'cubic', startCount: counts * u0, endCount: counts * u1, control1: c1, control2: c2, ...(i < pieces - 1 ? { to: b } : {}) });
+  }
+  return { segments };
+}
+
 /** Rotation plus scaling about a pivot (a logarithmic spiral), as one cubic Hermite segment. */
 export function spiralPath(from: Point, pivot: Point, degrees: number, factor: number, counts: number, field: FieldSize): PerformerPath | undefined {
   const dx = from.x - pivot.x, dy = from.y - pivot.y, r0 = Math.hypot(dx, dy); if (r0 < .05 || factor <= 0) return undefined;

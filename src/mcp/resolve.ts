@@ -48,7 +48,7 @@ function labelRange(project: Project, token: string): Performer[] | undefined {
 }
 
 /** Expands one selector token into performers, in a stable drill order (sections in roster order, labels naturally). */
-export interface Who { roles?: Record<string, string>; fixed?: ReadonlySet<string>; positions?: Record<string, Point>; set?: import('../types').DrillSet }
+export interface Who { roles?: Record<string, string>; fixed?: ReadonlySet<string>; positions?: Record<string, Point>; set?: import('../types').DrillSet; /** The positions are still the cast's staging block. */ staging?: boolean }
 const KINDS: Record<string, string[]> = { brass: ['brass'], woodwinds: ['woodwind'], woodwind: ['woodwind'], winds: ['brass', 'woodwind'], horns: ['brass'], battery: ['battery'], drums: ['battery'], drumline: ['battery'], percussion: ['battery', 'pit'], guard: ['guard'], 'color guard': ['guard'], pit: ['pit'], 'front ensemble': ['pit'] };
 /** Section kind from its name (brass, woodwind, battery, pit, guard). */
 export function kindOfName(name: string): string {
@@ -75,6 +75,7 @@ export function expandToken(project: Project, token: string, who: Who = {}): Per
   const at = /^(.*?)\s*@\s*(side\s*1|side\s*2|side1|side2|front|back|s1|s2)$/i.exec(t);
   if (at) {
     if (!who.positions) throw new ToolError(`“${t}”: position filters (@side1, @side2, @front, @back) need a set to read positions from.`);
+    if (who.staging) throw new ToolError(`“${t}” reads Set 1, which is still the cast’s staging block, so its sides and depth are arbitrary. Place Set 1 first, or split by labels or groups (groups_set).`);
     const where = at[2].toLowerCase().replace(/\s+/g, ''), mid = project.field.width / 2, depth = project.field.height / 2, pos = who.positions;
     const keep = (id: string) => where === 'side1' || where === 's1' ? pos[id].x < mid : where === 'side2' || where === 's2' ? pos[id].x >= mid : where === 'front' ? pos[id].y >= depth : pos[id].y < depth;
     return expandToken(project, at[1] || 'all', who).filter(p => keep(p.id));

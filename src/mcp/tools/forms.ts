@@ -52,7 +52,7 @@ const placementSchema = S.obj({
   fit: { type: ['boolean', 'string', 'number'], description: 'Slide the shape toward where the group stands now, only as far as needed, so nobody steps larger than the limit: true (each member’s analysis stride rule), "6 to 5" or 6 (steps per 5 yards). Mirrored shapes slide front to back only. The report says how far it moved.' },
 }, ['members', 'shape']);
 
-interface Planned { name: string; people: Performer[]; points: Point[]; slotOf: number[]; description: string; forms: LiveFormation[]; noLive: string[]; strategy: string; fit?: string }
+interface Planned { name: string; people: Performer[]; points: Point[]; slotOf: number[]; description: string; forms: LiveFormation[]; noLive: string[]; strategy: string; fit?: string; parts: { slots: number[]; rank: number }[] }
 
 function fromPositions(project: Project, index: number): Record<string, Point> { return project.sets[Math.max(0, index - 1)].positions; }
 
@@ -227,7 +227,7 @@ export function planPlacements(s: Session, index: number, placements: Record<str
       try { validateLiveFormations([live], { ...project.sets[index].positions, ...positions }, project.field, project.performers, project.sections.map(x => x.id)); forms.push(live); }
       catch (e) { noLive.push(`${part.name}: ${(e as Error).message}`); }
     });
-    plans.push({ name: baseName, people, points: shape.points, slotOf, description: shape.description, forms, noLive, strategy, ...(fitNote ? { fit: fitNote } : {}) });
+    plans.push({ name: baseName, people, points: shape.points, slotOf, description: shape.description, forms, noLive, strategy, ...(fitNote ? { fit: fitNote } : {}), parts: shape.parts.map(part => ({ slots: part.slots, rank: part.rank ?? 0 })) });
   });
   return plans;
 }
@@ -276,13 +276,23 @@ export function moveReport(project: Project, index: number, focus?: Set<string>)
   };
 }
 
+/** Spacing along each part of the shape (neighbouring slots) and between ranks, in yards. */
+function alongAndRanks(plan: Planned) {
+  const used = new Set(plan.slotOf), along: number[] = [], ranks: number[] = [];
+  for (const part of plan.parts) { const slots = part.slots.filter(k => used.has(k)); for (let k = 1; k < slots.length; k++) along.push(dist(plan.points[slots[k - 1]], plan.points[slots[k]])); }
+  const byRank = new Map<number, number[]>(); plan.parts.forEach(part => byRank.set(part.rank, [...(byRank.get(part.rank) ?? []), ...part.slots.filter(k => used.has(k))]));
+  for (const [rank, slots] of byRank) { const front = byRank.get(rank - 1); if (!front?.length) continue; for (const k of slots) ranks.push(Math.min(...front.map(f => dist(plan.points[k], plan.points[f])))); }
+  const stat = (v: number[]) => v.length ? { min: steps(Math.min(...v)), mean: steps(v.reduce((a, b) => a + b, 0) / v.length), max: steps(Math.max(...v)) } : undefined;
+  return { along: stat(along), ranks: stat(ranks) };
+}
+
 function report(project: Project, index: number, plans: Planned[]) {
   return plans.map(plan => {
-    const pts = plan.people.map((_, i) => plan.points[plan.slotOf[i]]), st = intervalStats(pts), gap = minPairDistance(pts);
+    const pts = plan.people.map((_, i) => plan.points[plan.slotOf[i]]), st = intervalStats(pts), gap = minPairDistance(pts), spacing = alongAndRanks(plan);
     const rule = Math.min(...plan.people.map(p => resolveAnalysisRules(project, Math.max(0, index - 1), p).minimumSpacing));
     return {
       name: plan.name, members: plan.people.length, shape: plan.description, assign: plan.strategy,
-      intervalSteps: { min: steps(st.min), mean: steps(st.mean), max: steps(st.max) },
+      intervalSteps: { min: steps(st.min), mean: steps(st.mean), max: steps(st.max) }, ...(spacing.along ? { alongFormSteps: spacing.along } : {}), ...(spacing.ranks ? { rankSpacingSteps: spacing.ranks } : {}),
       ...(gap.distance < rule - 1e-6 && pts.length > 1 ? { tooClose: `${plan.people[gap.pair[0]].label}/${plan.people[gap.pair[1]].label} ${Math.round(gap.distance * 100) / 100} yd apart (rule ${rule} yd)` } : {}),
       liveFormations: plan.forms.map(f => f.name), ...(plan.noLive.length ? { notLive: plan.noLive } : {}), ...(plan.fit ? { fit: plan.fit } : {}),
       endpoints: plan.people.length > 1 ? { first: `${plan.people[plan.slotOf.indexOf(Math.min(...plan.slotOf))].label} at ${describe(project, plan.points[Math.min(...plan.slotOf)])}`, last: `${plan.people[plan.slotOf.indexOf(Math.max(...plan.slotOf))].label} at ${describe(project, plan.points[Math.max(...plan.slotOf)])}` } : undefined,
@@ -308,7 +318,7 @@ async function place(args: Record<string, unknown>, ctx: Context, preview: boole
   const images = args.image ? [await renderSetImage(project, index, { paths: index > 0 ? 'incoming' : 'none', width: Number(args.imageWidth ?? 1100) })] : undefined;
   const worst = data.incomingMove?.largestSteps[0];
   const tight = data.placements.filter(x => 'tooClose' in x).map(x => `${x.name}: ${(x as { tooClose: string }).tooClose}`);
-  return { summary: `${preview ? 'Preview' : 'Placed'} ${data.placements.map(x => `${x.name} (${x.members}${x.members > 1 ? `, ${x.intervalSteps.mean} steps` : ''})`).join(', ')} in ${setLabel(project, index)}${worst ? `; largest step ${worst.stepSize} (${worst.performer})` : ''}${data.incomingMove?.closeCallCount ? `; ${data.incomingMove.closeCallCount} close call(s) in the move` : ''}${tight.length ? `. TOO TIGHT: ${tight.join('; ')}` : ''}.`, data, images };
+  return { summary: `${preview ? 'Preview' : 'Placed'} ${data.placements.map(x => `${x.name} (${x.members}${x.members > 1 ? `, ${'alongFormSteps' in x && x.alongFormSteps ? `${x.alongFormSteps.mean} steps along` : `${x.intervalSteps.mean} steps`}${'rankSpacingSteps' in x && x.rankSpacingSteps ? `, ranks ${x.rankSpacingSteps.mean} steps apart` : ''}` : ''}${'fit' in x && x.fit ? `; ${x.fit}` : ''})`).join(', ')} in ${setLabel(project, index)}${worst ? `; largest step ${worst.stepSize} (${worst.performer})` : ''}${data.incomingMove?.closeCallCount ? `; ${data.incomingMove.closeCallCount} close call(s) in the move` : ''}${tight.length ? `. TOO TIGHT: ${tight.join('; ')}` : ''}.`, data, images };
 }
 
 export const formTools: Tool<Context>[] = [

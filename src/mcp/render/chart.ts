@@ -21,6 +21,8 @@ export interface ChartOptions {
   forms?: { points: Point[]; closed: boolean; name: string }[];
   markers?: { at: Point; text: string; color?: string }[];
   legend?: boolean; grid?: boolean; dotScale?: number; compact?: boolean;
+  /** Props and instruments: footprints drawn under the dots. */
+  props?: { x: number; y: number; width: number; depth: number; angle: number; name: string }[];
   /** Stored facings (0 = front sideline, 90 = Side 2): drawn as a tick from each dot. */
   facings?: Readonly<Record<string, number>>;
 }
@@ -86,6 +88,13 @@ export function drawChart(project: Project, o: ChartOptions): Canvas {
   const color = new Map(project.sections.map(s => [s.id, hex(s.color)]));
   const sectionOf = new Map(project.performers.map(p => [p.id, p.sectionId]));
   const dotR = Math.max(2, scale * .42 * (o.dotScale ?? 1));
+  for (const pr of o.props ?? []) {
+    const a = pr.angle * Math.PI / 180, ux = Math.cos(a), uy = Math.sin(a), hw = pr.width / 2, hd = pr.depth / 2;
+    const corner = (sx: number, sy: number): [number, number] => [X(pr.x + ux * hw * sx - uy * hd * sy), Y(pr.y + uy * hw * sx + ux * hd * sy)];
+    const q = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
+    c.triangle(q[0], q[1], q[2], [176, 168, 150], .9); c.triangle(q[0], q[2], q[3], [176, 168, 150], .9);
+    c.polyline([...q, q[0]], 1, INK, .5);
+  }
   for (const f of o.forms ?? []) {
     const pts = f.points.map(p => [X(p.x), Y(p.y)] as [number, number]);
     if (f.closed && pts.length) pts.push(pts[0]);

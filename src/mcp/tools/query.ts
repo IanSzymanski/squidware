@@ -73,7 +73,8 @@ export const queryTools: Tool<Context>[] = [
     inputSchema: S.obj({ session, ...when, region: S.obj({ type: S.enum(['rectangle', 'circle', 'ellipse', 'polygon', 'corridor', 'front-sideline']), from: { description: 'Point.' }, to: { description: 'Point.' }, center: { description: 'Point.' }, radius: { type: ['number', 'string'] }, radiusX: { type: ['number', 'string'] }, radiusY: { type: ['number', 'string'] }, points: S.arr({ description: 'Point.' }), width: { type: ['number', 'string'] } }, ['type']), within: { type: ['number', 'string'], description: 'Also report performers within this distance outside (yards or "2 steps").' }, members: memberSel }, ['session', 'region']), annotations: { readOnlyHint: true },
     run(args, ctx) {
       const s = sessionOf(ctx, args), w = at(s.project, args), r = regionTest(s.project, args.region as Region), within = args.within === undefined ? 0 : length(args.within as never);
-      const pool = args.members === undefined ? s.project.performers : members(s, args.members, 'members', w.positions);
+      // The strip in front of the pit is about marching members: fixed members (the pit itself) are left out unless named.
+      const pool = args.members !== undefined ? members(s, args.members, 'members', w.positions) : (args.region as Region).type === 'front-sideline' ? s.project.performers.filter(p => !s.fixed.has(p.id)) : s.project.performers;
       const inside = pool.filter(p => r.inside(w.positions[p.id])), near = pool.filter(p => !r.inside(w.positions[p.id]) && r.distance(w.positions[p.id]) <= within);
       return { summary: `${inside.length} inside the ${r.text}${within ? `, ${near.length} within ${Math.round(within * 100) / 100} yd` : ''} at ${w.label}.`, data: { at: w.label, inside: inside.map(p => p.label), near: near.map(p => ({ label: p.label, yards: Math.round(r.distance(w.positions[p.id]) * 100) / 100 })) } };
     },

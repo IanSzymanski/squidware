@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { sampleProject, setStartCount, totalCounts } from '../../domain';
+import { tempoAt } from '../../tempo';
 import { effectiveMove } from '../../groupMotion';
 import { sampleMovement } from '../../movementPaths';
 import { S } from '../schema';
@@ -18,10 +19,16 @@ import type { Point, Project } from '../../types';
 const session = S.str('Session ID.');
 const setRef = { type: ['integer', 'string'], description: 'Set number (1 = opening), ID or name.' };
 
+/** Tempo of the move into a set as the music has it: "66" or "66→76" through an accelerando or ritardando. */
+export function tempoText(project: Project, index: number): string {
+  const move = project.moves[index - 1], start = setStartCount(project, index - 1);
+  const a = Math.round(tempoAt(project, start + .01)), b = Math.round(tempoAt(project, start + move.counts - .01));
+  return a === b ? String(a) : `${a}→${b}`;
+}
 export function setTitle(project: Project, index: number) {
   const set = project.sets[index], arrival = setStartCount(project, index), m = measureOf(project, arrival), move = index ? project.moves[index - 1] : undefined;
   const title = `Set ${index + 1}${set.name && set.name !== String(index + 1) ? ` · ${set.name}` : ''}`;
-  const subtitle = [`count ${arrival}`, m ? `m${m.measure}${m.beat !== 1 ? ` beat ${m.beat}` : ''}${m.mark ? ` (${m.mark})` : ''}` : '', move ? `${move.counts} counts @ ${move.tempo}` : 'opening', `${project.performers.length} performers`].filter(Boolean).join(' · ');
+  const subtitle = [`count ${arrival}`, m ? `m${m.measure}${m.beat !== 1 ? ` beat ${m.beat}` : ''}${m.mark ? ` (${m.mark})` : ''}` : '', move ? `${move.counts} counts @ ${tempoText(project, index)}` : 'opening', `${project.performers.length} performers`].filter(Boolean).join(' · ');
   return { title, subtitle };
 }
 /** Sampled travel polylines for the move into a set (curves and group movement included). */
@@ -42,7 +49,12 @@ export function setCanvas(project: Project, index: number, o: SetRenderOptions =
   const { title, subtitle } = setTitle(project, index);
   const paths = o.paths === 'outgoing' && index < project.sets.length - 1 ? incomingPaths(project, index + 1) : o.paths !== 'none' ? incomingPaths(project, index) : {};
   const ghosts = o.ghosts !== false && index > 0 && o.paths !== 'none' && o.paths !== 'outgoing' ? Object.fromEntries(Object.keys(paths).map(id => [id, project.sets[index - 1].positions[id]])) : undefined;
-  return drawChart(project, { width: o.width, title, subtitle, positions: project.sets[index].positions, labels: o.labels, highlight: o.highlight, paths, ghosts, forms: o.forms === false ? [] : liveFormationOutlines(project, index), grid: o.grid, markers: o.markers, compact: o.compact, legend: o.legend, facings: o.facings === false ? undefined : project.sets[index].facings });
+  return drawChart(project, { width: o.width, title, subtitle, positions: project.sets[index].positions, labels: o.labels, highlight: o.highlight, paths, ghosts, forms: o.forms === false ? [] : liveFormationOutlines(project, index), grid: o.grid, markers: o.markers, compact: o.compact, legend: o.legend, facings: o.facings === false ? undefined : project.sets[index].facings, props: propsAt(project, index) });
+}
+/** Visible props at a set with their names. */
+export function propsAt(project: Project, index: number) {
+  const set = project.sets[index];
+  return (project.stagingObjects ?? []).flatMap(o => { const pose = set.staging?.[o.id]; return pose?.visible ? [{ x: pose.x, y: pose.y, width: pose.width, depth: pose.depth, angle: pose.angle, name: o.name }] : []; });
 }
 export const png = (canvas: Canvas): ImageOut => ({ data: Buffer.from(encodePng(canvas)).toString('base64'), mimeType: 'image/png' });
 export async function renderSetImage(project: Project, index: number, o: SetRenderOptions = {}) { return png(setCanvas(project, index, o)); }

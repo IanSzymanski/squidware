@@ -2,7 +2,7 @@
 import { validateProject } from '../domain';
 import { pruneAssignmentConstraints } from '../assignmentConstraints';
 import { ToolError } from './server';
-import type { DrillSet, Project } from '../types';
+import type { Point, DrillSet, Project } from '../types';
 
 export interface MusicTimeline {
   source: string; totalCounts: number; firstMeasure: number; pickupCounts: number;
@@ -39,6 +39,8 @@ export class Session {
   roles: Record<string, string> = {};
   /** Performers that stay put unless named explicitly (a front ensemble on the sideline). */
   fixed = new Set<string>();
+  /** The staging block cast_create stands everyone in; position filters on it would split arbitrarily. */
+  staging?: Record<string, Point>;
   findings = new Map<string, FindingRecord>();
   suggestions = new Map<string, Suggestion>();
   audio?: { path: string; name: string; size: number };

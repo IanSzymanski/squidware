@@ -312,6 +312,44 @@ export const visualTools: Tool<Context>[] = [
     },
   },
   {
+    name: 'pit_layout', title: 'Front ensemble layout',
+    description: `Lays out the front ensemble along the front sideline: one instrument prop per player (${Object.keys(frontEnsembleCatalog).join(', ')}) with its real footprint, each player standing behind their instrument facing the audience, in every set. instruments lists models in order from Side 1 (default: marimbas and vibraphones in the middle, keyboards, timpani and racks at the ends); gap is the space between instruments (default 0.75 yd); center defaults to the 50.`,
+    inputSchema: S.obj({ session, members: memberSel, instruments: S.arr(S.enum(Object.keys(frontEnsembleCatalog))), gap: lengthS, center: pointS, depthFromSideline: lengthS }, ['session']),
+    run(args, ctx) {
+      const s = sessionOf(ctx, args), p = s.project;
+      const people = sortedLabels(args.members === undefined ? p.performers.filter(x => s.fixed.has(x.id)) : members(s, args.members, 'members'));
+      if (!people.length) throw new ToolError('No front ensemble: give members (for example "pit").');
+      const n = people.length, defaults: FrontEnsembleModel[] = [];
+      // Keyboards in the middle, voices and percussion outward.
+      const middle: FrontEnsembleModel[] = ['marimba', 'vibraphone', 'marimba', 'vibraphone', 'xylophone', 'marimba', 'vibraphone', 'marimba'], ends: FrontEnsembleModel[] = ['synth', 'timpani', 'rack', 'rack'];
+      for (let k = 0; k < n; k++) defaults.push(k < n - ends.length || n <= 4 ? middle[k % middle.length] : ends[k - (n - ends.length)]);
+      const models = ((args.instruments as FrontEnsembleModel[] | undefined) ?? defaults).slice(0, n);
+      if (models.length < n) throw new ToolError(`instruments lists ${models.length} for ${n} players; give one per player.`);
+      const gap = args.gap === undefined ? .75 : length(args.gap as never, 'yards', 'gap');
+      const widths = models.map(m => frontEnsembleCatalog[m].width), total = widths.reduce((a, b) => a + b, 0) + gap * (n - 1);
+      const c = args.center === undefined ? { x: p.field.width / 2, y: p.field.height } : point(p, args.center as PointInput, 'center');
+      const sideline = args.depthFromSideline === undefined ? .25 : length(args.depthFromSideline as never, 'yards', 'depthFromSideline');
+      if (total > p.field.width) throw new ToolError(`The instruments need ${Math.round(total)} yd side to side; the field is ${p.field.width} yd. Narrow the gap or list fewer.`);
+      let x = Math.max(0, Math.min(p.field.width - total, c.x - total / 2));
+      const placed = models.map((model, k) => { const d = frontEnsembleCatalog[model], at = { x: x + d.width / 2, y: Math.min(p.field.height, c.y) - sideline - d.depth / 2 }; x += d.width + gap; return { model, at, d, player: people[k] }; });
+      const used = new Set([...p.performers.map(q => q.id), ...(p.stagingObjects ?? []).map(o => o.id)]);
+      const counts = new Map<string, number>();
+      edit(s, `Front ensemble layout (${n})`, draft => {
+        const keep = (draft.stagingObjects ?? []).filter(o => !o.id.startsWith('pit-'));
+        const objects = placed.map(pl => { const k = (counts.get(pl.model) ?? 0) + 1; counts.set(pl.model, k); let id = `pit-${pl.model}-${k}`; while (used.has(id)) id += '-b'; return { id, name: `${frontEnsembleCatalog[pl.model].name.split(' /')[0]} ${k}`, model: pl.model }; });
+        draft.stagingObjects = [...keep, ...objects];
+        for (const set of draft.sets) {
+          const staging: Record<string, StagingPose> = Object.fromEntries(Object.entries(set.staging ?? {}).filter(([id]) => keep.some(o => o.id === id)));
+          placed.forEach((pl, k) => { staging[objects[k].id] = { x: pl.at.x, y: pl.at.y, width: pl.d.width, depth: pl.d.depth, height: pl.d.height, angle: 0, visible: true }; });
+          set.staging = staging;
+          set.positions = { ...set.positions, ...Object.fromEntries(placed.map(pl => [pl.player.id, { x: pl.at.x, y: Math.max(0, pl.at.y - pl.d.depth / 2 - .7) }])) };
+          set.facings = { ...(set.facings ?? {}), ...Object.fromEntries(placed.map(pl => [pl.player.id, 0])) };
+        }
+      });
+      return { summary: `Front ensemble: ${placed.map(pl => `${pl.player.label} ${pl.model}`).join(', ')}; ${Math.round(total * 10) / 10} yd wide, centred at ${Math.round(c.x * 10) / 10}.`, data: { players: placed.map(pl => ({ label: pl.player.label, instrument: pl.model, x: Math.round(pl.at.x * 100) / 100 })) } };
+    },
+  },
+  {
     name: 'dot_sheets', title: 'Coordinate (dot) sheets',
     description: 'Per-performer coordinate sheets as performers learn them: each set with its measure, counts, side-to-side and front-to-back coordinates in 8-to-5 steps (the app’s wording) and facing. Markdown (one table per performer), CSV or JSON. path writes a file (needed for large casts); precision whole, half, quarter (default) or decimal.',
     inputSchema: S.obj({ session, members: memberSel, format: S.enum(['markdown', 'csv', 'json']), precision: S.enum(['whole', 'half', 'quarter', 'decimal']), fromSet: setRef, toSet: setRef, path: S.str('File to write (relative to the server working directory).'), overwrite: S.bool() }, ['session']),

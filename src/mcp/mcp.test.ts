@@ -232,7 +232,9 @@ describe('analysis, repair, lint and queries', () => {
     const near = await call('query_nearest', { session: s.session, set: 10, performer: 'S2', k: 3 });
     expect(near.nearest).toHaveLength(3);
     const lane = await call('query_clearance', { session: s.session, set: 1, region: { type: 'front-sideline', width: 2 } });
-    expect(lane.inside.length).toBeGreaterThanOrEqual(13);
+    expect(lane.inside).toHaveLength(0);
+    const pit = await call('query_clearance', { session: s.session, set: 1, members: 'everyone', region: { type: 'front-sideline', width: 2 } });
+    expect(pit.inside.length).toBeGreaterThanOrEqual(13);
     const free = await call('query_free_space', { session: s.session, set: 1 });
     expect(free.openAreas.length).toBeGreaterThan(0);
   });
@@ -277,6 +279,48 @@ describe('visual production', () => {
     const back = parseProject(fs.readFileSync(saved, 'utf8'));
     expect(back.choreography).toHaveLength(1);
     expect(back.stagingObjects).toHaveLength(1);
+  });
+});
+
+describe('section-aware staging and design checks', () => {
+  it('places sections by rank symmetrically, composes transforms, keeps intervals and critiques the arc', async () => {
+    const { session } = await call('project_create', { title: 'Staging', preset: 'dci-world-class-165' });
+    await call('pit_layout', { session });
+    let p = sessionProject(session);
+    expect(p.stagingObjects!.length).toBe(13);
+    await call('set_add', { session, counts: 32 });
+    const brass = await call('form_place', { session, set: 2, placements: [{ members: 'brass', name: 'Brass', assign: 'section-ranks', rankSections: [['Mellophones', 'Sopranos'], ['Tubas', 'Euphoniums', 'Baritones', 'Trombones']], shape: { type: 'arc', from: 'S1 on the 25, 2 behind FH', to: '50, 0 behind FH', bulge: '3 steps', ranks: 2, rankInterval: '3 steps', mirror: true } }] });
+    expect(brass.placements[0].rankSpacingSteps.mean).toBeGreaterThan(2.5);
+    p = sessionProject(session);
+    const label = new Map(p.performers.map(x => [x.id, x])), sec = (id: string) => p.sections.find(x => x.id === label.get(id)!.sectionId)!.name;
+    const front = p.performers.filter(x => ['Mellophones', 'Sopranos'].includes(sec(x.id))).map(x => p.sets[1].positions[x.id]);
+    const back = p.performers.filter(x => ['Tubas', 'Euphoniums', 'Baritones', 'Trombones'].includes(sec(x.id))).map(x => p.sets[1].positions[x.id]);
+    expect(Math.min(...front.map(q => q.y))).toBeGreaterThan(Math.max(...back.map(q => q.y)) - 3);
+    // Centre-out: mellophones (listed first) hold the middle of the front rank, symmetric across the 50.
+    const mellos = p.performers.filter(x => sec(x.id) === 'Mellophones').map(x => p.sets[1].positions[x.id]);
+    expect(Math.max(...mellos.map(q => Math.abs(q.x - 50)))).toBeLessThan(Math.min(...p.performers.filter(x => sec(x.id) === 'Sopranos').map(x => Math.abs(p.sets[1].positions[x.id].x - 50))) + .01);
+    expect(Math.abs(mellos.reduce((a, q) => a + q.x, 0) / mellos.length - 50)).toBeLessThan(.01);
+    await call('set_add', { session, counts: 16 });
+    const moved = await call('move_transform', { session, set: 3, members: 'brass', op: 'combined', ops: [{ op: 'rotate', degrees: 20, pivot: { form: 'Brass 1', at: 'center' } }, { op: 'translate', back: 4 }] });
+    expect(moved.pivot).toBeDefined();
+    expect((await fails('move_transform', { session, set: 3, members: 'brass', op: 'rotate' })).message).toMatch(/needs degrees/);
+    await call('set_add', { session, counts: 16 });
+    await call('move_transform', { session, set: 4, members: 'brass', op: 'scale', factor: .75, preserveIntervals: true });
+    p = sessionProject(session);
+    // Rank spacing (back rank to the nearest front-rank player) survives the scale; the arc itself tightens.
+    const rankGap = (i: number) => { const f = p.performers.filter(x => ['Mellophones', 'Sopranos'].includes(sec(x.id))).map(x => p.sets[i].positions[x.id]); const b = p.performers.filter(x => ['Tubas', 'Euphoniums', 'Baritones', 'Trombones'].includes(sec(x.id))).map(x => p.sets[i].positions[x.id]); return b.reduce((a, q) => a + Math.min(...f.map(r => Math.hypot(q.x - r.x, q.y - r.y))), 0) / b.length; };
+    expect(Math.abs(rankGap(3) - rankGap(2)) / rankGap(2)).toBeLessThan(.1);
+    const span = (i: number) => { const xs = p.performers.filter(x => ['Mellophones', 'Sopranos'].includes(sec(x.id))).map(x => p.sets[i].positions[x.id].x); return Math.max(...xs) - Math.min(...xs); };
+    expect(span(3)).toBeLessThan(span(2) * .9);
+    const critique = await call('show_critique', { session });
+    expect(critique.notes.some((n: string) => n.startsWith('Density'))).toBe(true);
+    expect(critique.sets).toHaveLength(4);
+    const lint = await call('drill_lint', { session, profile: 'dci-world-class' });
+    // The battery and guard never left the staging block: parked sections are flagged, the moving brass are not.
+    const parked = lint.warnings.filter((w: Out) => w.rule === 'section-static').map((w: Out) => w.rationale.split(' hold')[0]);
+    expect(parked).toContain('Snares');
+    expect(parked).not.toContain('Sopranos');
+    expect((await fails('form_place', { session, set: 1, placements: [{ members: 'brass@side1', shape: { type: 'line', from: 'S1 on the 30, on FH', to: 'S1 on the 45, on FH' } }] })).message).toMatch(/staging block/);
   });
 });
 

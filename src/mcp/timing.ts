@@ -13,6 +13,8 @@ const round = (n: number, k = 1e4) => Math.round(n * k) / k;
 /** Accent groupings drill writers expect for common meters. */
 export function meterOf(text: string | [number, number] | Meter): Meter {
   if (typeof text === 'object' && !Array.isArray(text)) return text;
+  // "7/8 (3+2+2)" and "7/8 3+2+2" read as the grouped form "7/8:3+2+2".
+  if (typeof text === 'string') { const g = /^\s*(\d+\s*\/\s*\d+)\s*[(\s]\s*(\d+(?:\s*\+\s*\d+)+)\s*\)?\s*$/.exec(text); if (g) text = `${g[1].replace(/\s+/g, '')}:${g[2].replace(/\s+/g, '')}`; }
   const [n, d] = Array.isArray(text) ? text : (() => { const m = /^\s*(\d+)\s*\/\s*(\d+)/.exec(text); if (!m) throw new ToolError(`Meter “${text}” should look like 4/4, 6/8 or 7/8:2+2+3.`); return [Number(m[1]), Number(m[2])]; })();
   if (typeof text === 'string' && text.includes(':')) {
     try { return parseMeterText(text); } catch (e) { throw new ToolError((e as Error).message); }

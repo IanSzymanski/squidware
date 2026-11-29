@@ -4,8 +4,8 @@ import { bezierFormationPoints } from '../../bezierFormations';
 import { validateLiveFormations } from '../../liveFormations';
 import { compileRoute } from '../../sharedRoutes';
 import { leaderDistance, memberDistance } from '../../groupMotion';
-import { arcPath, detourPath, spiralPath, spiralPoint, earlyPath, latePath, windowPath } from '../../authoring/paths';
-import { centroid, dist, mirrorFrontBack, mirrorSides, P, rotateAbout, scaleAbout, STEP, lerp } from '../../authoring/geometry';
+import { arcPath, detourPath, sampledPath, spiralPath, spiralPoint, earlyPath, latePath, windowPath } from '../../authoring/paths';
+import { centroid, dist, fitCircleCenter, mirrorFrontBack, mirrorSides, P, rotateAbout, scaleAbout, STEP, lerp } from '../../authoring/geometry';
 import { ellipseRoute, curveRoute, polylineRoute } from '../../authoring/curves';
 import { routeProject } from '../../authoring/routes';
 import { naturalCompare } from '../../authoring/assignment';
@@ -16,14 +16,38 @@ import { angle, describe, length, point, setIndex, setLabel, type PointInput } f
 import { moveReport } from './forms';
 import type { GroupMotion, LiveFormation, PathSegment, PerformerPath, Point, Project, SharedRoute } from '../../types';
 
+const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / Math.max(1, v.length);
+/** q moved `delta` yards straight away from the pivot (toward it when negative). */
+const radial = (q: Point, pivot: Point, delta: number): Point => { const d = dist(q, pivot); return d < 1e-9 ? q : P(pivot.x + (q.x - pivot.x) * (d + delta) / d, pivot.y + (q.y - pivot.y) * (d + delta) / d); };
 const session = S.str('Session ID.');
 const setRef = { type: ['integer', 'string'], description: 'Destination set of the move: number, ID or name (the move runs from the set before it).' };
 const memberSel = { description: 'Performers (labels, ranges, sections, groups, role:<name>, all). Order matters for group movement (leader first) and ripples.' };
 const lengthS = { type: ['number', 'string'], description: 'Yards or "4 steps".' };
 const pointS = { description: 'Point: {x, y} yards or drill text ("50, front hash").' };
 
+/** A point of a live formation in the picture the move starts from: its ends (by slot), the end nearer or farther from the 50, its front or back member, or its centre. */
+function formPivot(project: Project, positions: Record<string, Point>, name: string, at: string): Point {
+  const set = project.sets.find(x => x.positions === positions);
+  const form = set?.liveFormations?.find(f => f.name.toLowerCase() === name.toLowerCase());
+  if (!form) throw new ToolError(`No live formation “${name}” in the set the move starts from. Forms there: ${set?.liveFormations?.map(f => f.name).join(', ') || 'none'}.`);
+  const sorted = [...form.members].sort((a, b) => a.slot - b.slot), pts = sorted.map(m => positions[m.performerId]);
+  const first = pts[0], last = pts[pts.length - 1], axis = project.field.width / 2;
+  switch (at) {
+    case 'start': return first;
+    case 'end': return last;
+    case 'inner-end': return Math.abs(first.x - axis) <= Math.abs(last.x - axis) ? first : last;
+    case 'outer-end': return Math.abs(first.x - axis) > Math.abs(last.x - axis) ? first : last;
+    case 'front': return pts.reduce((b, q) => q.y > b.y ? q : b);
+    case 'back': return pts.reduce((b, q) => q.y < b.y ? q : b);
+    case 'center': return centroid(pts);
+    default: throw new ToolError(`pivot.at must be start, end, inner-end, outer-end, front, back or center (got ${at}).`);
+  }
+}
+
 function pivotOf(project: Project, input: unknown, ids: string[], positions: Record<string, Point>, s: Parameters<typeof members>[0]): Point {
   if (input === undefined || input === 'centroid' || input === 'center of group') return centroid(ids.map(id => positions[id]));
+  const formRef = input && typeof input === 'object' && 'form' in (input as object) ? input as { form: string; at?: string } : typeof input === 'string' && /^form:/i.test(input) ? { form: input.slice(5).split('@')[0].trim(), at: input.split('@')[1]?.trim() } : undefined;
+  if (formRef) return formPivot(project, positions, formRef.form, formRef.at ?? 'center');
   if (typeof input === 'string' && !/[,;]/.test(input) && input !== 'center' && input !== 'midfield') {
     const who = members(s, input); if (who.length === 1) return positions[who[0].id];
     return centroid(who.map(p => positions[p.id]));
@@ -70,34 +94,71 @@ export const motionTools: Tool<Context>[] = [
   {
     name: 'move_transform', title: 'Transform a group',
     description: 'Computes a group’s destination from where it stands in the previous set: rotate (pinwheel/gate turn about a pivot, on circular arcs), spiral (rotate + scale on spiral arcs), translate (steps forward/back/side 1/side 2), scale/expand (about a pivot), mirror-sides (across the 50) or mirror-front-back. Writes the destination dots and travel paths; live formations travel with the group when it moves as a whole. pivot: point, performer label, "centroid" (default).',
-    inputSchema: S.obj({ session, set: setRef, members: memberSel, op: S.enum(['rotate', 'spiral', 'translate', 'scale', 'expand', 'mirror-sides', 'mirror-front-back']), pivot: { description: 'Pivot: point, performer label (gate turn about the end person) or "centroid".' }, degrees: S.num('Rotation; positive turns from Side 2 toward the front (clockwise on the chart).'), factor: S.num('Scale factor (spiral/scale/expand); 0.8 contracts.'), forward: lengthS, back: lengthS, side1: lengthS, side2: lengthS, unit: S.enum(['steps', 'yards'], 'Unit for bare translate numbers (default steps).'), path: S.enum(['arc', 'straight'], 'Travel on arcs (default for rotate/spiral) or straight lines.'), axis: S.num('Mirror axis in yards (x for mirror-sides, default 50; y for front-back, default field middle).') }, ['session', 'set', 'members', 'op']),
+    inputSchema: S.obj({ session, set: setRef, members: memberSel, op: S.enum(['rotate', 'spiral', 'translate', 'scale', 'expand', 'mirror-sides', 'mirror-front-back', 'combined'], 'The transform; use "combined" with ops for several at once.'), pivot: { description: 'Pivot: point, performer label (gate turn about the end person), "centroid" (default), or a point of a live formation in the starting set: {form: "Impact", at: "inner-end" | "outer-end" | "start" | "end" | "front" | "back" | "center"} (or "form:Impact@inner-end").' }, ops: { type: 'array', items: { type: 'object' }, description: 'Several ops composed in order and travelled together on one smooth path, e.g. [{op: "rotate", degrees: 90}, {op: "translate", forward: 8}]; each takes the same fields as a single op (its own pivot optional). Mirrors cannot be combined.' }, preserveIntervals: S.bool('scale/expand/spiral: move every member the same distance toward or away from the pivot instead of scaling distances, so rank spacing on concentric forms stays the same. Without a pivot, the pivot is the group’s fitted centre of curvature.'), degrees: S.num('Rotation; positive turns from Side 2 toward the front (clockwise on the chart).'), factor: S.num('Scale factor (spiral/scale/expand); 0.8 contracts.'), forward: lengthS, back: lengthS, side1: lengthS, side2: lengthS, unit: S.enum(['steps', 'yards'], 'Unit for bare translate numbers (default steps).'), path: S.enum(['arc', 'straight'], 'Travel on arcs (default for rotate/spiral) or straight lines.'), axis: S.num('Mirror axis in yards (x for mirror-sides, default 50; y for front-back, default field middle).') }, ['session', 'set', 'members', 'op']),
     run(args, ctx) {
       const s = sessionOf(ctx, args), p = s.project, index = setIndex(p, args.set);
       if (index === 0) throw new ToolError('Set 1 is the opening picture. Transform into a later set (the move starts from the set before).');
       const people = members(s, args.members, 'members', p.sets[index - 1].positions), ids = people.map(x => x.id), from = p.sets[index - 1].positions, op = String(args.op);
-      const pivot = pivotOf(p, args.pivot, ids, from, s), degrees = Number(args.degrees ?? 0), factor = Number(args.factor ?? 1), unit = (args.unit as 'steps' | 'yards') ?? 'steps';
-      const v = (k: string) => args[k] === undefined ? 0 : length(args[k] as never, unit, k);
-      let f: (q: Point) => Point;
-      switch (op) {
-        case 'rotate': f = q => rotateAbout(q, pivot, degrees); break;
-        case 'spiral': f = q => spiralPoint(q, pivot, degrees, factor); break;
-        case 'translate': { const dx = v('side2') - v('side1'), dy = v('forward') - v('back'); f = q => P(q.x + dx, q.y + dy); break; }
-        case 'scale': case 'expand': f = q => scaleAbout(q, pivot, factor); break;
-        case 'mirror-sides': { const axis = Number(args.axis ?? p.field.width / 2); f = q => mirrorSides(q, axis); break; }
-        case 'mirror-front-back': { const axis = Number(args.axis ?? p.field.height / 2); f = q => mirrorFrontBack(q, axis); break; }
-        default: throw new ToolError(`Unknown op ${op}.`);
-      }
+      const unit = (args.unit as 'steps' | 'yards') ?? 'steps';
+      // One op, or several composed in order (ops: [{op: "rotate", degrees: 90}, {op: "translate", forward: 8}]) and travelled together.
+      if (op === 'combined' && !Array.isArray(args.ops)) throw new ToolError('combined needs ops, e.g. [{op: "rotate", degrees: 90}, {op: "translate", forward: 8}].');
+      const list = (args.ops as Record<string, unknown>[] | undefined) ?? [{ ...args, op }];
+      if (!list.length) throw new ToolError('ops needs at least one op.');
+      type Motion = { op: string; at: (q: Point, u: number) => Point; degrees: number; factor: number; rigid: boolean };
+      const pivots: Point[] = [];
+      const motions: Motion[] = list.map((o, k) => {
+        const name = String(o.op ?? ''), label = list.length > 1 ? `ops[${k}]` : 'op';
+        const preserveDefault = !!o.preserveIntervals && o.pivot === undefined && args.pivot === undefined ? fitCircleCenter(ids.map(id => from[id])) : undefined;
+        const pivot = preserveDefault ?? pivotOf(p, o.pivot ?? args.pivot, ids, from, s);
+        const v = (key: string) => o[key] === undefined ? 0 : length(o[key] as never, (o.unit as 'steps' | 'yards') ?? unit, key);
+        const need = (key: string, what: string) => { if (o[key] === undefined) throw new ToolError(`${label} ${name} needs ${key} (${what}).`); return Number(o[key]); };
+        const preserve = !!o.preserveIntervals;
+        if (preserveDefault) pivots.push(pivot);
+        switch (name) {
+          case 'rotate': { const d = need('degrees', 'positive turns from Side 2 toward the front'); return { op: name, degrees: d, factor: 1, rigid: true, at: (q, u) => rotateAbout(q, pivot, d * u) }; }
+          case 'spiral': {
+            const d = Number(o.degrees ?? 0), f = Number(o.factor ?? 1); if (o.degrees === undefined && o.factor === undefined) throw new ToolError(`${label} spiral needs degrees and/or factor.`);
+            if (!preserve) return { op: name, degrees: d, factor: f, rigid: true, at: (q, u) => spiralPoint(q, pivot, d * u, Math.pow(f, u)) };
+            const delta = (f - 1) * mean(ids.map(id => dist(from[id], pivot)));
+            return { op: name, degrees: d, factor: 1, rigid: false, at: (q, u) => radial(rotateAbout(q, pivot, d * u), pivot, delta * u) };
+          }
+          case 'translate': { const dx = v('side2') - v('side1'), dy = v('forward') - v('back'); if (!dx && !dy) throw new ToolError(`${label} translate needs forward, back, side1 or side2.`); return { op: name, degrees: 0, factor: 1, rigid: true, at: (q, u) => P(q.x + dx * u, q.y + dy * u) }; }
+          case 'scale': case 'expand': {
+            const f = need('factor', '0.8 contracts, 1.25 expands');
+            if (!preserve) return { op: name, degrees: 0, factor: f, rigid: true, at: (q, u) => scaleAbout(q, pivot, 1 + (f - 1) * u) };
+            // Every member moves the same distance toward or away from the pivot: rank spacing on concentric forms stays the same.
+            const delta = (f - 1) * mean(ids.map(id => dist(from[id], pivot)));
+            return { op: name, degrees: 0, factor: 1, rigid: false, at: (q, u) => radial(q, pivot, delta * u) };
+          }
+          case 'mirror-sides': case 'mirror-front-back': {
+            if (list.length > 1) throw new ToolError('Mirrors cannot be combined with other ops; mirror in its own move.');
+            const axis = Number(o.axis ?? (name === 'mirror-sides' ? p.field.width / 2 : p.field.height / 2));
+            return { op: name, degrees: 0, factor: 1, rigid: true, at: (q, u) => u < 1 ? q : name === 'mirror-sides' ? mirrorSides(q, axis) : mirrorFrontBack(q, axis) };
+          }
+          default: throw new ToolError(`Unknown op ${name}. Use rotate, spiral, translate, scale, expand, mirror-sides or mirror-front-back.`);
+        }
+      });
+      const motion = (q: Point, u: number) => motions.reduce((acc, m) => m.at(acc, u), q);
+      const f = (q: Point) => motion(q, 1);
+      const degrees = motions.reduce((a, m) => a + m.degrees, 0), factor = motions.reduce((a, m) => a * m.factor, 1);
       const updates: Record<string, Point> = {}, pathsOut: Record<string, PerformerPath> = {};
-      const counts = p.moves[index - 1].counts, arcs = (op === 'rotate' || op === 'spiral') && args.path !== 'straight';
+      const counts = p.moves[index - 1].counts, single = motions.length === 1 ? motions[0] : undefined;
+      const turning = motions.some(m => m.degrees !== 0), arcs = turning && args.path !== 'straight';
       const off: string[] = [];
       for (const person of people) {
         const q = f(from[person.id]);
         if (q.x < -1e-6 || q.y < -1e-6 || q.x > p.field.width + 1e-6 || q.y > p.field.height + 1e-6) off.push(`${person.label} → ${describe(p, P(Math.max(0, Math.min(p.field.width, q.x)), Math.max(0, Math.min(p.field.height, q.y))))}`);
         updates[person.id] = P(Math.max(0, Math.min(p.field.width, q.x)), Math.max(0, Math.min(p.field.height, q.y)));
-        if (arcs) { const path = op === 'rotate' ? arcPath(from[person.id], pivot, degrees, counts, p.field) : spiralPath(from[person.id], pivot, degrees, factor, counts, p.field); if (path) pathsOut[person.id] = path; }
+        if (!arcs || dist(from[person.id], q) < .05 && Math.abs(degrees) < .5) continue;
+        let path: PerformerPath | undefined;
+        if (single?.op === 'rotate') path = arcPath(from[person.id], pivotOf(p, list[0].pivot ?? args.pivot, ids, from, s), degrees, counts, p.field);
+        else if (single?.op === 'spiral' && single.rigid) path = spiralPath(from[person.id], pivotOf(p, list[0].pivot ?? args.pivot, ids, from, s), degrees, factor, counts, p.field);
+        else path = sampledPath(u => motion(from[person.id], u), counts, p.field, Math.max(2, Math.min(8, Math.ceil(Math.abs(degrees) / 45))));
+        if (path) pathsOut[person.id] = path;
       }
       if (off.length) throw new ToolError(`The transform takes ${off.length} performer(s) off the field: ${off.slice(0, 6).join('; ')}. Move the pivot or reduce the angle/scale.`);
-      const forms = transformForms(p, index - 1, new Set(ids), op === 'expand' ? 'scale' : op, f, degrees, op === 'scale' || op === 'expand' || op === 'spiral' ? factor : 1, op.startsWith('mirror'));
+      const rigid = motions.every(m => m.rigid), mirrorOp = single?.op.startsWith('mirror') ?? false;
+      const forms = rigid ? transformForms(p, index - 1, new Set(ids), turning ? 'rotate' : 'scale', f, degrees, factor, mirrorOp) : [];
       const { project, notes } = edit(s, `${op} ${people.length} performer(s) into ${setLabel(p, index)}`, draft => {
         const n = placeDots(draft, index, updates);
         const move = draft.moves[index - 1];
@@ -111,13 +172,14 @@ export const motionTools: Tool<Context>[] = [
         if (valid.length < forms.length) n.push(`${forms.length - valid.length} live formation(s) could not follow the transform exactly; their members are plain dots.`);
         return n;
       });
-      return { summary: `${op} of ${people.length} performer(s) into ${setLabel(project, index)}${Object.keys(pathsOut).length ? ` on ${Object.keys(pathsOut).length} ${op === 'spiral' ? 'spiral' : 'arc'} path(s)` : ''}.`, data: { pivot: { x: pivot.x, y: pivot.y, drill: describe(project, pivot) }, forms: forms.length, incomingMove: moveReport(project, index, new Set(ids)), ...(notes.length ? { notes } : {}) } };
+      const pivot = pivots[0] ?? pivotOf(p, list[0].pivot ?? args.pivot, ids, from, s), what = motions.map(m => m.op).join(' + ');
+      return { summary: `${what} of ${people.length} performer(s) into ${setLabel(project, index)}${Object.keys(pathsOut).length ? ` on ${Object.keys(pathsOut).length} ${single?.op === 'spiral' ? 'spiral' : 'curved'} path(s)` : ''}${!rigid ? '; intervals kept, so live formations became dots' : ''}.`, data: { pivot: { x: pivot.x, y: pivot.y, drill: describe(project, pivot) }, forms: forms.length, incomingMove: moveReport(project, index, new Set(ids)), ...(notes.length ? { notes } : {}) } };
     },
   },
   {
     name: 'move_schedule', title: 'Time a move',
     description: 'Shapes when performers travel inside a move: late (hold, then go), early (arrive early, then hold), window (travel only between start and end counts), ripple (staggered departures in member order, all arrive together), cascade (staggered arrivals), canon (same travel time, staggered start and end), stabs (travel in bursts on hit counts), hold (stay on the previous dot), clear (straight travel again). Curved paths keep their shape inside the travel window. Counts are local to the move.',
-    inputSchema: S.obj({ session, set: setRef, members: memberSel, pattern: S.enum(['late', 'early', 'window', 'ripple', 'cascade', 'canon', 'stabs', 'hold', 'clear']), counts: S.num('late/early: counts to hold; ripple/cascade/canon: counts between successive members.'), spread: S.num('ripple/cascade/canon: total stagger in counts across the group (instead of counts).'), start: S.num('window start count.'), end: S.num('window end count.'), travel: S.num('canon: counts each member travels.'), hits: S.arr(S.num(), 'stabs: local counts where bursts start.'), burst: S.num('stabs: counts per burst (default 1).'), order: S.enum(['given', 'by-label', 'side1-to-side2', 'side2-to-side1', 'front-to-back', 'back-to-front', 'from-center'], 'Ripple order (default given).') }, ['session', 'set', 'members', 'pattern']),
+    inputSchema: S.obj({ session, set: setRef, members: memberSel, pattern: S.enum(['late', 'early', 'window', 'ripple', 'cascade', 'canon', 'stabs', 'hold', 'clear']), counts: S.num('late/early: counts to hold; ripple/cascade/canon: counts between successive members.'), spread: S.num('ripple/cascade/canon: total stagger in counts across the group (instead of counts).'), start: S.num('window start count.'), end: S.num('window end count.'), travel: S.num('canon: counts each member travels.'), hits: S.arr(S.num(), 'stabs: local counts where bursts start.'), burst: S.num('stabs: counts per burst (default 1).'), order: S.enum(['given', 'by-label', 'side1-to-side2', 'side2-to-side1', 'front-to-back', 'back-to-front', 'from-center', 'to-center', 'longest-first', 'shortest-first'], 'Ripple order (default given).') }, ['session', 'set', 'members', 'pattern']),
     run(args, ctx) {
       const s = sessionOf(ctx, args), p = s.project, index = setIndex(p, args.set);
       if (index === 0) throw new ToolError('Set 1 has no incoming move.');
@@ -127,7 +189,7 @@ export const motionTools: Tool<Context>[] = [
       const grouped = people.filter(x => move.groupMotions?.some(g => g.members.includes(x.id)));
       if (grouped.length && pattern !== 'hold') throw new ToolError(`${labels(grouped, 8)} use group movement in this move; edit the group (group_motion cues) instead of individual timing.`);
       const order = String(args.order ?? 'given'), c = centroid(people.map(x => from[x.id]));
-      const keyOf: Record<string, (id: string) => number> = { 'side1-to-side2': id => from[id].x, 'side2-to-side1': id => -from[id].x, 'front-to-back': id => -from[id].y, 'back-to-front': id => from[id].y, 'from-center': id => dist(from[id], c) };
+      const keyOf: Record<string, (id: string) => number> = { 'side1-to-side2': id => from[id].x, 'side2-to-side1': id => -from[id].x, 'front-to-back': id => -from[id].y, 'back-to-front': id => from[id].y, 'from-center': id => dist(from[id], c), 'to-center': id => -dist(from[id], c), 'longest-first': id => -dist(from[id], to[id]), 'shortest-first': id => dist(from[id], to[id]) };
       if (order === 'by-label') people = [...people].sort((a, b) => naturalCompare(a.label, b.label));
       else if (keyOf[order]) people = [...people].sort((a, b) => keyOf[order](a.id) - keyOf[order](b.id));
       const moving = people.filter(x => dist(from[x.id], to[x.id]) > 1e-9 || !!move.paths[x.id]);
@@ -270,6 +332,12 @@ export const motionTools: Tool<Context>[] = [
         }
       }
       const speedArg = args.speed !== undefined ? Number(args.speed) : undefined;
+      if (!carried && args.interval === undefined && people.every(x => proj.get(x.id)!.offset < .1)) {
+        // Members already standing on the route at an even spacing keep it: no re-spacing connectors.
+        const ds = people.map(x => proj.get(x.id)!.distance), gaps = ds.slice(1).map((d, k) => { const g = direction * (ds[k] - d); return route!.closed ? ((g % L) + L) % L : g; });
+        const avg = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+        if (avg > .05 && gaps.every(g => Math.abs(g - avg) <= .05 * avg + .02)) { interval = avg; warnings.push(`Interval ${Math.round(avg * 100) / 100} yd (${Math.round(avg / STEP * 10) / 10} steps) taken from where the members stand on the route.`); }
+      }
       interval ??= args.interval !== undefined ? length(args.interval as never, 'yards', 'interval') : mode === 'conveyor' && route.closed ? L / people.length : 2 * STEP;
       const memberIds = people.map(x => x.id);
       if (!carried) {
@@ -292,7 +360,7 @@ export const motionTools: Tool<Context>[] = [
             entry = Math.max(1, Math.ceil(far / .8));
             const farthest = memberIds.map((id, r) => ({ id, d: offsets[r] })).sort((a, b) => b.d - a.d).slice(0, 3).map(x => `${p.performers.find(q => q.id === x.id)!.label} ${Math.round(x.d * 10) / 10} yd`).join(', ');
             if (entry > counts / 2) throw new ToolError(`Getting onto ${route.name} needs about ${entry} counts of a ${counts}-count move (farthest from their route spots: ${farthest}). Place them on the route in the previous set first (form_place shape {type: "route", route: "${route.name}"}), or use prepare: "source".`);
-            warnings.push(`Members join the route with ${entry}-count entry connectors.`);
+            warnings.push(`Members join the route with ${entry}-count entry connectors: they are not at the group’s spacing (${Math.round(interval * 100) / 100} yd behind the leader at ${Math.round(phase! * 10) / 10} yd along the route; farthest ${farthest}). Give interval to match how they stand, or place them on the route first.`);
           }
         }
       }

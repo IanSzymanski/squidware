@@ -104,11 +104,26 @@ function neighbourhood(project: Project, moveIndex: number, ids: string[], radiu
 }
 const score = (issues: TransitionIssue[]) => issues.reduce((n, i) => n + (i.severity === 'danger' ? 3 : 1), 0);
 
+/** Fixes beyond local tweaks: where the findings come from and what to restage. */
+function structuralHints(project: Project, mi: number, issues: TransitionIssue[], best?: { findingsAfter: number; dangerAfter: number }): string[] {
+  const hints: string[] = [], dest = project.sets[mi + 1], label = new Map(project.performers.map(p => [p.id, p]));
+  const formOf = (id: string) => dest.liveFormations?.find(f => f.members.some(m => m.performerId === id))?.name ?? project.sections.find(x => x.id === label.get(id)?.sectionId)?.name ?? 'dots';
+  const pairs = issues.filter(i => i.performerIds.length === 2 && i.type === 'collision');
+  const across = new Map<string, number>();
+  for (const i of pairs) { const a = formOf(i.performerIds[0]), b = formOf(i.performerIds[1]); if (a !== b) { const key = [a, b].sort().join(' × '); across.set(key, (across.get(key) ?? 0) + 1); } }
+  const top = [...across].sort((x, y) => y[1] - x[1]).slice(0, 3);
+  if (top.length && top.reduce((n, [, k]) => n + k, 0) * 2 >= pairs.length) hints.push(`${top.map(([k, n]) => `${k} (${n})`).join(', ')} cross because they were placed separately: place them in one form_place call (joint minimum travel), or start one group late or early with move_schedule so they pass at different times.`);
+  const strides = issues.filter(i => i.type === 'stride').length;
+  if (strides >= 3) hints.push(`${strides} step-size findings: add counts, split the move with a set halfway (set_add arriveAt), or bring the destination closer (form_place fit).`);
+  if (best ? best.dangerAfter > 0 : issues.some(i => i.severity === 'danger')) hints.push('Dangers remain after every local fix: restage this move (another assignment such as section-runs, a different destination, or an intermediate set).');
+  return hints;
+}
+
 export const analysisTools: Tool<Context>[] = [
   {
     name: 'analysis_run', title: 'Analyze moves',
     description: 'Runs Squidware’s show-wide spacing and stride analysis (the same engine as the Problems panel, including curves, holds and group movement) for every move or chosen destination sets. Findings come back as data: id, type (collision/stride/clearance), severity, performers, sections, show count, count within the move, measure, measured distance (yards and steps) or peak step size, and the rule that applied. Also per-move largest step size per section and closest approach. Use analysis_explain for detail and repair_suggest for fixes.',
-    inputSchema: S.obj({ session, sets: { description: 'Destination sets of the moves to check: "all" (default), a number/name, or a list.' }, limit: S.int('Most findings to return (default 200).') }, ['session']),
+    inputSchema: S.obj({ session, sets: { description: 'Destination sets of the moves to check: "all" (default), a number/name, or a list.' }, limit: S.int('Most findings to return (default 200; dangers first, then in show order).') }, ['session']),
     annotations: { readOnlyHint: true },
     async run(args, ctx) {
       const s = sessionOf(ctx, args), which = moveList(s.project, args.sets);
@@ -120,7 +135,7 @@ export const analysisTools: Tool<Context>[] = [
       });
       const limit = Number(args.limit ?? 200), counts = { collision: 0, stride: 0, clearance: 0, danger: 0, warning: 0 };
       for (const f of findings) { counts[f.issue.type]++; counts[f.issue.severity]++; }
-      return { summary: `${findings.length} finding(s) in ${which.length} move(s)${errors.length ? `, ${errors.length} move(s) could not be checked` : ''}: ${counts.collision} spacing, ${counts.stride} step-size, ${counts.clearance} clearance (${counts.danger} danger).`, data: { findings: findings.slice(0, limit).map(f => f.data), total: findings.length, counts, errors, moves } };
+      return { summary: `${findings.length} finding(s) in ${which.length} move(s)${errors.length ? `, ${errors.length} move(s) could not be checked` : ''}: ${counts.collision} spacing, ${counts.stride} step-size, ${counts.clearance} clearance (${counts.danger} danger).`, data: { findings: [...findings].sort((a, b) => (a.issue.severity === 'danger' ? 0 : 1) - (b.issue.severity === 'danger' ? 0 : 1)).slice(0, limit).map(f => f.data), total: findings.length, ...(findings.length > limit ? { truncated: `${findings.length - limit} more; dangers are listed first, and moves[] counts every move` } : {}), counts, errors, moves } };
     },
   },
   {
@@ -227,7 +242,8 @@ export const analysisTools: Tool<Context>[] = [
         if (value < baseline.get(area)!) scored.push({ ...c, local: value - baseline.get(area)! });
       }
       scored.sort((x, y) => x.local - y.local);
-      const out: { id: string; strategy: string; description: string; findingsBefore: number; findingsAfter: number; remaining: unknown[]; diff: string }[] = [];
+      const dangers = (issues: TransitionIssue[]) => issues.filter(i => i.severity === 'danger').length;
+      const out: { id: string; strategy: string; description: string; findingsBefore: number; findingsAfter: number; dangerBefore: number; dangerAfter: number; remaining: unknown[]; diff: string }[] = [];
       s.suggestions.clear();
       const offer = async (c: Candidate) => {
         const full = await analyzeMove(c.project, index);
@@ -235,7 +251,7 @@ export const analysisTools: Tool<Context>[] = [
         const id = `R${index}.${out.length + 1}`;
         const d = diffProjects(base, c.project);
         s.suggestions.set(id, { id, label: c.description, project: c.project, moveIndex: mi, summary: {} });
-        out.push({ id, strategy: c.strategy, description: c.description, findingsBefore: before.issues.length, findingsAfter: full.issues.length, remaining: full.issues.slice(0, 5).map((i, k) => findingRecord(c.project, mi, i, k + 1).data), diff: diffMarkdown(d) });
+        out.push({ id, strategy: c.strategy, description: c.description, findingsBefore: before.issues.length, findingsAfter: full.issues.length, dangerBefore: dangers(before.issues), dangerAfter: dangers(full.issues), remaining: full.issues.slice(0, 5).map((i, k) => findingRecord(c.project, mi, i, k + 1).data), diff: diffMarkdown(d) });
       };
       const seen = new Set<string>();
       for (const c of scored) { if (out.length >= Number(args.maxSuggestions ?? 8) - (strategies.has('combined') ? 1 : 0)) break; if (seen.has(c.description)) continue; seen.add(c.description); await offer(c); }
@@ -259,11 +275,14 @@ export const analysisTools: Tool<Context>[] = [
         }
         if (steps.length > 1) await offer({ strategy: 'combined', description: steps.join('; '), project: current });
       }
-      out.sort((a, b) => a.findingsAfter - b.findingsAfter);
+      out.sort((a, b) => a.dangerAfter - b.dangerAfter || a.findingsAfter - b.findingsAfter);
       const stored = out.map(x => s.suggestions.get(x.id)!);
       s.suggestions.clear();
       out.forEach((x, k) => { x.id = `R${index}.${k + 1}`; s.suggestions.set(x.id, { ...stored[k], id: x.id }); });
-      return { summary: `${out.length} validated suggestion(s) for ${before.issues.length} finding(s) in the move into ${setLabel(base, index)}${out[0] ? `; best: ${out[0].description} (${out[0].findingsBefore} → ${out[0].findingsAfter})` : ''}.`, data: { set: setFacts(base, index), findings: before.issues.map((i, k) => findingRecord(base, mi, i, k + 1).data), suggestions: out } };
+      const structural = structuralHints(base, mi, before.issues, out[0]);
+      const tally = (n: number, d: number) => `${n} finding(s)${d ? `, ${d} danger` : ''}`;
+      const head = out[0] ? (out[0].findingsAfter < out[0].findingsBefore || out[0].dangerAfter < out[0].dangerBefore ? `best: ${out[0].description} (${tally(out[0].findingsBefore, out[0].dangerBefore)} → ${tally(out[0].findingsAfter, out[0].dangerAfter)})` : `no local fix lowers the count; least bad: ${out[0].description}`) : 'no local fix helps';
+      return { summary: `${out.length} validated suggestion(s) for ${tally(before.issues.length, dangers(before.issues))} in the move into ${setLabel(base, index)}; ${head}.${structural.length ? ` Structural options: ${structural.join(' ')}` : ''}`, data: { set: setFacts(base, index), ...(structural.length ? { structural } : {}), findings: before.issues.map((i, k) => findingRecord(base, mi, i, k + 1).data), suggestions: out } };
     },
   },
   {

@@ -1,4 +1,5 @@
 // Shared tool plumbing: the session store, set/move facts in drill terms, and safe edits that keep paths consistent.
+import { tempoAt } from '../tempo';
 import { countToSeconds, setStartCount, totalCounts } from '../domain';
 import { compileScore, scorePosition } from '../score';
 import { naturalCompare } from '../authoring/assignment';
@@ -11,7 +12,8 @@ export interface Context { sessions: Sessions; cwd: string }
 export const createContext = (cwd = process.cwd()): Context => ({ sessions: new Sessions(), cwd });
 
 export const sessionOf = (ctx: Context, args: Record<string, unknown>) => ctx.sessions.get(args.session);
-export const who = (s: Session, positions?: Record<string, Point>) => ({ roles: s.roles, fixed: s.fixed, positions, set: s.project.sets.find(x => x.positions === positions) });
+export const who = (s: Session, positions?: Record<string, Point>) => ({ roles: s.roles, fixed: s.fixed, positions, set: s.project.sets.find(x => x.positions === positions),
+  staging: !!positions && !!s.staging && Object.entries(s.staging).every(([id, q]) => s.fixed.has(id) || (positions[id] && positions[id].x === q.x && positions[id].y === q.y)) });
 /** Resolves selectors; position filters (@side1, @front…), form: and route: read `positions` (default: Set 1). */
 export const members = (s: Session, input: unknown, label = 'members', positions?: Record<string, Point>) => resolveMembers(s.project, input as MemberInput, who(s, positions ?? s.project.sets[0]?.positions), label);
 export const labels = (people: readonly Performer[], limit = 60) => { const list = people.map(p => p.label); return list.length > limit ? `${list.slice(0, limit).join(', ')} … (+${list.length - limit})` : list.join(', '); };
@@ -29,7 +31,7 @@ export function setFacts(project: Project, index: number) {
     number: index + 1, id: set.id, name: set.name, arrivalCount: arrival,
     ...(m ? { measure: m.measure, beat: m.beat, ...(m.mark ? { rehearsal: m.mark } : {}) } : {}),
     seconds: Math.round(countToSeconds(project, arrival) * 1000) / 1000,
-    ...(move ? { counts: move.counts, tempo: move.tempo, transition: move.transition } : { opening: true }),
+    ...(move ? { counts: move.counts, tempo: move.tempo, ...(() => { const a = tempoAt(project, arrival - move.counts + .01), b = tempoAt(project, arrival - .01); return Math.abs(a - b) > .5 ? { tempoRamp: `${Math.round(a)}→${Math.round(b)}` } : {}; })(), transition: move.transition } : { opening: true }),
     ...(set.notes ? { notes: set.notes.length > 160 ? `${set.notes.slice(0, 157)}…` : set.notes } : {}),
     ...(set.liveFormations?.length ? { forms: set.liveFormations.map(f => `${f.name} (${f.kind}, ${f.members.length})`) } : {}),
     ...(move?.groupMotions?.length ? { groupMotions: move.groupMotions.map(g => `${g.name} (${g.mode}, ${g.members.length})`) } : {}),

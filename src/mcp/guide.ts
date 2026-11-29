@@ -16,7 +16,7 @@ export const GUIDE = `# Writing drill with Squidware MCP
 ## The loop
 1. project_create with a cast preset (or cast_create), then timing_import the music (sections, MusicXML, MIDI, Squidwriter or a beat list). music_cues lists rehearsal marks, meter and tempo changes and fermatas with counts and measures: plan sets on phrases.
 2. For each set: set_add with counts or arriveAt {measure} / {mark}. The new set holds the previous picture.
-3. Shape it: form_place with one placement per group (line, arc, circle, block, box, wedge, curve, wave, spiral, scatter, cluster, union). Choose the assignment: min-travel (default; no crossings inside the group), section-runs (sections contiguous along the shape), keep-order, by-label. Or transform the previous picture: move_transform (rotate on arcs, spiral, translate, expand, mirror). Or move along a route: route_create + group_motion (conveyor, follow the leader, counter-march); phases carry from move to move.
+3. Shape it: form_place with one placement per group (line, arc, circle, block, box, wedge, curve, wave, spiral, scatter, cluster, union). Choose the assignment: section-ranks for impacts and chorales (rankSections: high brass in the front rank, low brass behind, symmetric about the centre), section-runs (contiguous runs; order center-out for symmetric runs), section-layers or section-columns for blocks, min-travel (default; no crossings inside the group, but sections end up mixed), keep-order, by-label. fit: true pulls a form in until the steps are legal. Or transform the previous picture: move_transform (rotate on arcs, spiral, translate, expand, mirror). Or move along a route: route_create + group_motion (conveyor, follow the leader, counter-march); phases carry from move to move.
 4. Time it: move_schedule (late, early, ripple, cascade, canon, stabs, window, hold); path_curve to bend travel.
 5. Look at it: render_set (image, incoming paths and ghost dots; view: "box" shows it from the press box, where legibility, depth and balance are judged), render_move (png-strip or gif), render_contact_sheet for the whole show.
 6. Check it: form_place already reports the move's largest steps and close calls. analysis_run gives the app's findings as data; analysis_explain details one; repair_suggest proposes validated fixes; repair_apply applies one. drill_lint checks performability and style against a profile (dci-world-class, high-school, indoor, college-band).
@@ -30,6 +30,11 @@ export const GUIDE = `# Writing drill with Squidware MCP
 - Intervals: 2-step for brass lines and arcs, 3–4 steps for spread forms, guard with equipment 2+ yards apart. Keep intervals even along a form.
 - Transitions: minimum travel keeps sections from crossing; use ripples, follow-the-leader and curved paths for visual interest; avoid big backward steps at fast tempos.
 - Development and contrast: evolve shapes from set to set (a curve unwinds into a line; a block rotates into a wedge), contrast tight clusters with expansive forms, save the biggest picture (company front, giant arc) for the climax.
+- Keep sections in blocks or runs for sound: interleaved sections blur balance and the picture (drill_lint interleaved-sections).
+- Keep the battery close to the winds front to back as the tempo rises (about 11–13 yd above 160; drill_lint phasing).
+- Re-stage every section every phrase or two, the guard included; nobody parks for half a show (section-static).
+- Develop pictures: do not carry one shape for three sets by sliding or resizing it (repeated-picture). show_critique measures density contrast, depth, symmetry and where the biggest picture lands.
+- Write the visual layer: facings at impacts, guard equipment and flag colours, flag and body cues; check it from the press box (render_set view: "box").
 - Check every set: no collisions, steps within the profile, nobody hidden in front of a soloist, sections not split when featured.
 `;
 

@@ -102,3 +102,19 @@ export function distanceToSegment(p: Point, a: Point, b: Point): number {
   return dist(p, lerp(a, b, t));
 }
 export const round = (n: number, places = 3) => { const k = 10 ** places; return Math.round(n * k) / k || 0; };
+
+/** Least-squares circle through points (Kåsa fit): the centre of curvature of an arc-like group, or undefined when the points are nearly collinear. */
+export function fitCircleCenter(points: readonly Point[]): Point | undefined {
+  if (points.length < 3) return undefined;
+  const c = centroid(points), q = points.map(p => ({ x: p.x - c.x, y: p.y - c.y }));
+  let xx = 0, xy = 0, yy = 0, x = 0, y = 0, xz = 0, yz = 0, z = 0;
+  for (const p of q) { const r = p.x * p.x + p.y * p.y; xx += p.x * p.x; xy += p.x * p.y; yy += p.y * p.y; x += p.x; y += p.y; xz += p.x * r; yz += p.y * r; z += r; }
+  const n = q.length, m = [[xx, xy, x], [xy, yy, y], [x, y, n]], b = [-xz, -yz, -z];
+  const det = (a: number[][]) => a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+  const d = det(m), scale = Math.max(1e-12, xx * yy * n);
+  if (Math.abs(d) < 1e-9 * scale) return undefined;
+  const col = (k: number) => m.map((row, i) => row.map((v, j) => j === k ? b[i] : v));
+  const D = det(col(0)) / d, E = det(col(1)) / d, F = det(col(2)) / d;
+  const center = { x: c.x - D / 2, y: c.y - E / 2 }, radius = Math.sqrt(Math.max(0, D * D / 4 + E * E / 4 - F));
+  return radius > 0 && radius < 500 ? center : undefined;
+}

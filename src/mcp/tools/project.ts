@@ -83,6 +83,7 @@ function castInto(project: Project, specs: SectionSpec[], s: Session) {
   project.sections = cast.sections; project.performers = cast.performers;
   s.fixed = new Set(cast.fixed);
   const positions = stagingPositions(project, s.fixed);
+  s.staging = { ...positions };
   project.sets = [{ id: project.sets[0]?.id ?? 'set-001', name: project.sets[0]?.name ?? '1', notes: project.sets[0]?.notes ?? '', positions }];
   project.moves = [];
   return cast;
@@ -221,9 +222,11 @@ export const projectTools: Tool<Context>[] = [
   {
     name: 'groups_set', title: 'Selection groups',
     description: 'Creates or replaces named selection groups (usable as selectors everywhere, and saved in the file), e.g. {"Wing 1": "S1-S6, M1-M4"}.',
-    inputSchema: S.obj({ session, groups: S.arr(S.obj({ name: S.str(), members: memberSel }, ['name', 'members'])), replace: S.bool('Drop existing groups not listed (role and fixed groups are kept).') }, ['session', 'groups']),
+    inputSchema: S.obj({ session, groups: { type: ['array', 'object'], description: 'A map {"Wing 1": "S1-S6, M1-M4"} or a list [{name, members}].' }, replace: S.bool('Drop existing groups not listed (role and fixed groups are kept).') }, ['session', 'groups']),
     run(args, ctx) {
-      const s = sessionOf(ctx, args), list = args.groups as { name: string; members: unknown }[];
+      const s = sessionOf(ctx, args), raw = args.groups;
+      const list: { name: string; members: unknown }[] = Array.isArray(raw) ? raw as { name: string; members: unknown }[] : Object.entries(raw as Record<string, unknown>).map(([name, members]) => ({ name, members }));
+      list.forEach((g, i) => { if (typeof g?.name !== 'string' || !g.name.trim() || g.members === undefined) throw new ToolError(`groups[${i}] needs a name and members.`); });
       const { project } = edit(s, 'Set selection groups', draft => {
         const keep = (draft.selectionGroups ?? []).filter(g => !args.replace || g.name.startsWith(ROLE_PREFIX) || g.name === FIXED_GROUP).filter(g => !list.some(n => n.name.toLowerCase() === g.name.toLowerCase()));
         const added = list.map((g, i) => ({ id: `group-${Date.now().toString(36)}-${i}`, name: g.name.trim().slice(0, 80), performerIds: members(s, g.members, `groups[${i}].members`).map(p => p.id) }));
@@ -244,18 +247,26 @@ export const projectTools: Tool<Context>[] = [
   {
     name: 'set_add', title: 'Add a set',
     description: 'Adds a set after the last set (or after `after`). The new set holds the previous picture (or copies `copyFrom`); then shape it with form_place, move_transform or group_motion. Give the incoming move’s length as counts, or arriveAt a music position ({measure, beat}, {mark: "B"}, or {count}). With imported music, the move’s tempo follows the music.',
-    inputSchema: S.obj({ session, counts: S.int('Counts in the incoming move.', { minimum: 1, maximum: 1024 }), arriveAt: S.obj({ count: S.num(), measure: S.int(), beat: S.num(), mark: S.str('Rehearsal mark label (or its start, e.g. "B").') }, [], 'Arrival position in the music instead of counts.'),
+    inputSchema: S.obj({ session, counts: S.int('Counts in the incoming move.', { minimum: 1, maximum: 1024 }), arriveAt: S.obj({ count: S.num(), measure: S.int('Measure number; with mark, the measure counted inside that mark (1 = its first bar).'), beat: S.num(), mark: S.str('Rehearsal mark label (or its start, e.g. "B").') }, [], 'Arrival position in the music instead of counts.'),
       name: S.str('Set name (defaults to its number).'), notes: S.str('Design notes for the staff (shown on charts).'), after: setRef('Insert after this set (shifts later sets).'), copyFrom: setRef('Start from this set’s picture instead of holding the previous one.'), tempo: S.num('Tempo of the incoming move (counts/min) when no music is imported.'), transition: S.enum(['linear', 'ease'], 'Easing of straight travel (default linear).') }, ['session']),
     run(args, ctx) {
       const s = sessionOf(ctx, args), p = s.project;
       const after = args.after === undefined ? p.sets.length - 1 : setIndex(p, args.after, 'after');
       const start = setStartCount(p, after);
       let counts = args.counts as number | undefined;
+      if (args.arriveAt && counts !== undefined) throw new ToolError('Give counts or arriveAt, not both.');
       if (args.arriveAt) {
         const a = args.arriveAt as { count?: number; measure?: number; beat?: number; mark?: string };
+        if (a.count !== undefined && (a.mark !== undefined || a.measure !== undefined)) throw new ToolError('arriveAt takes count, or a measure (with beat), or a mark (with an optional measure inside it), not count with the others.');
         let target: number;
         if (a.count !== undefined) target = a.count;
-        else if (a.mark !== undefined) {
+        else if (a.mark !== undefined && a.measure !== undefined) {
+          // A measure counted inside a rehearsal mark: {mark: "B", measure: 5} is the fifth bar of B.
+          if (!s.music) throw new ToolError('Measures inside a mark need imported music (timing_import).');
+          const marks = s.music.marks, hit = marks.find(m => m.label.toLowerCase() === a.mark!.toLowerCase()) ?? marks.find(m => m.label.toLowerCase().startsWith(a.mark!.toLowerCase()));
+          if (!hit) throw new ToolError(`No rehearsal mark “${a.mark}”. Marks: ${marks.map(m => m.label).slice(0, 30).join(', ')}.`);
+          target = measureCount(s.music, musicPosition(s.music, hit.count).measure + a.measure - 1, a.beat ?? 1);
+        } else if (a.mark !== undefined) {
           const marks = s.music?.marks ?? p.score?.marks ?? [];
           const hit = marks.find(m => m.label.toLowerCase() === a.mark!.toLowerCase()) ?? marks.find(m => m.label.toLowerCase().startsWith(a.mark!.toLowerCase()) && m.count > start) ?? marks.find(m => m.label.toLowerCase().includes(a.mark!.toLowerCase()) && m.count > start);
           if (!hit) throw new ToolError(`No rehearsal mark “${a.mark}” after count ${start}. Marks: ${marks.map(m => `${m.label}@${m.count}`).slice(0, 30).join(', ')}.`);
@@ -339,7 +350,7 @@ export const projectTools: Tool<Context>[] = [
   },
   {
     name: 'timing_import', title: 'Import music timing',
-    description: 'Builds the show’s musical skeleton: tempo regions with ramps, fermatas/pauses, meter changes and rehearsal marks (plus exact recording times when the source has them). Sources: {kind:"sections", sections:[{label, measures, meter:"4/4", tempo, endTempo?, tempoUnit?, fermata?, movement?} | {pause: seconds}]}, {kind:"squidwriter", path|data}, {kind:"musicxml", path|data}, {kind:"midi", path}, {kind:"beats", beats:[seconds…], meter}. The music stays in the session and is applied as sets are added (timing only covers counts already written). skeleton: "marks" adds one held set per rehearsal mark. Counts are the meter’s denominator beats (6/8 counts eighth notes).',
+    description: 'Builds the show’s musical skeleton: tempo regions with ramps, fermatas/pauses, meter changes and rehearsal marks (plus exact recording times when the source has them). Sources: {kind:"sections", sections:[{label, measures, meter:"4/4" (odd meters state their grouping: "7/8:3+2+2" or "7/8 (2+2+3)"; the default 7/8 is 2+2+3), tempo, endTempo?, tempoUnit?, fermata?, movement?} | {pause: seconds}]}, {kind:"squidwriter", path|data}, {kind:"musicxml", path|data}, {kind:"midi", path}, {kind:"beats", beats:[seconds…], meter}. The music stays in the session and is applied as sets are added (timing only covers counts already written). skeleton: "marks" adds one held set per rehearsal mark. Counts are the meter’s denominator beats (6/8 counts eighth notes).',
     inputSchema: S.obj({ session, source: S.obj({ kind: S.enum(['sections', 'squidwriter', 'musicxml', 'midi', 'beats']), path: S.str(), data: S.any('Inline source (JSON object for squidwriter, text for musicxml).'), sections: S.arr(S.any()), beats: S.arr(S.num()), meter: S.str(), firstDownbeat: S.int(), pickupCounts: S.int(), firstMeasure: S.int(), fermataSeconds: S.num() }, ['kind']),
       skeleton: S.enum(['none', 'marks'], 'Create held sets at every rehearsal mark (default none).') }, ['session', 'source']),
     run(args, ctx) {
@@ -494,14 +505,14 @@ export const projectTools: Tool<Context>[] = [
   {
     name: 'project_diff', title: 'Diff',
     description: 'Compares the session with another session, a .squid file, or its own state `history` steps ago: performers, sets added/removed/renamed, dots moved more than epsilon yards, live forms, move timing/paths/group movement, and arrival-time drift. Includes markdown suitable for a PR description.',
-    inputSchema: S.obj({ session, against: S.obj({ session: S.str(), path: S.str(), history: S.int('Steps back in this session’s undo history.') }), epsilon: S.num('Yards (default 0.01).') }, ['session', 'against']), annotations: { readOnlyHint: true },
+    inputSchema: S.obj({ session, against: S.obj({ session: S.str(), path: S.str(), history: S.int('Steps back in this session’s undo history.') }), history: S.int('Shortcut for against: {history}.'), epsilon: S.num('Yards (default 0.01).') }, ['session']), annotations: { readOnlyHint: true },
     run(args, ctx) {
-      const s = sessionOf(ctx, args), a = args.against as Record<string, unknown>;
+      const s = sessionOf(ctx, args), a = (args.against ?? (args.history !== undefined ? { history: args.history } : {})) as Record<string, unknown>;
       let before: Project;
       if (a.session) before = ctx.sessions.get(a.session).project;
       else if (a.path) before = parseProject(readText(ctx, String(a.path)).text);
       else if (a.history !== undefined) { const k = Number(a.history); if (k < 1 || k > s.history.length) throw new ToolError(`History has ${s.history.length} step(s).`); before = s.history[s.history.length - k].project; }
-      else throw new ToolError('against needs session, path or history.');
+      else throw new ToolError('Give against {session | path | history} or history (steps back).');
       const d = diffProjects(before, s.project, Number(args.epsilon ?? .01));
       return { summary: d.unchanged ? 'No changes.' : `${d.sets.moved.length} set(s) with moved dots, ${d.moves.length} changed move(s), ${d.sets.added.length} added and ${d.sets.removed.length} removed set(s).`, data: { ...d, markdown: diffMarkdown(d) } };
     },
