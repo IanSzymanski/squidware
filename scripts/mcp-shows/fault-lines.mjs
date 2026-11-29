@@ -68,7 +68,7 @@ await show('fault-lines', async call => {
       await add({ arriveAt: { mark: 'A' }, name: 'Rift' });
       await transform(2, 'brass@side1', 'translate', { side1: 9, back: 2 });
       await transform(2, 'brass@side2', 'translate', { side2: 9, forward: 2 });
-      await place(2, [{ members: ['Snares', 'Tenors'], shape: line(P(50, 25), P(50, 35), { ranks: 2, rankInterval: '2 steps' }), name: 'Rift' }, { members: 'Bass drums', shape: line(P(50, 17.5), P(50, 23.5)), name: 'Rift basses' },
+      await place(2, [{ members: ['Snares', 'Tenors'], shape: line(P(50, 24.5), P(50, 36), { ranks: 2, rankInterval: '2.4 steps' }), name: 'Rift' }, { members: 'Bass drums', shape: line(P(50, 17.5), P(50, 23.5)), name: 'Rift basses' },
         { members: 'Cymbals', shape: { type: 'points', points: [P(49.4, 14.5), P(50.6, 14.5), P(49.4, 16), P(50.6, 16)] }, name: 'Rift cymbals' }, rifles(line(P(12, 32), P(16, 41), { mirror: true }), { name: 'Plates' }), sabres(line(P(40, 5), P(60, 5)), { name: 'Mantle' })]);
       await transform(2, 'Guard · flags', 'rotate', { degrees: 6, pivot: P(50, 27) });
       await call('move_schedule', { session, set: 2, members: 'battery', pattern: 'late', counts: 16 });
@@ -89,7 +89,7 @@ await show('fault-lines', async call => {
       await add({ counts: 16, name: 'Plates' });
       await place(4, [
         brass({ type: 'block', center: P(37, 27.5), columns: 7, rows: 6, interval: '2.5 steps', mirror: true }, { name: 'Plates' }),
-        drumBlock(50, 25.5),
+        drums({ type: 'block', center: P(50, 25.5), columns: 5, interval: '2.3 steps' }),
         rifles(line(P(16, 34), P(22, 42), { mirror: true }), { name: 'Rifles' }),
         sabres(line(P(28, 4), P(40, 10)), { name: 'Fissure' }),
       ]);
@@ -244,6 +244,7 @@ await show('fault-lines', async call => {
         sabres(line(P(58, 3), P(70, 9)), { name: 'Fault tail' }),
       ]);
       await call('move_schedule', { session, set: 17, members: 'Euphoniums', pattern: 'early', counts: 2 });
+      await call('move_schedule', { session, set: 17, members: 'Baritones', pattern: 'late', counts: 2 });
       await call('move_schedule', { session, set: 17, members: 'battery', pattern: 'late', counts: 2 });
       await notes(17, 'Convergence (184): the whole corps lies along one jagged fault across the field, two ranks deep.');
     }],
