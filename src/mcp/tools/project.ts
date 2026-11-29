@@ -13,6 +13,7 @@ import { S } from '../schema';
 import { ToolError, type Tool } from '../server';
 import { structuredError, type Session } from '../session';
 import { buildCast, INDOOR_FLOOR, PRESETS, sectionKind, stagingPositions, type SectionSpec } from '../cast';
+import { limitFor, PROFILES } from './lint';
 import { fromBeats, fromMidi, fromMusicXml, fromSections, fromSquidwriter, musicCues, musicPosition, musicSeconds, musicTempo, measureCount, nominalSeconds, fitAnchors, meterLabel } from '../timing';
 import { applyPatch, diffMarkdown, diffProjects, type PatchOp } from '../patch';
 import { edit, labels, measureOf, members, sessionOf, setFacts, showLength, type Context } from '../context';
@@ -425,16 +426,38 @@ export const projectTools: Tool<Context>[] = [
   {
     name: 'rules_set', title: 'Analysis rules',
     description: 'Sets the production’s spacing and stride rules (saved in the file): defaults {minimumSpacing yd, maximumStride yd/count}, per-section overrides and per-direction (forward/backward/sideways) overrides. Lengths accept "2 steps" or yards; stride accepts "6 to 5" (steps per 5 yards) or yd/count.',
-    inputSchema: S.obj({ session, defaults: S.obj({ minimumSpacing: { type: ['number', 'string'] }, maximumStride: { type: ['number', 'string'] } }), directions: { type: 'object', additionalProperties: true }, sections: S.arr(S.obj({ section: S.str(), minimumSpacing: { type: ['number', 'string'] }, maximumStride: { type: ['number', 'string'] }, directions: { type: 'object', additionalProperties: true } }, ['section'])), clear: S.bool('Return to default rules.') }, ['session']),
+    inputSchema: S.obj({ session, defaults: S.obj({ minimumSpacing: { type: ['number', 'string'] }, maximumStride: { type: ['number', 'string'] } }), directions: { type: 'object', additionalProperties: true }, sections: S.arr(S.obj({ section: S.str(), minimumSpacing: { type: ['number', 'string'] }, maximumStride: { type: ['number', 'string'] }, directions: { type: 'object', additionalProperties: true } }, ['section'])), clear: S.bool('Return to default rules.'), profile: S.enum(['dci-world-class', 'high-school', 'college-band', 'indoor'], 'Seed per-section stride rules (forward, backward, sideways) and guard spacing from a drill_lint profile at the show’s median tempo, so analysis and lint agree.') }, ['session']),
     run(args, ctx) {
       const s = sessionOf(ctx, args);
       const stride = (v: unknown) => { if (v === undefined) return undefined; if (typeof v === 'number') return v; const m = /^\s*(\d+(?:\.\d+)?)\s*(?:-|\s)?\s*to\s*(?:-|\s)?\s*5\s*$/i.exec(String(v)); if (m) return 5 / Number(m[1]); return length(String(v), 'yards', 'maximumStride'); };
       const spacing = (v: unknown) => v === undefined ? undefined : length(v as string | number, 'yards', 'minimumSpacing');
       const pick = (o: Record<string, unknown> | undefined) => o ? Object.fromEntries(Object.entries({ minimumSpacing: spacing(o.minimumSpacing), maximumStride: stride(o.maximumStride) }).filter(([, v]) => v !== undefined)) : undefined;
       const dirs = (o: unknown) => o ? Object.fromEntries(Object.entries(o as Record<string, Record<string, unknown>>).map(([k, v]) => [k, pick(v)])) : undefined;
+      let seeded = '';
       const { project } = edit(s, 'Set analysis rules', draft => {
         if (args.clear) { delete draft.analysisRules; return; }
         const base = draft.analysisRules ?? { defaults: { minimumSpacing: 1, maximumStride: 1.25 } };
+        if (args.profile) {
+          const prof = PROFILES[String(args.profile)];
+          if (!prof) throw new ToolError(`Unknown profile ${String(args.profile)}.`);
+          // The count-weighted median tempo of the drill so far (or the opening tempo).
+          const tempos = draft.moves.flatMap((m, i) => Array.from({ length: m.counts }, (_, k) => tempoAt(draft, setStartCount(draft, i) + k + .5))).sort((a, b) => a - b);
+          const tempo = tempos.length ? tempos[Math.floor(tempos.length / 2)] : draft.openingTiming.tempo;
+          const entries: NonNullable<ProjectAnalysisRules['sections']> = [], notes: string[] = [];
+          for (const sec of draft.sections) {
+            const people = draft.performers.filter(x => x.sectionId === sec.id);
+            if (!people.length || people.every(x => s.fixed.has(x.id))) continue;
+            const kind = sectionKind(sec), at = (d: string) => limitFor(prof, kind, d, tempo);
+            const fwd = at('forward') ?? at('any'); if (!fwd) continue;
+            const back = at('backward'), side = at('sideways');
+            entries.push({ sectionId: sec.id, maximumStride: 5 / fwd, ...(kind === 'guard' ? { minimumSpacing: prof.guard.moveMinimumYards } : {}),
+              ...(kind !== 'guard' && (back || side) ? { directions: { ...(back ? { backward: { maximumStride: 5 / back } } : {}), ...(side ? { sideways: { maximumStride: 5 / side } } : {}) } } : {}) });
+            notes.push(`${sec.name} ${fwd}-to-5${back && kind !== 'guard' ? ` (backward ${back}, sideways ${side ?? fwd})` : ''}`);
+          }
+          draft.analysisRules = { defaults: base.defaults, ...(base.directions ? { directions: base.directions } : {}), sections: entries };
+          seeded = `Stride rules from ${prof.name} at ${Math.round(tempo)} counts/min (the drill's median tempo): ${notes.join('; ')}. drill_lint still applies the tempo bands move by move.`;
+          return;
+        }
         const rules: ProjectAnalysisRules = { defaults: { ...base.defaults, ...(pick(args.defaults as Record<string, unknown>) ?? {}) } };
         const d = dirs(args.directions) ?? base.directions; if (d) rules.directions = d;
         const sections = [...(base.sections ?? [])];
@@ -448,7 +471,7 @@ export const projectTools: Tool<Context>[] = [
         if (sections.length) rules.sections = sections;
         draft.analysisRules = rules;
       });
-      return { summary: 'Analysis rules updated.', data: { rules: project.analysisRules ?? 'default' } };
+      return { summary: seeded || 'Analysis rules updated.', data: { rules: project.analysisRules ?? 'default' } };
     },
   },
   {

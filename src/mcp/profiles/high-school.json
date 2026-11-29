@@ -3,23 +3,135 @@
   "title": "High school competitive band: achievable steps, clean intervals, readable pictures",
   "notes": "Bands are [maximum tempo in counts per minute, smallest allowed steps per 5 yards]. Most high school drill stays at 8-to-5 or smaller above 160 BPM and avoids big backward moves.",
   "stepSize": [
-    { "kinds": ["brass", "woodwind"], "direction": "forward", "bands": [[90, 4.5], [130, 5.5], [160, 6.5], [185, 7.5], [400, 8]] },
-    { "kinds": ["brass", "woodwind"], "direction": "sideways", "bands": [[90, 5], [130, 6], [160, 7], [400, 8]] },
-    { "kinds": ["brass", "woodwind"], "direction": "backward", "bands": [[90, 6], [130, 7], [160, 8], [400, 10]] },
-    { "kinds": ["battery"], "direction": "forward", "bands": [[90, 5.5], [130, 6.5], [160, 8], [400, 10]] },
-    { "kinds": ["battery"], "direction": "sideways", "bands": [[90, 6], [130, 7], [160, 8], [400, 10]] },
-    { "kinds": ["battery"], "direction": "backward", "bands": [[90, 7], [130, 8], [400, 10]] },
-    { "kinds": ["guard", "other"], "direction": "any", "bands": [[100, 3], [160, 4], [400, 5]] }
+    {
+      "kinds": ["brass", "woodwind"],
+      "direction": "forward",
+      "bands": [
+        [90, 4.5],
+        [130, 5.5],
+        [160, 6.5],
+        [185, 7.5],
+        [400, 8]
+      ]
+    },
+    {
+      "kinds": ["brass", "woodwind"],
+      "direction": "sideways",
+      "bands": [
+        [90, 5],
+        [130, 6],
+        [160, 7],
+        [400, 8]
+      ]
+    },
+    {
+      "kinds": ["brass", "woodwind"],
+      "direction": "backward",
+      "bands": [
+        [90, 6],
+        [130, 7],
+        [160, 8],
+        [400, 10]
+      ]
+    },
+    {
+      "kinds": [
+        "battery"
+      ],
+      "direction": "forward",
+      "bands": [
+        [90, 5.5],
+        [130, 6.5],
+        [160, 8],
+        [400, 10]
+      ]
+    },
+    {
+      "kinds": [
+        "battery"
+      ],
+      "direction": "sideways",
+      "bands": [
+        [90, 6],
+        [130, 7],
+        [160, 8],
+        [400, 10]
+      ]
+    },
+    {
+      "kinds": [
+        "battery"
+      ],
+      "direction": "backward",
+      "bands": [
+        [90, 7],
+        [130, 8],
+        [400, 10]
+      ]
+    },
+    {
+      "kinds": ["guard", "other"],
+      "direction": "any",
+      "bands": [
+        [100, 3],
+        [160, 4],
+        [400, 5]
+      ]
+    }
   ],
-  "interval": { "unevenRatio": 1.3, "crampedSteps": 1.75 },
-  "frontSideline": { "marchingClearanceYards": 3 },
-  "guard": { "setMinimumYards": 2.0, "moveMinimumYards": 1.5 },
-  "soloist": { "laneYards": 1.75, "depthYards": 10 },
-  "hold": { "maxStaticCounts": 32 },
-  "repeat": { "meanYards": 0.6 },
-  "sectionSplit": { "gapYards": 12 },
-  "edges": { "marginYards": 1.0 },
+  "interval": {
+    "unevenRatio": 1.3,
+    "crampedSteps": 1.75
+  },
+  "frontSideline": {
+    "marchingClearanceYards": 3
+  },
+  "guard": {
+    "setMinimumYards": 2.0,
+    "moveMinimumYards": 1.5
+  },
+  "soloist": {
+    "laneYards": 1.75,
+    "depthYards": 10
+  },
+  "hold": {
+    "maxStaticCounts": 32,
+    "maxSectionStaticCounts": 64
+  },
+  "repeat": {
+    "meanYards": 0.6,
+    "shapeTolerance": 0.06,
+    "minCounts": 32
+  },
+  "sectionSplit": {
+    "gapYards": 12
+  },
+  "edges": {
+    "marginYards": 1.0
+  },
   "downbeats": true,
-  "backfieldImpact": { "keywords": ["hit", "impact", "climax", "full ensemble", "fortissimo", "ff", "company front"], "brassBehindBackHash": 0.34 },
-  "exceptions": []
+  "backfieldImpact": {
+    "keywords": [
+      "hit",
+      "impact",
+      "climax",
+      "full ensemble",
+      "fortissimo",
+      "ff",
+      "company front"
+    ],
+    "brassBehindBackHash": 0.34
+  },
+  "exceptions": [],
+  "phasing": {
+    "bands": [
+      [120, 14],
+      [160, 12],
+      [400, 10]
+    ]
+  },
+  "interleave": {
+    "impactCohesion": 0.5,
+    "noteCohesion": 0.35
+  }
 }

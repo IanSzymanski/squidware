@@ -2,9 +2,13 @@
   "profile": "dci-world-class",
   "about": "Intentional choices in the Tether demo that drill_lint reports. Pass these as exceptions to drill_lint; each one says why the choice stands.",
   "exceptions": [
-    { "rule": "step-size", "sets": [12, 19, 36, 58, 62, 63, 65], "reason": "Expansions and counter-rotations where the brass travel toward the back are slides with horns to the box. Tether's own analysis rules (brass 1.1 yd/count forward, 0.8 backward) are the design budget, and its show-wide analysis reports no stride findings." },
+    { "rule": "step-size", "sets": [12,19,36,58,62,63,65], "reason": "Expansions and counter-rotations where the brass travel toward the back are slides with horns to the box. Tether's own analysis rules (brass 1.1 yd/count forward, 0.8 backward) are the design budget, and its show-wide analysis reports no stride findings." },
     { "rule": "backfield-impact", "sets": [7], "reason": "EH 7 is the event horizon: the ring is deliberately deep, with the soloist and front ensemble carrying the moment in front." },
-    { "rule": "front-sideline", "sets": [35, 36], "performers": ["S1"], "reason": "Soprano 1 steps forward to the front ensemble for the Tether solo; the pit plays underneath and the soloist stands between keyboards, not in front of them." },
-    { "rule": "guard-spacing-move", "sets": [41], "performers": ["R11", "R12"], "reason": "The rifle duet counter-march in TE 5 passes on one line by design; the set notes explain it and it is the demo's single teaching finding." }
+    { "rule": "front-sideline", "sets": [35,36], "performers": ["S1"], "reason": "Soprano 1 steps forward to the front ensemble for the Tether solo; the pit plays underneath and the soloist stands between keyboards, not in front of them." },
+    { "rule": "guard-spacing-move", "sets": [41], "performers": ["R11", "R12"], "reason": "The rifle duet counter-march in TE 5 passes on one line by design; the set notes explain it and it is the demo's single teaching finding." },
+    { "rule": "phasing", "sets": [6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44], "reason": "The battery is the show’s singularity: it stays at front centre through Event Horizon, Gravity Assist and Tether while the winds orbit behind it. The demo accepts that separation as its staging concept; a production would draw the orbits forward or set the battery back as the tempo rises." },
+    { "rule": "phasing", "sets": [52,53,54,55,56,57,59,60,61,62,63,64,65,66,67], "reason": "In Release the battery anchors the back of the field while the winds push forward to the company front and the final pictures; the demo keeps that depth for the reveal." },
+    { "rule": "interleaved-sections", "sets": [25,58,65,66], "reason": "These impacts deliberately mix the brass sections into one orbiting texture (min-travel assignment through rotating rings); the demo teaches the orbit, not sectional blocks." },
+    { "rule": "section-static", "sets": [21,47,63,36,51,67], "reason": "The battery holds the singularity and the guard holds its frame through long passages while the winds and the routes carry the motion; the demo accepts the stillness as part of the concept." }
   ]
 }

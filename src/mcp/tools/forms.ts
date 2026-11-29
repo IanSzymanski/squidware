@@ -1,12 +1,12 @@
 // Form placement: put any group on any shape with the assignment the writer intends, as live formations.
 import { minTravelAssignment, runAssignment, naturalCompare, hungarian } from '../../authoring/assignment';
-import { dist2, intervalStats, minPairDistance, P, STEP } from '../../authoring/geometry';
+import { centroid, dist, dist2, intervalStats, minPairDistance, P, STEP } from '../../authoring/geometry';
 import { uniqueLiveName, validateLiveFormations } from '../../liveFormations';
 import { pruneAssignmentConstraints } from '../../assignmentConstraints';
 import { resolveAnalysisRules } from '../../analysis/rules';
 import { S } from '../schema';
 import { ToolError, type Tool, type ToolOutput } from '../server';
-import { buildShape, shapeProblems, type ShapeSpec } from '../shapes';
+import { buildShape, shapeProblems, translateShape, type ShapeResult, type ShapeSpec } from '../shapes';
 import { edit, labels, members, placeDots, sessionOf, setFacts, type Context } from '../context';
 import { describe, length, parseDrillPoint, point, setIndex, setLabel, steps, yardsOut } from '../resolve';
 import { sectionStrides, moveConflicts, stepText, trackStats, pulseAt } from '../metrics';
@@ -43,20 +43,27 @@ export const shapeSchema = {
 };
 const placementSchema = S.obj({
   members: memberSel, shape: shapeSchema,
-  assign: S.enum(['min-travel', 'section-runs', 'section-layers', 'section-columns', 'keep-order', 'by-label', 'reverse-label'], 'min-travel (default): joint minimum squared travel, no in-group crossings on straight paths. section-runs: each section contiguous along the shape, ordered by where they stand (or sectionOrder). section-layers: sections in bands from front to back (sectionOrder front first). section-columns: sections in bands from Side 1 to Side 2 (on mirrored shapes, from the sidelines in toward the 50 on both sides). keep-order: member list order along the shape. by-label / reverse-label: natural label order.'),
+  assign: S.enum(['min-travel', 'section-runs', 'section-ranks', 'section-layers', 'section-columns', 'keep-order', 'by-label', 'reverse-label'], 'min-travel (default): joint minimum squared travel, no in-group crossings on straight paths. section-ranks: rankSections sets which sections stand in each rank (front first), symmetric about the centre by default (order). section-runs: each section contiguous along the shape, ordered by where they stand (or sectionOrder). section-layers: sections in bands from front to back (sectionOrder front first). section-columns: sections in bands from Side 1 to Side 2 (on mirrored shapes, from the sidelines in toward the 50 on both sides). keep-order: member list order along the shape. by-label / reverse-label: natural label order.'),
   sectionOrder: S.arr(S.str(), 'section-runs: sections in order along the shape; section-layers: front to back; section-columns: Side 1 to Side 2.'),
+  rankSections: S.arr(S.arr(S.str()), 'section-ranks: the sections of each rank, front rank first, e.g. [["Sopranos","Mellophones"],["Baritones","Euphoniums","Tubas"]]. Rank sizes follow the sections.'),
+  order: S.enum(['center-out', 'outside-in', 'runs'], 'section-ranks (default center-out) and section-runs: center-out puts the first section in the middle and the next ones symmetrically outward; outside-in starts at both ends; runs keeps contiguous runs ordered as listed.'),
   pins: { type: 'object', additionalProperties: { type: ['integer', 'object', 'string'] }, description: 'Pin performers: {"S1": 12} (slot number along the shape, 1-based) or {"S1": point} (nearest slot).' },
   name: S.str('Live formation name.'), live: S.bool('Store as live formation(s) (default true).'),
+  fit: { type: ['boolean', 'string', 'number'], description: 'Slide the shape toward where the group stands now, only as far as needed, so nobody steps larger than the limit: true (each member’s analysis stride rule), "6 to 5" or 6 (steps per 5 yards). Mirrored shapes slide front to back only. The report says how far it moved.' },
 }, ['members', 'shape']);
 
-interface Planned { name: string; people: Performer[]; points: Point[]; slotOf: number[]; description: string; forms: LiveFormation[]; noLive: string[]; strategy: string }
+interface Planned { name: string; people: Performer[]; points: Point[]; slotOf: number[]; description: string; forms: LiveFormation[]; noLive: string[]; strategy: string; fit?: string }
 
 function fromPositions(project: Project, index: number): Record<string, Point> { return project.sets[Math.max(0, index - 1)].positions; }
 
-function assign(project: Project, index: number, people: Performer[], points: Point[], closed: boolean, strategy: string, sectionOrder: string[] | undefined, pins: Record<string, unknown> | undefined, labelOf: (sel: string) => Performer[], mirrored = false): number[] {
+interface AssignOptions { sectionOrder?: string[]; pins?: Record<string, unknown>; rankSections?: string[][]; order?: string }
+const sectionIdOf = (project: Project, name: string, label: string) => project.sections.find(s => s.name.toLowerCase() === name.toLowerCase() || s.id === name)?.id ?? (() => { throw new ToolError(`${label}: unknown section ${name}. Sections: ${project.sections.map(s => s.name).join(', ')}.`); })();
+
+function assign(project: Project, index: number, people: Performer[], shape: ShapeResult, strategy: string, o: AssignOptions, labelOf: (sel: string) => Performer[]): number[] {
+  const points = shape.points, closed = shape.closed, mirrored = !!shape.mirrored;
   const start = fromPositions(project, index), n = people.length;
   const pinned = new Map<number, number>();
-  for (const [sel, target] of Object.entries(pins ?? {})) {
+  for (const [sel, target] of Object.entries(o.pins ?? {})) {
     const who = labelOf(sel); if (who.length !== 1) throw new ToolError(`Pin “${sel}” must name exactly one performer.`);
     const i = people.findIndex(p => p.id === who[0].id); if (i < 0) throw new ToolError(`Pinned ${who[0].label} is not in this placement.`);
     let slot: number;
@@ -68,29 +75,65 @@ function assign(project: Project, index: number, people: Performer[], points: Po
   const free = people.map((_, i) => i).filter(i => !pinned.has(i)), open = points.map((_, k) => k).filter(k => ![...pinned.values()].includes(k));
   const result = Array<number>(n);
   pinned.forEach((slot, i) => { result[i] = slot; });
+  const rankOf = new Map<number, number>();
+  shape.parts.forEach(part => part.slots.forEach(slot => rankOf.set(slot, part.rank ?? 0)));
+  const ranked = shape.parts.some(part => (part.rank ?? 0) > 0);
+  const xs = points.map(p => p.x), axis = mirrored ? project.field.width / 2 : (Math.min(...xs) + Math.max(...xs)) / 2;
+  const mean = (ids: number[], f: (p: Point) => number) => ids.reduce((sum, i) => sum + f(start[people[i].id]), 0) / Math.max(1, ids.length);
+  // Sections take consecutive slots of `ordered`; each section is then assigned inside its slots by minimum travel.
+  const fill = (sections: string[], ordered: number[], who: number[]) => {
+    let at = 0;
+    for (const sec of sections) {
+      const group = who.filter(i => people[i].sectionId === sec), slots = ordered.slice(at, at + group.length); at += group.length;
+      const pick = minTravelAssignment(group.map(i => start[people[i].id]), slots.map(k => points[k]));
+      group.forEach((i, k) => { result[i] = slots[pick[k]]; });
+    }
+  };
+  const symmetric = (slots: number[], how: string) => [...slots].sort((a, b) => (how === 'outside-in' ? -1 : 1) * (Math.abs(points[a].x - axis) - Math.abs(points[b].x - axis)) || points[b].y - points[a].y || points[a].x - points[b].x);
+  const presentSections = (who: number[]) => [...new Set(who.map(i => people[i].sectionId))];
+  const listed = (o.sectionOrder ?? []).map(name => sectionIdOf(project, name, 'sectionOrder'));
+  // Listed sections first; the rest in the order that keeps travel short (by where they stand now).
+  const sectionsBy = (who: number[], key: (ids: number[]) => number) => {
+    const present = presentSections(who), rest = present.filter(sec => !listed.includes(sec));
+    rest.sort((a, b) => key(who.filter(i => people[i].sectionId === a)) - key(who.filter(i => people[i].sectionId === b)));
+    return [...listed.filter(sec => present.includes(sec)), ...rest];
+  };
   if (strategy === 'keep-order' || strategy === 'by-label' || strategy === 'reverse-label') {
     const order = strategy === 'keep-order' ? free : [...free].sort((a, b) => naturalCompare(people[a].label, people[b].label) * (strategy === 'reverse-label' ? -1 : 1));
     order.forEach((i, k) => { result[i] = open[k]; });
     return result;
   }
+  if (strategy === 'section-ranks') {
+    const ranks = (o.rankSections ?? []).map(list => list.map(name => sectionIdOf(project, name, 'rankSections')));
+    ranks.forEach((secs, r) => {
+      const who = free.filter(i => secs.includes(people[i].sectionId)), slots = open.filter(k => rankOf.get(k) === r);
+      if (who.length !== slots.length) throw new ToolError(`Rank ${r + 1} has ${slots.length} dot(s) for ${who.length} performer(s) of ${secs.map(id => project.sections.find(x => x.id === id)!.name).join(', ')}.`);
+      const order = o.order === 'runs' ? undefined : o.order ?? 'center-out';
+      const sections = secs.filter(sec => who.some(i => people[i].sectionId === sec));
+      if (order) fill(sections, symmetric(slots, order), who);
+      else {
+        const runs = runAssignment(sections.map(sec => who.filter(i => people[i].sectionId === sec).map(i => start[people[i].id])), slots.map(k => points[k]), { closed: false, order: sections.map((_, g) => g) });
+        sections.forEach((sec, g) => who.filter(i => people[i].sectionId === sec).forEach((i, k) => { result[i] = slots[runs.slots[g][k]]; }));
+      }
+    });
+    return result;
+  }
   if (strategy === 'section-layers' || strategy === 'section-columns') {
-    // Sections fill the slots in bands: front to back (layers) or Side 1 to Side 2 (columns), in sectionOrder.
-    const listed = (sectionOrder ?? []).map(name => project.sections.find(s => s.name.toLowerCase() === name.toLowerCase() || s.id === name)?.id ?? (() => { throw new ToolError(`sectionOrder: unknown section ${name}.`); })());
-    const sections = [...new Set([...listed, ...free.map(i => people[i].sectionId)])].filter(id => free.some(i => people[i].sectionId === id));
-    // Mirrored shapes band symmetrically: columns run from the sidelines toward the 50 on both sides.
-    const axis = project.field.width / 2;
-    const ordered = [...open].sort((a, b) => strategy === 'section-layers' ? points[b].y - points[a].y || Math.abs(points[a].x - axis) - Math.abs(points[b].x - axis) || points[a].x - points[b].x
+    // Bands front to back (layers: by rank on ranked shapes, else by depth) or Side 1 to Side 2 (columns; mirrored shapes band from the sidelines toward the 50).
+    const ordered = [...open].sort((a, b) => strategy === 'section-layers'
+      ? (ranked ? (rankOf.get(a) ?? 0) - (rankOf.get(b) ?? 0) : 0) || points[b].y - points[a].y || Math.abs(points[a].x - axis) - Math.abs(points[b].x - axis) || points[a].x - points[b].x
       : mirrored ? Math.abs(points[b].x - axis) - Math.abs(points[a].x - axis) || points[b].y - points[a].y || points[a].x - points[b].x : points[a].x - points[b].x || points[b].y - points[a].y);
-    let at = 0;
-    for (const sec of sections) {
-      const group = free.filter(i => people[i].sectionId === sec), slots = ordered.slice(at, at + group.length); at += group.length;
-      const pick = minTravelAssignment(group.map(i => start[people[i].id]), slots.map(k => points[k]));
-      group.forEach((i, k) => { result[i] = slots[pick[k]]; });
-    }
+    const sections = sectionsBy(free, ids => strategy === 'section-layers' ? -mean(ids, p => p.y) : mirrored ? -mean(ids, p => Math.abs(p.x - axis)) : mean(ids, p => p.x));
+    fill(sections, ordered, free);
+    return result;
+  }
+  if (strategy === 'section-runs' && (o.order === 'center-out' || o.order === 'outside-in')) {
+    const sections = sectionsBy(free, ids => (o.order === 'outside-in' ? -1 : 1) * mean(ids, p => Math.abs(p.x - axis)));
+    fill(sections, symmetric(open, o.order), free);
     return result;
   }
   if (strategy === 'section-runs') {
-    const secOrder = sectionOrder?.map(name => project.sections.find(s => s.name.toLowerCase() === name.toLowerCase() || s.id === name)?.id ?? (() => { throw new ToolError(`sectionOrder: unknown section ${name}.`); })());
+    const secOrder = o.sectionOrder?.map(name => sectionIdOf(project, name, 'sectionOrder'));
     const groups: number[][] = [], keys: string[] = [];
     for (const i of free) { const k = people[i].sectionId; let g = keys.indexOf(k); if (g < 0) { keys.push(k); groups.push([]); g = keys.length - 1; } groups[g].push(i); }
     const order = secOrder ? keys.map((_, g) => g).sort((a, b) => { const x = secOrder.indexOf(keys[a]), y = secOrder.indexOf(keys[b]); return (x < 0 ? 1e9 : x) - (y < 0 ? 1e9 : y); }) : undefined;
@@ -103,6 +146,33 @@ function assign(project: Project, index: number, people: Performer[], points: Po
   return result;
 }
 
+/** Slides a shape toward the group's current centre by the least fraction that keeps every straight-line step within the limit. */
+function fitShape(project: Project, index: number, people: Performer[], shape: ShapeResult, fit: boolean | string | number, assignTo: (sh: ShapeResult) => number[]): { shape: ShapeResult; note?: string } {
+  const move = project.moves[index - 1], start = project.sets[index - 1].positions, pulse = pulseAt(project, setStartCount(project, index - 1) + move.counts / 2);
+  let perCount: (p: Performer) => number, label: string;
+  if (fit === true) { perCount = p => resolveAnalysisRules(project, index - 1, p).maximumStride; label = 'the stride rules'; }
+  else {
+    const m = typeof fit === 'number' ? [String(fit), String(fit)] : /^\s*(\d+(?:\.\d+)?)\s*(?:to|-|:)\s*5\s*$/i.exec(String(fit));
+    const n = m ? Number(m[1]) : NaN;
+    if (!(n > 0)) throw new ToolError('fit must be true, a step size such as "6 to 5", or steps per 5 yards (6).');
+    perCount = () => 5 / n / pulse; label = `${n}-to-5`;
+  }
+  const limits = people.map(perCount);
+  const worst = (sh: ShapeResult) => { const slot = assignTo(sh); return Math.max(...people.map((p, i) => dist(start[p.id], sh.points[slot[i]]) / move.counts / limits[i])); };
+  if (worst(shape) <= 1 + 1e-9) return { shape };
+  const from = centroid(shape.points), to = centroid(people.map(p => start[p.id]));
+  const d = { x: shape.mirrored ? 0 : to.x - from.x, y: to.y - from.y };
+  const at = (t: number) => translateShape(shape, { x: d.x * t, y: d.y * t });
+  if (worst(at(1)) > 1 + 1e-9) {
+    const need = Math.ceil(move.counts * worst(at(1)) - 1e-9);
+    return { shape: at(1), note: `centred on the group's current position (moved ${Math.round(Math.hypot(d.x, d.y) * 10) / 10} yd) and still over ${label}: the move needs about ${need} counts` };
+  }
+  let lo = 0, hi = 1;
+  for (let k = 0; k < 14; k++) { const mid = (lo + hi) / 2; if (worst(at(mid)) <= 1 + 1e-9) hi = mid; else lo = mid; }
+  const moved = Math.hypot(d.x, d.y) * hi;
+  return { shape: at(hi), note: `moved ${Math.round(moved * 10) / 10} yd (${Math.round(moved / STEP)} steps) toward the group's current position to stay within ${label}` };
+}
+
 /** Builds every placement for one set against the current project, without writing. */
 export function planPlacements(s: Session, index: number, placements: Record<string, unknown>[]): Planned[] {
   const project = s.project, used = new Set<string>(), plans: Planned[] = [];
@@ -111,11 +181,25 @@ export function planPlacements(s: Session, index: number, placements: Record<str
   placements.forEach((pl, n) => {
     const people = members(s, pl.members, `placements[${n}].members`, project.sets[Math.max(0, index - 1)].positions);
     for (const p of people) { if (used.has(p.id)) throw new ToolError(`${p.label} is in two placements of the same call.`); used.add(p.id); }
-    const spec = pl.shape as ShapeSpec, shape = buildShape(project, spec, people.length, `placements[${n}].shape`);
+    let spec = pl.shape as ShapeSpec;
+    const strategy = String(pl.assign ?? 'min-travel');
+    const options: AssignOptions = { sectionOrder: pl.sectionOrder as string[] | undefined, pins: pl.pins as Record<string, unknown> | undefined, rankSections: pl.rankSections as string[][] | undefined, order: pl.order as string | undefined };
+    if (strategy === 'section-ranks') {
+      const ranks = options.rankSections;
+      if (!ranks?.length) throw new ToolError(`placements[${n}]: section-ranks needs rankSections, e.g. [["Sopranos","Mellophones"],["Baritones","Tubas"]] (front rank first).`);
+      const ids = ranks.map(list => list.map(name => sectionIdOf(project, name, `placements[${n}].rankSections`))), flat = ids.flat();
+      if (new Set(flat).size !== flat.length) throw new ToolError(`placements[${n}].rankSections lists a section twice.`);
+      const missing = [...new Set(people.map(p => p.sectionId))].filter(id => !flat.includes(id));
+      if (missing.length) throw new ToolError(`placements[${n}].rankSections leaves out ${missing.map(id => project.sections.find(x => x.id === id)!.name).join(', ')}; list every section in the placement.`);
+      spec = { ...spec, ranks: ranks.length, rankCounts: ids.map(list => people.filter(p => list.includes(p.sectionId)).length) };
+    }
+    let shape = buildShape(project, spec, people.length, `placements[${n}].shape`);
+    const assignTo = (sh: ShapeResult) => assign(project, index, people, sh, strategy, options, sel => members(s, sel));
+    let fitNote: string | undefined;
+    if (pl.fit !== undefined && pl.fit !== false && index > 0) ({ shape, note: fitNote } = fitShape(project, index, people, shape, pl.fit as boolean | string | number, assignTo));
     const problems = shapeProblems(project, shape.points);
     if (problems.length) throw new ToolError(`placements[${n}] (${spec.type}): ${problems.join(' ')}`);
-    const strategy = String(pl.assign ?? 'min-travel');
-    const slotOf = assign(project, index, people, shape.points, shape.closed, strategy, pl.sectionOrder as string[] | undefined, pl.pins as Record<string, unknown> | undefined, sel => members(s, sel), !!shape.mirrored);
+    const slotOf = assignTo(shape);
     const baseName = String(pl.name ?? spec.name ?? `${spec.type[0].toUpperCase()}${spec.type.slice(1)}`);
     const forms: LiveFormation[] = [], noLive: string[] = [];
     const taken = [...existing.filter(f => !f.members.some(m => used.has(m.performerId))), ...plans.flatMap(p => p.forms)];
@@ -143,7 +227,7 @@ export function planPlacements(s: Session, index: number, placements: Record<str
       try { validateLiveFormations([live], { ...project.sets[index].positions, ...positions }, project.field, project.performers, project.sections.map(x => x.id)); forms.push(live); }
       catch (e) { noLive.push(`${part.name}: ${(e as Error).message}`); }
     });
-    plans.push({ name: baseName, people, points: shape.points, slotOf, description: shape.description, forms, noLive, strategy });
+    plans.push({ name: baseName, people, points: shape.points, slotOf, description: shape.description, forms, noLive, strategy, ...(fitNote ? { fit: fitNote } : {}) });
   });
   return plans;
 }
@@ -200,7 +284,7 @@ function report(project: Project, index: number, plans: Planned[]) {
       name: plan.name, members: plan.people.length, shape: plan.description, assign: plan.strategy,
       intervalSteps: { min: steps(st.min), mean: steps(st.mean), max: steps(st.max) },
       ...(gap.distance < rule - 1e-6 && pts.length > 1 ? { tooClose: `${plan.people[gap.pair[0]].label}/${plan.people[gap.pair[1]].label} ${Math.round(gap.distance * 100) / 100} yd apart (rule ${rule} yd)` } : {}),
-      liveFormations: plan.forms.map(f => f.name), ...(plan.noLive.length ? { notLive: plan.noLive } : {}),
+      liveFormations: plan.forms.map(f => f.name), ...(plan.noLive.length ? { notLive: plan.noLive } : {}), ...(plan.fit ? { fit: plan.fit } : {}),
       endpoints: plan.people.length > 1 ? { first: `${plan.people[plan.slotOf.indexOf(Math.min(...plan.slotOf))].label} at ${describe(project, plan.points[Math.min(...plan.slotOf)])}`, last: `${plan.people[plan.slotOf.indexOf(Math.max(...plan.slotOf))].label} at ${describe(project, plan.points[Math.max(...plan.slotOf)])}` } : undefined,
     };
   });

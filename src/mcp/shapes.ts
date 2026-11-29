@@ -3,7 +3,7 @@ import { generateFormation } from '../formationGeometry';
 import { bezierFormationPoints, validateBezierFormation } from '../bezierFormations';
 import { generateScatter, scatterContains } from '../scatterFormations';
 import { compileRoute } from '../sharedRoutes';
-import { closedLoopBezier, ellipseArcPieces, piecesToBezier, smoothBezier, smoothClosed, bezierLength, offsetBezier } from '../authoring/curves';
+import { closedLoopBezier, ellipseArcPieces, piecesToBezier, smoothBezier, smoothClosed, bezierLength, offsetBezier, truncateBezier } from '../authoring/curves';
 import { add, dist, heading, lerp, P, polylineLength, rad, rotateAbout, scale, STEP, sub, normalize, perpendicular, angleOf, centroid } from '../authoring/geometry';
 import { angle, length, point, type LengthInput, type PointInput } from './resolve';
 import { ToolError } from './server';
@@ -21,9 +21,11 @@ export interface ShapeSpec {
   spacing?: LengthInput; seed?: string; distribution?: 'uniform' | 'clustered'; clusterStrength?: number;
   parts?: ShapeSpec[]; counts?: number[]; reverse?: boolean; direction?: 'clockwise' | 'counterclockwise';
   route?: string; start?: LengthInput; mirror?: boolean;
+  /** Members per rank, front rank first (set by section-ranks so ranks match their sections). */
+  rankCounts?: number[];
 }
 export interface LiveSpec { kind: FormationKind; options: LiveFormation['options']; bezier?: BezierFormation; scatter?: ScatterFormation; slotCount: number; points: Point[] }
-export interface ShapePart { name: string; slots: number[]; live?: LiveSpec; liveSlots?: number[]; reason?: string }
+export interface ShapePart { name: string; slots: number[]; live?: LiveSpec; liveSlots?: number[]; reason?: string; /** 0 = the front (given) rank of a ranked shape. */ rank?: number }
 export interface ShapeResult { points: Point[]; closed: boolean; parts: ShapePart[]; description: string; mirrored?: boolean }
 
 const DEFAULT_INTERVAL = 2 * STEP;
@@ -260,7 +262,9 @@ type RankGeometry = { line?: [Point, Point]; arc?: { center: Point; rx: number; 
 function ranked(project: Project, spec: ShapeSpec, count: number, name: string, geometry: (rank: number) => RankGeometry, closedShape = false): ShapeResult {
   const ranks = Math.max(1, Math.min(8, Math.floor(spec.ranks ?? 1)));
   const shapes = Array.from({ length: ranks }, (_, k) => geometry(k));
-  const sizes = ranks === 1 ? [count] : distribute(count, shapes.map(g => g.line ? dist(g.line[0], g.line[1]) + 1 : g.arc ? Math.abs(g.arc.a1 - g.arc.a0) * (g.arc.rx + g.arc.ry) / 2 : g.ring ? (g.ring.rx + g.ring.ry) : 1));
+  const given = spec.rankCounts;
+  if (given && (given.length !== ranks || given.reduce((a, b) => a + b, 0) !== count || given.some(n => !Number.isInteger(n) || n < 0))) throw new ToolError(`${name}: rankCounts must give ${ranks} whole numbers adding up to ${count}.`);
+  const sizes = given ?? (ranks === 1 ? [count] : distribute(count, shapes.map(g => g.line ? dist(g.line[0], g.line[1]) + 1 : g.arc ? Math.abs(g.arc.a1 - g.arc.a0) * (g.arc.rx + g.arc.ry) / 2 : g.ring ? (g.ring.rx + g.ring.ry) : 1)));
   const points: Point[] = [], parts: ShapePart[] = [], descriptions: string[] = [];
   shapes.forEach((g, k) => {
     const n = sizes[k]; if (!n) return;
@@ -303,8 +307,8 @@ function ranked(project: Project, spec: ShapeSpec, count: number, name: string, 
     if (spec.reverse) pts = [...pts].reverse();
     const base = points.length; points.push(...pts);
     const part: ShapePart = live && typeof live !== 'string'
-      ? { name: rankName, slots: pts.map((_, i) => base + i), live, liveSlots: pts.map(p => live!.points.findIndex(q => q === p || (Math.abs(q.x - p.x) < 1e-12 && Math.abs(q.y - p.y) < 1e-12))) }
-      : { name: rankName, slots: pts.map((_, i) => base + i), ...(typeof live === 'string' ? { reason: live } : n < 2 ? { reason: 'a single dot' } : {}) };
+      ? { name: rankName, rank: k, slots: pts.map((_, i) => base + i), live, liveSlots: pts.map(p => live!.points.findIndex(q => q === p || (Math.abs(q.x - p.x) < 1e-12 && Math.abs(q.y - p.y) < 1e-12))) }
+      : { name: rankName, rank: k, slots: pts.map((_, i) => base + i), ...(typeof live === 'string' ? { reason: live } : n < 2 ? { reason: 'a single dot' } : {}) };
     parts.push(part); descriptions.push(description);
   });
   return { points, closed: closedShape && ranks === 1, parts, description: ranks > 1 ? `${ranks} ranks: ${descriptions.join('; ')}` : descriptions[0] };
@@ -358,13 +362,41 @@ function outline(vertices: Point[], closed: boolean, count: number, name: string
 }
 
 /** Builds the shape for half the members (as described, usually on Side 1) and mirrors it across the 50. */
+const reverseBezier = (b: BezierFormation): BezierFormation => ({ anchors: [...b.anchors].reverse().map(a => ({ ...a, incoming: a.outgoing, outgoing: a.incoming })) });
+/** Shortens a live part at its axis end so its n dots and their mirror images are evenly spaced across the axis. */
+function pullBackFromAxis(project: Project, shape: ShapeResult, part: ShapePart, axis: number) {
+  const live = part.live!, n = part.slots.length, keep = 2 * (n - 1) / (2 * n - 1);
+  const first = live.points[0], last = live.points[live.points.length - 1];
+  const atEnd = Math.abs(last.x - axis) < .05, atStart = Math.abs(first.x - axis) < .05;
+  if (!atEnd && !atStart) return;
+  let next: LiveSpec | string | undefined;
+  if (live.kind === 'line') {
+    const outer = atEnd ? first : last, inner = atEnd ? last : first, cut = lerp(outer, inner, keep);
+    next = atEnd ? lineLive(outer, cut, live.slotCount) : lineLive(cut, outer, live.slotCount);
+  } else if (live.bezier) {
+    const oriented = atEnd ? live.bezier : reverseBezier(live.bezier), cut = truncateBezier(oriented, bezierLength(oriented) * keep);
+    next = bezierLive(atEnd ? cut : reverseBezier(cut), live.slotCount, project.field);
+  }
+  if (!next || typeof next === 'string') return;
+  part.live = next;
+  part.slots.forEach((slot, k) => { shape.points[slot] = next.points[part.liveSlots![k]]; });
+}
+
 function mirrored(project: Project, spec: ShapeSpec, count: number, label: string): ShapeResult {
-  const axis = project.field.width / 2, half = Math.ceil(count / 2);
-  const base = buildShape(project, { ...spec, mirror: false }, half, label);
+  const axis = project.field.width / 2, rc = spec.rankCounts;
+  const halves = rc?.map(n => Math.ceil(n / 2));
+  const base = buildShape(project, { ...spec, mirror: false, ...(halves ? { rankCounts: halves } : {}) }, halves ? halves.reduce((a, b) => a + b, 0) : Math.ceil(count / 2), label);
   const flip = (p: Point): Point => ({ x: 2 * axis - p.x, y: p.y });
-  // With an odd count, the base dot nearest the axis stays unmirrored.
-  const keep = count % 2 ? base.points.reduce((b, p, i) => Math.abs(p.x - axis) < Math.abs(base.points[b].x - axis) ? i : b, 0) : -1;
-  const mirroredSlots = base.points.map((_, i) => i).filter(i => i !== keep);
+  // A half that ends on the 50 with an even count would put two dots on the axis: pull it back half an interval so the pair straddles it.
+  for (const part of base.parts) {
+    const even = rc ? rc[part.rank ?? 0] % 2 === 0 : count % 2 === 0;
+    if (even && part.live && part.liveSlots && part.slots.length > 1) pullBackFromAxis(project, base, part, axis);
+  }
+  // An odd count (per rank, when ranks have their own counts) keeps the base dot nearest the axis unmirrored.
+  const nearest = (slots: number[]) => slots.reduce((b, i) => Math.abs(base.points[i].x - axis) < Math.abs(base.points[b].x - axis) ? i : b, slots[0]);
+  const kept = new Set<number>(rc ? base.parts.filter(part => part.rank !== undefined && rc[part.rank] % 2 === 1 && part.slots.length).map(part => nearest(part.slots)) : count % 2 ? [nearest(base.points.map((_, i) => i))] : []);
+  const keep = kept.size ? [...kept][0] : -1;
+  const mirroredSlots = base.points.map((_, i) => i).filter(i => !kept.has(i));
   const points = [...base.points, ...mirroredSlots.map(i => flip(base.points[i]))];
   const index = new Map(mirroredSlots.map((i, k) => [i, base.points.length + k]));
   const parts: ShapePart[] = [...base.parts];
@@ -373,22 +405,33 @@ function mirrored(project: Project, spec: ShapeSpec, count: number, label: strin
     if (!slots.length) continue;
     const name = `${part.name} (mirror)`;
     const live = part.live, sourceSlots = part.slots.filter(i => index.has(i));
-    if (!live || sourceSlots.length !== part.slots.length) { parts.push({ name, slots, reason: part.reason ?? 'mirrored dots' }); continue; }
+    if (!live || sourceSlots.length !== part.slots.length) { parts.push({ name, slots, rank: part.rank, reason: part.reason ?? 'mirrored dots' }); continue; }
     let next: LiveSpec | undefined, map: number[] | undefined;
     const o = live.options;
     if (live.kind === 'line') { next = { ...live, options: { ...o, center: flip(o.center), rotation: 180 - o.rotation }, points: generateFormation('line', live.slotCount, { ...o, center: flip(o.center), rotation: 180 - o.rotation }) }; map = part.liveSlots; }
     else if (live.kind === 'block') { const opts2 = { ...o, center: flip(o.center), rotation: -o.rotation }; next = { ...live, options: opts2, points: generateFormation('block', live.slotCount, opts2) }; map = part.liveSlots!.map(s => { const c = o.columns, row = Math.floor(s / c), col = s % c; return row * c + (c - 1 - col); }); }
     else if (live.kind === 'circle') { const opts2 = { ...o, center: flip(o.center), rotation: -o.rotation }; next = { ...live, options: opts2, points: generateFormation('circle', live.slotCount, opts2) }; map = part.liveSlots!.map(s => (live.slotCount - s) % live.slotCount); }
     else if (live.bezier) { const bezier = { anchors: live.bezier.anchors.map(a => ({ ...a, point: flip(a.point), incoming: flip(a.incoming), outgoing: flip(a.outgoing) })) }; next = { ...live, bezier, options: { ...o, center: flip(o.center) }, points: bezierFormationPoints(bezier, live.slotCount) }; map = part.liveSlots; }
-    if (!next || !map) { parts.push({ name, slots, reason: 'mirrored dots' }); continue; }
+    if (!next || !map) { parts.push({ name, slots, rank: part.rank, reason: 'mirrored dots' }); continue; }
     // Mirrored dots must come from the mirrored formation exactly.
     slots.forEach((slot, k) => { points[slot] = next!.points[map![k]]; });
-    parts.push({ name, slots, live: next, liveSlots: map });
+    parts.push({ name, slots, rank: part.rank, live: next, liveSlots: map });
   }
-  return { points, closed: false, parts, mirrored: true, description: `${base.description}, mirrored across the 50${keep >= 0 ? ' (the odd member stays on the near-axis dot)' : ''}` };
+  return { points, closed: false, parts, mirrored: true, description: `${base.description}, mirrored across the 50${keep >= 0 ? ` (${kept.size > 1 ? 'odd ranks keep their' : 'the odd member stays on the'} near-axis dot)` : ''}` };
 }
 
 /** Problems with a candidate set of dots: off the field, or closer than the spacing rule. */
+/** The same shape moved by d: stored points, centres and Bézier anchors shift; scatter parts drop their live form. */
+export function translateShape(shape: ShapeResult, d: Point): ShapeResult {
+  const t = (p: Point) => ({ x: p.x + d.x, y: p.y + d.y });
+  return { ...shape, points: shape.points.map(t), parts: shape.parts.map(part => {
+    if (!part.live) return part;
+    if (part.live.scatter) { const { live: _l, liveSlots: _s, ...rest } = part; return { ...rest, reason: 'scatter moved to fit step size; stored as dots' }; }
+    const live = part.live;
+    return { ...part, live: { ...live, options: { ...live.options, center: t(live.options.center) }, points: live.points.map(t), ...(live.bezier ? { bezier: { anchors: live.bezier.anchors.map(a => ({ ...a, point: t(a.point), incoming: t(a.incoming), outgoing: t(a.outgoing) })) } } : {}) } };
+  }) };
+}
+
 export function shapeProblems(project: Project, points: Point[]): string[] {
   const out: string[] = [];
   const off = points.filter(p => p.x < -1e-6 || p.y < -1e-6 || p.x > project.field.width + 1e-6 || p.y > project.field.height + 1e-6);

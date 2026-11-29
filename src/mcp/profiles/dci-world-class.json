@@ -4,86 +4,35 @@
   "notes": "Step-size bands are [maximum tempo in counts per minute, smallest allowed steps per 5 yards]. 6 means a 6-to-5 step (0.83 yd per count). Edit freely; every number here is a rule of thumb, not a law.",
   "stepSize": [
     {
-      "kinds": [
-        "brass",
-        "woodwind"
-      ],
+      "kinds": ["brass", "woodwind"],
       "direction": "forward",
       "bands": [
-        [
-          90,
-          3
-        ],
-        [
-          130,
-          4
-        ],
-        [
-          160,
-          4.5
-        ],
-        [
-          185,
-          5.25
-        ],
-        [
-          400,
-          6
-        ]
+        [90, 3],
+        [130, 4],
+        [160, 4.5],
+        [185, 5.25],
+        [400, 6]
       ]
     },
     {
-      "kinds": [
-        "brass",
-        "woodwind"
-      ],
+      "kinds": ["brass", "woodwind"],
       "direction": "sideways",
       "bands": [
-        [
-          90,
-          3.5
-        ],
-        [
-          130,
-          4.5
-        ],
-        [
-          160,
-          5
-        ],
-        [
-          185,
-          5.75
-        ],
-        [
-          400,
-          6.5
-        ]
+        [90, 3.5],
+        [130, 4.5],
+        [160, 5],
+        [185, 5.75],
+        [400, 6.5]
       ]
     },
     {
-      "kinds": [
-        "brass",
-        "woodwind"
-      ],
+      "kinds": ["brass", "woodwind"],
       "direction": "backward",
       "bands": [
-        [
-          90,
-          4.5
-        ],
-        [
-          130,
-          5.5
-        ],
-        [
-          160,
-          6
-        ],
-        [
-          400,
-          7
-        ]
+        [90, 4.5],
+        [130, 5.5],
+        [160, 6],
+        [400, 7]
       ]
     },
     {
@@ -92,22 +41,10 @@
       ],
       "direction": "forward",
       "bands": [
-        [
-          90,
-          4
-        ],
-        [
-          130,
-          5
-        ],
-        [
-          160,
-          5.5
-        ],
-        [
-          400,
-          6.5
-        ]
+        [90, 4],
+        [130, 5],
+        [160, 5.5],
+        [400, 6.5]
       ]
     },
     {
@@ -116,22 +53,10 @@
       ],
       "direction": "sideways",
       "bands": [
-        [
-          90,
-          4.5
-        ],
-        [
-          130,
-          5.5
-        ],
-        [
-          160,
-          6
-        ],
-        [
-          400,
-          7
-        ]
+        [90, 4.5],
+        [130, 5.5],
+        [160, 6],
+        [400, 7]
       ]
     },
     {
@@ -140,39 +65,18 @@
       ],
       "direction": "backward",
       "bands": [
-        [
-          90,
-          5.5
-        ],
-        [
-          130,
-          6.5
-        ],
-        [
-          400,
-          7.5
-        ]
+        [90, 5.5],
+        [130, 6.5],
+        [400, 7.5]
       ]
     },
     {
-      "kinds": [
-        "guard",
-        "other"
-      ],
+      "kinds": ["guard", "other"],
       "direction": "any",
       "bands": [
-        [
-          100,
-          2.5
-        ],
-        [
-          160,
-          2.75
-        ],
-        [
-          400,
-          3.5
-        ]
+        [100, 2.5],
+        [160, 2.75],
+        [400, 3.5]
       ]
     }
   ],
@@ -192,10 +96,13 @@
     "depthYards": 10
   },
   "hold": {
-    "maxStaticCounts": 32
+    "maxStaticCounts": 32,
+    "maxSectionStaticCounts": 48
   },
   "repeat": {
-    "meanYards": 0.6
+    "meanYards": 0.6,
+    "shapeTolerance": 0.06,
+    "minCounts": 32
   },
   "sectionSplit": {
     "gapYards": 14
@@ -216,5 +123,16 @@
     ],
     "brassBehindBackHash": 0.34
   },
-  "exceptions": []
+  "exceptions": [],
+  "phasing": {
+    "bands": [
+      [120, 16],
+      [160, 13],
+      [400, 11]
+    ]
+  },
+  "interleave": {
+    "impactCohesion": 0.5,
+    "noteCohesion": 0.35
+  }
 }

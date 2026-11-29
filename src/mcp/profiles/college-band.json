@@ -3,21 +3,106 @@
   "title": "College show band: high-step 8-to-5 style, block band and big pictures",
   "notes": "Traditional high-step bands march 8-to-5 or smaller at 140–170 BPM and value straight, evenly spaced forms.",
   "stepSize": [
-    { "kinds": ["brass", "woodwind"], "direction": "forward", "bands": [[100, 5], [140, 6.5], [400, 8]] },
-    { "kinds": ["brass", "woodwind"], "direction": "sideways", "bands": [[100, 5.5], [140, 7], [400, 8]] },
-    { "kinds": ["brass", "woodwind"], "direction": "backward", "bands": [[100, 6], [140, 8], [400, 10]] },
-    { "kinds": ["battery"], "direction": "any", "bands": [[100, 6], [140, 7], [400, 8]] },
-    { "kinds": ["guard", "other"], "direction": "any", "bands": [[100, 3], [160, 4], [400, 5]] }
+    {
+      "kinds": ["brass", "woodwind"],
+      "direction": "forward",
+      "bands": [
+        [100, 5],
+        [140, 6.5],
+        [400, 8]
+      ]
+    },
+    {
+      "kinds": ["brass", "woodwind"],
+      "direction": "sideways",
+      "bands": [
+        [100, 5.5],
+        [140, 7],
+        [400, 8]
+      ]
+    },
+    {
+      "kinds": ["brass", "woodwind"],
+      "direction": "backward",
+      "bands": [
+        [100, 6],
+        [140, 8],
+        [400, 10]
+      ]
+    },
+    {
+      "kinds": [
+        "battery"
+      ],
+      "direction": "any",
+      "bands": [
+        [100, 6],
+        [140, 7],
+        [400, 8]
+      ]
+    },
+    {
+      "kinds": ["guard", "other"],
+      "direction": "any",
+      "bands": [
+        [100, 3],
+        [160, 4],
+        [400, 5]
+      ]
+    }
   ],
-  "interval": { "unevenRatio": 1.2, "crampedSteps": 1.75 },
-  "frontSideline": { "marchingClearanceYards": 2 },
-  "guard": { "setMinimumYards": 2.0, "moveMinimumYards": 1.5 },
-  "soloist": { "laneYards": 1.75, "depthYards": 10 },
-  "hold": { "maxStaticCounts": 32 },
-  "repeat": { "meanYards": 0.6 },
-  "sectionSplit": { "gapYards": 16 },
-  "edges": { "marginYards": 1.0 },
+  "interval": {
+    "unevenRatio": 1.2,
+    "crampedSteps": 1.75
+  },
+  "frontSideline": {
+    "marchingClearanceYards": 2
+  },
+  "guard": {
+    "setMinimumYards": 2.0,
+    "moveMinimumYards": 1.5
+  },
+  "soloist": {
+    "laneYards": 1.75,
+    "depthYards": 10
+  },
+  "hold": {
+    "maxStaticCounts": 32,
+    "maxSectionStaticCounts": 64
+  },
+  "repeat": {
+    "meanYards": 0.6,
+    "shapeTolerance": 0.06,
+    "minCounts": 32
+  },
+  "sectionSplit": {
+    "gapYards": 16
+  },
+  "edges": {
+    "marginYards": 1.0
+  },
   "downbeats": true,
-  "backfieldImpact": { "keywords": ["hit", "impact", "climax", "full band", "ff", "company front"], "brassBehindBackHash": 0.34 },
-  "exceptions": []
+  "backfieldImpact": {
+    "keywords": [
+      "hit",
+      "impact",
+      "climax",
+      "full band",
+      "ff",
+      "company front"
+    ],
+    "brassBehindBackHash": 0.34
+  },
+  "exceptions": [],
+  "phasing": {
+    "bands": [
+      [120, 15],
+      [160, 12],
+      [400, 10]
+    ]
+  },
+  "interleave": {
+    "impactCohesion": 0.5,
+    "noteCohesion": 0.35
+  }
 }

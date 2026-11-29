@@ -3,21 +3,111 @@
   "title": "Indoor percussion and winter guard on a tarp floor",
   "notes": "Indoor floors are small: step-size limits are tighter, guard needs equipment room, and the front ensemble owns the front edge.",
   "stepSize": [
-    { "kinds": ["battery"], "direction": "forward", "bands": [[90, 5], [130, 6], [160, 7], [400, 8]] },
-    { "kinds": ["battery"], "direction": "sideways", "bands": [[90, 5.5], [130, 6.5], [160, 7.5], [400, 8.5]] },
-    { "kinds": ["battery"], "direction": "backward", "bands": [[90, 6], [130, 7], [400, 9]] },
-    { "kinds": ["brass", "woodwind"], "direction": "any", "bands": [[90, 5], [130, 6], [160, 7], [400, 8]] },
-    { "kinds": ["guard", "other"], "direction": "any", "bands": [[100, 2.5], [160, 3.5], [400, 4]] }
+    {
+      "kinds": [
+        "battery"
+      ],
+      "direction": "forward",
+      "bands": [
+        [90, 5],
+        [130, 6],
+        [160, 7],
+        [400, 8]
+      ]
+    },
+    {
+      "kinds": [
+        "battery"
+      ],
+      "direction": "sideways",
+      "bands": [
+        [90, 5.5],
+        [130, 6.5],
+        [160, 7.5],
+        [400, 8.5]
+      ]
+    },
+    {
+      "kinds": [
+        "battery"
+      ],
+      "direction": "backward",
+      "bands": [
+        [90, 6],
+        [130, 7],
+        [400, 9]
+      ]
+    },
+    {
+      "kinds": ["brass", "woodwind"],
+      "direction": "any",
+      "bands": [
+        [90, 5],
+        [130, 6],
+        [160, 7],
+        [400, 8]
+      ]
+    },
+    {
+      "kinds": ["guard", "other"],
+      "direction": "any",
+      "bands": [
+        [100, 2.5],
+        [160, 3.5],
+        [400, 4]
+      ]
+    }
   ],
-  "interval": { "unevenRatio": 1.35, "crampedSteps": 1.5 },
-  "frontSideline": { "marchingClearanceYards": 2 },
-  "guard": { "setMinimumYards": 1.75, "moveMinimumYards": 1.25 },
-  "soloist": { "laneYards": 1.25, "depthYards": 6 },
-  "hold": { "maxStaticCounts": 32 },
-  "repeat": { "meanYards": 0.4 },
-  "sectionSplit": { "gapYards": 8 },
-  "edges": { "marginYards": 0.5 },
+  "interval": {
+    "unevenRatio": 1.35,
+    "crampedSteps": 1.5
+  },
+  "frontSideline": {
+    "marchingClearanceYards": 2
+  },
+  "guard": {
+    "setMinimumYards": 1.75,
+    "moveMinimumYards": 1.25
+  },
+  "soloist": {
+    "laneYards": 1.25,
+    "depthYards": 6
+  },
+  "hold": {
+    "maxStaticCounts": 32,
+    "maxSectionStaticCounts": 40
+  },
+  "repeat": {
+    "meanYards": 0.4,
+    "shapeTolerance": 0.06,
+    "minCounts": 32
+  },
+  "sectionSplit": {
+    "gapYards": 8
+  },
+  "edges": {
+    "marginYards": 0.5
+  },
   "downbeats": true,
-  "backfieldImpact": { "keywords": ["hit", "impact", "climax", "ff"], "brassBehindBackHash": 0.5 },
-  "exceptions": []
+  "backfieldImpact": {
+    "keywords": [
+      "hit",
+      "impact",
+      "climax",
+      "ff"
+    ],
+    "brassBehindBackHash": 0.5
+  },
+  "exceptions": [],
+  "phasing": {
+    "bands": [
+      [120, 9],
+      [160, 7.5],
+      [400, 6.5]
+    ]
+  },
+  "interleave": {
+    "impactCohesion": 0.5,
+    "noteCohesion": 0.35
+  }
 }
