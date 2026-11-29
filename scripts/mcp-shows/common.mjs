@@ -60,7 +60,10 @@ export async function cleanUp(call, session, rounds = 3, { all = false } = {}) {
   for (let round = 0; round < rounds; round++) {
     const check = await call('analysis_run', { session });
     const serious = check.data.findings.filter(f => all || f.severity === 'danger' || f.type === 'stride');
-    const sets = [...new Set(serious.map(f => f.move.toSet))];
+    // Close passes are lint warnings the gate counts, and spacing findings repairs can fix.
+    const lint = await call('drill_lint', { session });
+    const passes = lint.data.warnings.filter(w => w.rule === 'close-pass' || w.rule === 'guard-spacing-move').map(w => w.set);
+    const sets = [...new Set([...serious.map(f => f.move.toSet), ...passes])].sort((a, b) => a - b);
     if (!sets.length) return check.data.total ?? check.data.findings.length;
     let applied = 0;
     for (const set of sets) {

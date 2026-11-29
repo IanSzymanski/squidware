@@ -55,23 +55,23 @@ await show('fault-lines', async call => {
     [1, async () => {
       await place(1, [
         brass({ type: 'scatter', region: { type: 'polygon', points: halfEllipse(P(50, 27), 17.5, 7.5, 1) }, spacing: '2.6 steps', seed: 'pangaea', mirror: true }, { name: 'Pangaea' }),
-        drumBlock(50, 38.5),
+        drumBlock(50, 17),
         flags({ type: 'ellipse', center: P(50, 27), radiusX: 28, radiusY: 15.5, startAngle: 90 }, { name: 'Crust' }),
         rifles(line(P(10, 38), P(16, 46), { mirror: true }), { name: 'Plates' }),
         sabres(line(P(42, 5), P(58, 5)), { name: 'Mantle' }),
       ]);
       await face(1, 'all', { face: 'box' });
-      await notes(1, 'Pangaea (72): one landmass, the brass scattered in two layers (mellophones and sopranos in front, low brass behind) inside a ring of flags; the battery is the molten core in front of it, rolling; rifles at the front corners, sabres along the back.');
+      await notes(1, 'Pangaea (72): one landmass, the brass scattered in two layers (mellophones and sopranos in front, low brass behind) inside a ring of flags; the battery is its molten core behind, rolling; rifles at the front corners, sabres along the back.');
     }],
     [2, async () => {
       await add({ arriveAt: { mark: 'A' }, name: 'Rift' });
       await transform(2, 'brass@side1', 'translate', { side1: 9, back: 2 });
       await transform(2, 'brass@side2', 'translate', { side2: 9, forward: 2 });
-      await place(2, [drums(line(P(50, 21), P(50, 35), { ranks: 2, rankInterval: '2 steps' }), { name: 'Rift', assign: 'min-travel' }), rifles(line(P(12, 32), P(16, 41), { mirror: true }), { name: 'Plates' }), sabres(line(P(40, 5), P(60, 5)), { name: 'Mantle' })]);
+      await place(2, [drums(line(P(50, 16), P(50, 32), { ranks: 2, rankInterval: '2 steps' }), { name: 'Rift', assign: 'min-travel', voiceOrder: false }), rifles(line(P(12, 32), P(16, 41), { mirror: true }), { name: 'Plates' }), sabres(line(P(40, 5), P(60, 5)), { name: 'Mantle' })]);
       await transform(2, 'Guard · flags', 'rotate', { degrees: 6, pivot: P(50, 27) });
-      await call('move_schedule', { session, set: 2, members: 'battery', pattern: 'late', counts: 10 });
+      await call('move_schedule', { session, set: 2, members: 'battery', pattern: 'late', counts: 20 });
       await cue(2, 'brass', 'horns-up', { start: 24, end: 32, angle: 25 });
-      await notes(2, 'A (176): the landmass shears apart, Side 1 back and Side 2 forward; the battery pours back through the opening rift and the horns rise as it opens.');
+      await notes(2, 'A (176): the landmass shears apart, Side 1 back and Side 2 forward; the battery pours forward into the opening rift and the horns rise as it opens.');
     }],
     [3, async () => {
       await add({ counts: 16, name: 'Uplift' });
@@ -107,7 +107,7 @@ await show('fault-lines', async call => {
       await transform(6, RANKS[0], 'translate', { forward: 7 });
       await transform(6, RANKS[1], 'translate', { forward: 3 });
       await call('move_schedule', { session, set: 6, members: 'brass', pattern: 'stabs', hits: [0, 4, 8, 12], burst: 2 });
-      await place(6, [rifles(line(P(26, 44), P(32, 47), { mirror: true }), { name: 'Rifles' }), drumBlock(50, 14),
+      await place(6, [rifles(line(P(23, 43), P(32, 47.5), { mirror: true }), { name: 'Rifles' }), drumBlock(50, 18),
         flags({ type: 'union', mirror: true, counts: [6, 6], parts: [{ type: 'arc', center: P(50, 27), radiusX: 30, radiusY: 16.5, startAngle: 112, endAngle: 160 }, { type: 'arc', center: P(50, 27), radiusX: 30, radiusY: 16.5, startAngle: 204, endAngle: 250 }] }, { name: 'Fractured crust' })]);
       await notes(6, 'A to Tremor: the collided plates shudder forward in four two-count stabs; the high brass lift seven steps clear of the low brass; the crust cracks open at the front and back into four plates; the battery drops back behind the collision.');
     }],
@@ -127,9 +127,9 @@ await show('fault-lines', async call => {
     [8, async () => {
       await add({ arriveAt: { mark: 'Impact' }, name: 'Impact' });
       await place(8, [
-        brass({ type: 'arc', center: P(50, 110), radius: 78, startAngle: 249, endAngle: 291, ranks: 2, rankInterval: '2.6 steps' }, { name: 'Impact' }),
+        brass({ type: 'arc', center: P(50, 110), radius: 78, startAngle: 251, endAngle: 289, ranks: 2, rankInterval: '2.6 steps' }, { name: 'Impact' }),
         drumBlock(50, 23),
-        rifles(line(P(22, 45), P(30, 48), { mirror: true }), { name: 'Rifles' }),
+        rifles(line(P(20, 44.5), P(30, 48), { mirror: true }), { name: 'Rifles' }),
         sabres(line(P(60, 4), P(72, 10)), { name: 'Fissure' }),
       ]);
       await transform(8, 'Guard · flags', 'expand', { pivot: P(50, 27), factor: 1.12 });
@@ -194,8 +194,8 @@ await show('fault-lines', async call => {
         sabres(line(P(42, 2.5), P(58, 2.5)), { name: 'Mantle' }),
       ]);
       await place(13, [flags({ type: 'union', mirror: true, counts: [6, 6], parts: [{ type: 'arc', center: P(50, 27), radiusX: 31, radiusY: 18, startAngle: 100, endAngle: 150 }, { type: 'arc', center: P(50, 27), radiusX: 31, radiusY: 18, startAngle: 210, endAngle: 260 }] }, { name: 'Plates' })]);
-      await call('move_schedule', { session, set: 13, members: 'Guard · sabres', pattern: 'early', counts: 20 });
-      await call('move_schedule', { session, set: 13, members: 'Guard · flags', pattern: 'late', counts: 12 });
+      await call('move_schedule', { session, set: 13, members: 'Guard · sabres', pattern: 'early', counts: 16 });
+      await call('move_schedule', { session, set: 13, members: 'Guard · flags', pattern: 'late', counts: 8 });
       await call('equipment_set', { session, members: 'Guard · flags', flagColor: '#c8323c', set: 13, at: 0 });
       await notes(13, 'Rupture m5 (6/8): the islands rupture into one wide field of rubble, high brass still forward; the sea closes back into two plates of crust, front and back, now in red silks.');
     }],
@@ -214,7 +214,7 @@ await show('fault-lines', async call => {
     [15, async () => {
       await add({ counts: 24, name: 'Swirl' });
       for (const [route, dir] of [['Front eddy 1', 1], ['Front eddy 2', -1], ['Back eddy 1', -1], ['Back eddy 2', 1]]) {
-        await call('group_motion', { session, set: 15, mode: 'conveyor', route, members: `route:${route}`, travel: '8 steps', direction: dir });
+        await call('group_motion', { session, set: 15, mode: 'conveyor', route, members: `route:${route}`, travel: '6 steps', direction: dir });
       }
       await place(15, [rifles(line(P(4, 34), P(8, 44), { mirror: true }), { name: 'Rifles' }), sabres(line(P(40, 2.5), P(60, 2.5)), { name: 'Mantle' })]);
       await transform(15, 'Guard · flags', 'rotate', { degrees: -8, pivot: P(50, 27) });
@@ -235,7 +235,7 @@ await show('fault-lines', async call => {
       await add({ arriveAt: { mark: 'Convergence' }, name: 'Fault' });
       await place(17, [
         brass({ type: 'curve', points: [P(22, 33), P(34, 30), P(43, 35), P(50, 31), P(57, 35), P(66, 30), P(78, 33)], ranks: 2, rankInterval: '2.6 steps' }, { name: 'Fault' }),
-        drumBlock(50, 21),
+        drumBlock(44, 21),
         rifles(line(P(4, 34), P(8, 44), { mirror: true }), { name: 'Rifles' }),
         sabres(line(P(58, 3), P(70, 9)), { name: 'Fault tail' }),
       ]);
@@ -259,11 +259,12 @@ await show('fault-lines', async call => {
         brass(line(P(21, 37.5), P(79, 37.5), { ranks: 2, rankInterval: '2.6 steps' }), { name: 'Company front' }),
         drumBlock(50, 28),
         rifles(line(P(5, 38), P(8, 46), { mirror: true }), { name: 'Rifles' }),
-        sabres(line(P(41, 11), P(59, 11)), { name: 'Last mantle' }),
+        flags({ type: 'union', mirror: true, counts: [6, 6], parts: [line(P(26, 44), P(44, 44)), { type: 'arc', center: P(50, 27), radiusX: 31, radiusY: 18, startAngle: 210, endAngle: 260 }] }, { name: 'Last crust' }),
       ]);
+
       await face(19, 'all', { toward: 'box' });
       await cue(19, 'Guard · rifles', 'toss', { toss: 'quad', start: 2, end: 8 });
-      await notes(19, 'Final (184): company front from the 21 to the 21, two ranks; the battery under it; the crust holds the frame and the rifles throw quads.');
+      await notes(19, 'Final (184): company front from the 21 to the 21, two ranks; the battery under it; the front plate of the crust comes forward to frame the front, the sabres hold the back corner and the rifles throw quads.');
     }],
     [20, async () => {
       await add({ counts: 8, name: 'Release' });
