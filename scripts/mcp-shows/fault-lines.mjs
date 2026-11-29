@@ -67,9 +67,9 @@ await show('fault-lines', async call => {
       await add({ arriveAt: { mark: 'A' }, name: 'Rift' });
       await transform(2, 'brass@side1', 'translate', { side1: 9, back: 2 });
       await transform(2, 'brass@side2', 'translate', { side2: 9, forward: 2 });
-      await place(2, [drums(line(P(50, 16), P(50, 32), { ranks: 2, rankInterval: '2 steps' }), { name: 'Rift', assign: 'min-travel' }), rifles(line(P(12, 32), P(16, 41), { mirror: true }), { name: 'Plates' }), sabres(line(P(40, 5), P(60, 5)), { name: 'Mantle' })]);
+      await place(2, [{ members: ['Snares', 'Tenors', 'Cymbals'], shape: line(P(50, 23.5), P(50, 35), { ranks: 2, rankInterval: '2 steps' }), name: 'Rift' }, { members: 'Bass drums', shape: line(P(50, 15.5), P(50, 21.5)), name: 'Rift basses' }, rifles(line(P(12, 32), P(16, 41), { mirror: true }), { name: 'Plates' }), sabres(line(P(40, 5), P(60, 5)), { name: 'Mantle' })]);
       await transform(2, 'Guard · flags', 'rotate', { degrees: 6, pivot: P(50, 27) });
-      await call('move_schedule', { session, set: 2, members: 'battery', pattern: 'late', counts: 20 });
+      await call('move_schedule', { session, set: 2, members: 'battery', pattern: 'late', counts: 16 });
       await cue(2, 'brass', 'horns-up', { start: 24, end: 32, angle: 25 });
       await notes(2, 'A (176): the landmass shears apart, Side 1 back and Side 2 forward; the battery pours forward into the opening rift and the horns rise as it opens.');
     }],
@@ -171,7 +171,7 @@ await show('fault-lines', async call => {
       await transform(11, 'S1', 'translate', { forward: 2 });
       await place(11, [rifles(line(P(6, 34), P(9, 43), { mirror: true }), { name: 'Rifles' }), sabres(line(P(46, 16.5), P(58, 16.5)), { name: 'Undertow' })]);
       await cue(11, 'brass', 'lean', { start: 4, end: 24, ripple: .1, order: 'center-out' });
-      await transform(11, 'Guard · flags', 'rotate', { degrees: 10, pivot: P(50, 27) });
+      await transform(11, 'Guard · flags', 'rotate', { degrees: 6, pivot: P(50, 27) });
       await notes(11, 'm9 of Drift: the islands drift apart, turning slowly away from the centre, the lean spreading out from the soloist; the sabres flow back out of the channel behind the islands and the sea turns.');
     }],
     [12, async () => {
@@ -181,7 +181,7 @@ await show('fault-lines', async call => {
       await call('move_schedule', { session, set: 12, members: 'Guard · sabres', pattern: 'early', counts: 4 });
       await call('move_schedule', { session, set: 12, members: 'battery', pattern: 'late', counts: 2 });
       await cue(12, 'Guard · sabres', 'kneel', { start: 4, end: 8 });
-      await transform(12, 'Guard · flags', 'rotate', { degrees: -10, pivot: P(50, 27) });
+      await transform(12, 'Guard · flags', 'rotate', { degrees: -6, pivot: P(50, 27) });
       await notes(12, 'Still (60 → 50, fermata): the islands draw in toward one another and hold; the sabres sink back behind them and kneel; the battery starts back toward the centre.');
     }],
     // ===== III. Rupture =====
@@ -222,8 +222,8 @@ await show('fault-lines', async call => {
     }],
     [16, async () => {
       await add({ arriveAt: { mark: 'Faultline' }, name: 'Slip' });
-      await transform(16, RANKS[0], 'translate', { side2: 6 });
-      await transform(16, RANKS[1], 'translate', { side1: 6 });
+      await transform(16, RANKS[0], 'translate', { side2: 4 });
+      await transform(16, RANKS[1], 'translate', { side1: 4 });
       await transform(16, 'battery', 'translate', { side1: 7, forward: 3 });
       await place(16, [rifles(line(P(5, 32), P(9, 42), { mirror: true }), { name: 'Rifles' }), sabres(line(P(42, 2.5), P(58, 2.5)), { name: 'Mantle' })]);
       await transform(16, 'Guard · flags', 'expand', { pivot: P(50, 27), factor: 1.06 });
@@ -239,6 +239,7 @@ await show('fault-lines', async call => {
         rifles(line(P(4, 34), P(8, 44), { mirror: true }), { name: 'Rifles' }),
         sabres(line(P(58, 3), P(70, 9)), { name: 'Fault tail' }),
       ]);
+      await call('move_schedule', { session, set: 17, members: 'Tubas', pattern: 'late', counts: 2 });
       await notes(17, 'Convergence (184): the whole corps lies along one jagged fault across the field, two ranks deep.');
     }],
     [18, async () => {
