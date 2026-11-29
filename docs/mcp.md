@@ -67,7 +67,7 @@ Every `members` argument takes a selector: a label (`S1`), a range (`S1-S12`), a
 
 **Spatial queries** — `query_positions` (any count, with drill coordinates), `query_nearest`, `query_spacing` (at a set or during a move), `query_clearance` (rectangle, ellipse, polygon, corridor or the strip in front of the pit), `query_free_space` (occupancy map and the largest open areas).
 
-**Render** — `render_set` (PNG chart: field markings, section colours, labels, live-form outlines, incoming paths with ghost dots, or any mid-move count), `render_contact_sheet` (many sets in one PNG), `render_move` (`png-strip`, looping `gif`, or `mp4` when ffmpeg is on PATH). Rendering is deterministic: the same project gives the same bytes.
+**Render** — `render_set` (PNG chart: field markings, section colours, labels, live-form outlines, facing ticks, incoming paths with ghost dots, or any mid-move count; `view: "box"` draws the picture in perspective from the press box, as the audience and judges read it), `render_contact_sheet` (many sets in one PNG), `render_move` (`png-strip`, looping `gif`, or `mp4` when ffmpeg is on PATH; also from the press box). Rendering is deterministic: the same project gives the same bytes.
 
 **Recordings and packages** — `audio_attach`, `audio_detect_beats` (WAV natively, other formats through ffmpeg; can import the beats as the music timeline), `audio_check_alignment` (drift per set against detected beats), `package_build` (`.squidpack` with the recording bundled or referenced, verified by decoding).
 

@@ -8,6 +8,7 @@ import { sampleMovement } from '../../movementPaths';
 import { S } from '../schema';
 import { ToolError, type ImageOut, type Tool } from '../server';
 import { contactSheet, drawChart, liveFormationOutlines, type ChartOptions } from '../render/chart';
+import { drawBoxView } from '../render/perspective';
 import { encodePng, type Canvas } from '../render/raster';
 import { encodeGif } from '../render/gif';
 import { measureOf, members, sessionOf, type Context } from '../context';
@@ -63,13 +64,18 @@ const sets = (project: Project, input: unknown): number[] => {
 export const renderTools: Tool<Context>[] = [
   {
     name: 'render_set', title: 'Render a set',
-    description: 'PNG chart of a set (or any count with count): field markings, section-coloured dots, labels, live-formation outlines, the incoming travel with ghost dots at the previous set (paths: "incoming"), or the outgoing move. Highlight performers by selector. Optionally writes the file to out.',
-    inputSchema: S.obj({ session, set: setRef, count: S.num('Render the picture at this show count instead (mid-move pictures use the real paths).'), width: S.int('Pixels (default 1200).', { minimum: 320, maximum: 4000 }), labels: S.enum(['auto', 'all', 'none', 'highlight']), highlight: { description: 'Performer selector to ring in yellow.' }, paths: S.enum(['incoming', 'outgoing', 'none']), forms: S.bool('Outline live formations (default true).'), grid: S.bool('Faint 4-step grid.'), out: S.str('Also write the PNG to this path.') }, ['session']),
+    description: 'PNG chart of a set (or any count with count): field markings, section-coloured dots, labels, live-formation outlines, facing ticks, the incoming travel with ghost dots at the previous set (paths: "incoming"), or the outgoing move. view: "box" draws the picture in perspective from the press box, as the audience and judges read it. Highlight performers by selector. Optionally writes the file to out.',
+    inputSchema: S.obj({ session, set: setRef, view: S.enum(['chart', 'box'], 'chart (default, top-down) or box (perspective from the press box).'), count: S.num('Render the picture at this show count instead (mid-move pictures use the real paths).'), width: S.int('Pixels (default 1200).', { minimum: 320, maximum: 4000 }), labels: S.enum(['auto', 'all', 'none', 'highlight']), highlight: { description: 'Performer selector to ring in yellow.' }, paths: S.enum(['incoming', 'outgoing', 'none']), forms: S.bool('Outline live formations (default true).'), grid: S.bool('Faint 4-step grid.'), out: S.str('Also write the PNG to this path.') }, ['session']),
     annotations: { readOnlyHint: true },
     run(args, ctx) {
       const s = sessionOf(ctx, args), p = s.project, highlight = args.highlight === undefined ? undefined : members(s, args.highlight).map(x => x.id);
       let canvas: Canvas;
-      if (args.count !== undefined) {
+      if (args.view === 'box') {
+        const count = args.count === undefined ? undefined : Math.max(0, Math.min(totalCounts(p), Number(args.count)));
+        const index = args.set === undefined ? p.sets.length - 1 : setIndex(p, args.set);
+        const positions = count === undefined ? p.sets[index].positions : sampleProject(p, count).positions, t = count === undefined ? setTitle(p, index) : { title: `Count ${Math.round(count * 100) / 100}`, subtitle: '' };
+        canvas = drawBoxView(p, { width: Number(args.width ?? 1200), title: t.title, subtitle: t.subtitle, positions, highlight });
+      } else if (args.count !== undefined) {
         const count = Math.max(0, Math.min(totalCounts(p), Number(args.count))), sample = sampleProject(p, count), m = measureOf(p, count);
         canvas = drawChart(p, { width: Number(args.width ?? 1200), title: `Count ${Math.round(count * 100) / 100}${m ? ` · m${m.measure} beat ${m.beat}` : ''}`, subtitle: sample.setIndex ? `Move into Set ${sample.setIndex + 1}, count ${Math.round(sample.localCount * 100) / 100} of ${p.moves[sample.setIndex - 1].counts}` : 'Opening set', positions: sample.positions, labels: args.labels as never, highlight, grid: !!args.grid, facings: sample.facings });
       } else {
@@ -97,7 +103,7 @@ export const renderTools: Tool<Context>[] = [
   {
     name: 'render_move', title: 'Render a move',
     description: 'Animates the move into a set using the real sampling (curves, holds, group movement): png-strip (frames in a grid with counts; best for reviewing in chat), gif (looping animation), or mp4 (needs ffmpeg on PATH). trails shows fading previous positions.',
-    inputSchema: S.obj({ session, set: setRef, format: S.enum(['png-strip', 'gif', 'mp4']), frames: S.int('Frames (default: one per 2 counts for strips, 4 per count for animations).', { minimum: 2, maximum: 400 }), width: S.int('Frame width in pixels.'), trails: S.bool(), highlight: { description: 'Performer selector.' }, out: S.str('Output file (required for gif/mp4 unless you want inline base64).') }, ['session', 'set']),
+    inputSchema: S.obj({ session, set: setRef, format: S.enum(['png-strip', 'gif', 'mp4']), frames: S.int('Frames (default: one per 2 counts for strips, 4 per count for animations).', { minimum: 2, maximum: 400 }), view: S.enum(['chart', 'box'], 'chart (default) or box (press box perspective).'), width: S.int('Frame width in pixels.'), trails: S.bool(), highlight: { description: 'Performer selector.' }, out: S.str('Output file (required for gif/mp4 unless you want inline base64).') }, ['session', 'set']),
     annotations: { readOnlyHint: true },
     run(args, ctx) {
       const s = sessionOf(ctx, args), p = s.project, index = setIndex(p, args.set);
@@ -113,7 +119,9 @@ export const renderTools: Tool<Context>[] = [
         const sample = sampleProject(p, start + local), m = measureOf(p, start + local);
         const trails = args.trails ? Object.fromEntries(Object.entries(history).map(([id, pts]) => [id, pts.slice(-6)])) : undefined;
         for (const [id, q] of Object.entries(sample.positions)) (history[id] ??= []).push(q);
-        return drawChart(p, { width, compact: strip, title: `Set ${index + 1} · ct ${Math.round(local * 100) / 100}/${move.counts}${m ? ` · m${m.measure}.${m.beat}` : ''}`, subtitle: k === 0 ? 'start' : k === n - 1 ? 'arrival' : '', positions: sample.positions, labels: strip ? 'none' : 'auto', highlight, trails, legend: !strip, facings: sample.facings });
+        const heading = `Set ${index + 1} · ct ${Math.round(local * 100) / 100}/${move.counts}${m ? ` · m${m.measure}.${m.beat}` : ''}`;
+        if (args.view === 'box') return drawBoxView(p, { width, title: heading, subtitle: k === 0 ? 'start' : k === n - 1 ? 'arrival' : '', positions: sample.positions, highlight, legend: !strip });
+        return drawChart(p, { width, compact: strip, title: heading, subtitle: k === 0 ? 'start' : k === n - 1 ? 'arrival' : '', positions: sample.positions, labels: strip ? 'none' : 'auto', highlight, trails, legend: !strip, facings: sample.facings });
       });
       let bytes: Uint8Array, mime = 'image/png';
       if (strip) bytes = encodePng(contactSheet(frames, Math.min(4, frames.length), 6, [226, 229, 226], `${p.title} · move into Set ${index + 1} (${move.counts} counts)`));

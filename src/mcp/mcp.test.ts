@@ -286,6 +286,9 @@ describe('render, patch, diff and audio', () => {
     const a = await server.call('render_set', { session: s.session, set: 12, width: 640 }) as Out, b = await server.call('render_set', { session: s.session, set: 12, width: 640 }) as Out;
     expect(a.content[1].data).toBe(b.content[1].data);
     expect(Buffer.from(a.content[1].data, 'base64').subarray(1, 4).toString()).toBe('PNG');
+    const box = await server.call('render_set', { session: s.session, set: 12, view: 'box', width: 640 }) as Out, box2 = await server.call('render_set', { session: s.session, set: 12, view: 'box', width: 640 }) as Out;
+    expect(box.content[1].data).toBe(box2.content[1].data);
+    expect(box.content[1].data).not.toBe(a.content[1].data);
     const gif = path.join(tmp, 'move.gif');
     await call('render_move', { session: s.session, set: 12, format: 'gif', frames: 6, width: 400, out: gif });
     expect(fs.readFileSync(gif).subarray(0, 6).toString()).toBe('GIF89a');
