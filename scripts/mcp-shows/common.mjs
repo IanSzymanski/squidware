@@ -52,12 +52,14 @@ export async function show(name, build, { profile, features = [], exceptions = [
   } finally { await client.close(); }
 }
 
-/** Applies validated repairs move by move, only while they lower the dangers or the findings. */
-export async function cleanUp(call, session, rounds = 3) {
+/** Applies validated repairs move by move, only while they lower the dangers or the findings. By default only moves with
+ * dangers or step-size findings are repaired (what the gate checks); `all` also works on moves with spacing warnings. */
+export async function cleanUp(call, session, rounds = 3, { all = false } = {}) {
   for (let round = 0; round < rounds; round++) {
     const check = await call('analysis_run', { session });
-    const sets = [...new Set(check.data.findings.map(f => f.move.toSet))];
-    if (!sets.length) return 0;
+    const serious = check.data.findings.filter(f => all || f.severity === 'danger' || f.type === 'stride');
+    const sets = [...new Set(serious.map(f => f.move.toSet))];
+    if (!sets.length) return check.data.total ?? check.data.findings.length;
     let applied = 0;
     for (const set of sets) {
       const r = await call('repair_suggest', { session, set, maxSuggestions: 4 });
