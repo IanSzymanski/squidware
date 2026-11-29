@@ -69,7 +69,7 @@ await show('glass-city', async call => {
     [3, async () => {
       await add({ counts: 16, name: 'Panes' });
       await place(3, [
-        brass({ type: 'box', center: P(36, 23.5), width: 12, depth: 7, mirror: true }, { name: 'Panes', fit: true }),
+        brass({ type: 'box', center: P(36, 23.5), width: 12, depth: 7, mirror: true }, { name: 'Panes', fit: '10.5 to 5' }),
         ww(line(P(27, 31.5), P(46, 31.5), { mirror: true }), { name: 'Plazas' }),
         ...drums(50, 19, 4),
         guard(line(P(18, 33), P(18, 22), { mirror: true }), { name: 'Frames' }),
@@ -89,7 +89,7 @@ await show('glass-city', async call => {
     [5, async () => {
       await add({ counts: 16, name: 'Facets' });
       await place(5, [
-        brass({ type: 'wedge', apex: P(45, 23.5), pointing: 'side 2', spread: 70, interval: '2.4 steps', mirror: true }, { name: 'Facets', fit: true }),
+        brass({ type: 'wedge', apex: P(46, 23.5), pointing: 'side 2', spread: 64, interval: '2.4 steps', mirror: true }, { name: 'Facets', fit: true }),
         ww({ type: 'arc', from: P(30, 33), to: P(70, 33), bulge: '3 steps' }, { name: 'Street' }),
         ...drums(56, 18.5),
         guard(line(P(16, 22), P(16, 30), { mirror: true }), { name: 'Frames' }),
@@ -103,9 +103,9 @@ await show('glass-city', async call => {
         brass({ type: 'block', center: P(42.5, 24.5), columns: 5, rows: 3, interval: '2.6 steps', mirror: true }, { name: 'Blocks' }),
         ww({ type: 'block', center: P(43.5, 30.2), columns: 6, rows: 2, interval: '2.8 steps', mirror: true }, { name: 'Blocks front' }),
         ...drums(50, 19.5),
-        guard(line(P(30, 20), P(30, 27), { mirror: true }), { name: 'Avenues' }),
+        guard(line(P(30, 23), P(30, 30), { mirror: true }), { name: 'Avenues' }),
       ]);
-      await call('move_schedule', { session, set: 6, members: 'Sousaphones', pattern: 'late', counts: 2 });
+      await call('move_schedule', { session, set: 6, members: 'Sousaphones', pattern: 'late', counts: 4 });
       await notes(6, 'B (168): two city blocks either side of the 50, woodwinds in front, brass behind with the low brass on the outside files; the guard mark the avenues on the 30s.');
     }],
     [7, async () => {
@@ -144,7 +144,7 @@ await show('glass-city', async call => {
     [10, async () => {
       await add({ counts: 32, name: 'Ripple' });
       await place(10, [
-        ww({ type: 'curve', points: [P(34, 33), P(42, 35.5), P(50, 33), P(58, 35.5), P(66, 33)] }, { name: 'Ripple' }),
+        ww({ type: 'curve', points: [P(36, 33), P(43, 35.5), P(50, 33), P(57, 35.5), P(64, 33)] }, { name: 'Ripple' }),
         brass({ type: 'curve', points: [P(29, 21.5), P(39.5, 27.5), P(50, 22), P(60.5, 27.5), P(71, 21.5)], ranks: 2, rankInterval: '2.6 steps' }, { name: 'Wave' }),
         ...drums(41, 16, 3.4),
         guard({ type: 'arc', center: P(50, 44), radius: 30, startAngle: 196, endAngle: 214, mirror: true }, { name: 'Ripples' }),
@@ -168,7 +168,7 @@ await show('glass-city', async call => {
     [12, async () => {
       await add({ arriveAt: { mark: 'III. Rush Hour' }, name: 'Spark' });
       await transform(12, 'brass', 'expand', { factor: 1.12, pivot: P(50, 29) });
-      await place(12, [ww({ type: 'arc', center: P(50, 33), radius: 8, startAngle: 200, sweep: -220 }, { name: 'Burst' })]);
+      await place(12, [ww({ type: 'arc', center: P(50, 33), radius: 7, startAngle: 200, sweep: -220 }, { name: 'Burst' })]);
       await place(12, [...drums(50, 21), guard(line(P(16, 34), P(22, 40), { mirror: true }), { name: 'Sparks' })]);
       await face(12, 'Color guard', { face: 'front' });
       await call('equipment_set', { session, members: 'Color guard', flagColor: 'orange', set: 12, at: 0 });
@@ -202,14 +202,15 @@ await show('glass-city', async call => {
         ...drums(50, 20.4),
         guard(line(P(16, 36), P(22, 40), { mirror: true }), { name: 'Signals' }),
       ]);
+      await call('move_schedule', { session, set: 15, members: 'TP9', pattern: 'late', counts: 2 });
       await face(15, 'all', { face: 'box' });
       await notes(15, 'm13: an intersection: avenues of brass meet at the 50 with the woodwinds’ crosswalks in front, and the battery holds the centre behind the crossing.');
     }],
     [16, async () => {
       await add({ arriveAt: { mark: 'Accel' }, name: 'Gridlock' });
       await place(16, [
-        brass({ type: 'block', center: P(43, 25), columns: 5, rows: 3, interval: '2.6 steps', mirror: true }, { name: 'Gridlock', fit: true }),
-        ww({ type: 'block', center: P(43.5, 31), columns: 6, rows: 2, interval: '2.8 steps', mirror: true }, { name: 'Gridlock front', fit: true }),
+        brass({ type: 'block', center: P(41, 25), columns: 5, rows: 3, interval: '2.6 steps', mirror: true }, { name: 'Gridlock', fit: true }),
+        ww({ type: 'block', center: P(41.5, 32), columns: 6, rows: 2, interval: '2.8 steps', mirror: true }, { name: 'Gridlock front', fit: true }),
         ...drums(50, 20),
         guard(line(P(15, 31), P(22, 37), { mirror: true }), { name: 'Horns' }),
       ]);

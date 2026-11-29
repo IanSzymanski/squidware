@@ -22,7 +22,13 @@ await show('gridiron-classic', async call => {
   const drums = (shape, extra = {}) => ({ members: 'battery', shape, assign: 'section-layers', sectionOrder: DRUMS, name: 'Drumline', ...extra });
   const guard = (shape, extra = {}) => ({ members: 'Color guard', shape, name: 'Guard', ...extra });
   const drumBlock = (x, y) => drums({ type: 'block', center: P(x, y), columns: 7, rows: 4, interval: '2 steps' });
-  const drumColumn = (x, y) => drums({ type: 'block', center: P(x, y), columns: 5, interval: '2 steps' });
+  const drumColumn = (x, y) => drums({ type: 'block', center: P(x, y), columns: 4, interval: '2 steps' });
+  // The drumline in layers: snares and tenors in front, the bass line behind in voice order, cymbals behind the basses.
+  const drumLayers = (y, half = 12) => [
+    { members: ['Snares', 'Tenors'], shape: line(P(50 - half, y), P(50 + half, y)), assign: 'section-runs', order: 'center-out', sectionOrder: ['Snares', 'Tenors'], name: 'Drum line' },
+    { members: 'Bass drums', shape: line(P(46.9, y - 1.6), P(53.1, y - 1.6)), name: 'Basses' },
+    { members: 'Cymbals', shape: line(P(46, y - 3.2), P(54, y - 3.2)), name: 'Cymbals' },
+  ];
   const cue = (set, members, what, args = {}) => call('visual_cue', { session, set, members, cue: what, ...args });
 
   await call('timing_import', { session, source: { kind: 'sections', sections: [
@@ -57,7 +63,7 @@ await show('gridiron-classic', async call => {
       await add({ counts: 16, name: 'Split' });
       await transform(3, 'winds@side1', 'translate', { side1: 8 });
       await transform(3, 'winds@side2', 'translate', { side2: 8 });
-      await place(3, [drums({ type: 'block', center: P(50, 26), columns: 4, interval: '2 steps' })]);
+      await place(3, [drumColumn(50, 24)]);
       await call('move_schedule', { session, set: 3, members: 'battery', pattern: 'late', counts: 8 });
       await place(3, [guard(line(P(14, 22), P(14, 36), { mirror: true, ranks: 2, rankInterval: 2.2 }), { name: 'Flag lines' })]);
       await notes(3, 'm9: the block splits into two, eight steps apart, and the drumline steps up into the gap; the flags form lines on the flanks.');
@@ -102,7 +108,7 @@ await show('gridiron-classic', async call => {
       await place(8, [
         winds({ type: 'wedge', apex: P(50, 41), pointing: 'front', spread: 150, interval: '2.4 steps', ranks: 4, rankInterval: '2.4 steps' }, { name: 'Wedge' }),
         drumBlock(50, 26.5),
-        guard(line(P(8, 38), P(14, 46), { mirror: true, ranks: 2, rankInterval: 2.2 }), { name: 'Flag lines' }),
+        guard(line(P(14, 39), P(20, 46), { mirror: true, ranks: 2, rankInterval: 2.5 }), { name: 'Flag lines' }),
       ]);
       await call('move_schedule', { session, set: 8, members: 'battery', pattern: 'early', counts: 4 });
       await face(8, 'all', { face: 'box' });
@@ -111,7 +117,7 @@ await show('gridiron-classic', async call => {
     [9, async () => {
       await add({ counts: 16, name: 'Shout' });
       await transform(9, ['winds', 'battery'], 'expand', { factor: 1.12, pivot: P(50, 41) });
-      await place(9, [guard(line(P(25, 37.5), P(34, 47), { mirror: true, ranks: 2, rankInterval: 2.2 }), { name: 'Flag lines' })]);
+      await place(9, [guard(line(P(25, 37.5), P(34, 47), { mirror: true, ranks: 2, rankInterval: 2.5 }), { name: 'Flag lines' })]);
       await call('visual_cue', { session, set: 9, members: 'Color guard', cue: 'flag-up', start: 12, end: 16 });
       await call('visual_cue', { session, set: 9, members: 'winds', cue: 'horns-up', start: 12, end: 16, angle: 30 });
       await notes(9, 'Swing m13, the shout chorus: the wedge opens wider; flags up on the last four counts.');
@@ -120,10 +126,9 @@ await show('gridiron-classic', async call => {
       await add({ arriveAt: { mark: 'Alma Mater' }, name: 'Dome' });
       await place(10, [
         winds({ type: 'arc', center: P(50, 0), radius: 40, startAngle: 46, endAngle: 134, ranks: 4, rankInterval: '2.4 steps' }, { name: 'Dome' }),
-        drums(line(P(38, 25), P(62, 25), { ranks: 2, rankInterval: '2 steps' }), { name: 'Drum line' }),
-        guard({ type: 'arc', center: P(50, 22), radius: 24, startAngle: 54, endAngle: 126, ranks: 2, rankInterval: 2.2 }, { name: 'Flag arc' }),
+        ...drumLayers(26.5),
+        guard({ type: 'arc', center: P(50, 22), radius: 24, startAngle: 54, endAngle: 126, ranks: 2, rankInterval: 2.5 }, { name: 'Flag arc' }),
       ]);
-      await call('move_schedule', { session, set: 10, members: 'Cymbals', pattern: 'late', counts: 2 });
       await face(10, 'all', { face: 'box' });
       await call('equipment_set', { session, members: 'Color guard', flagColor: 'white', set: 10, at: 8 });
       await call('visual_cue', { session, set: 10, members: 'Color guard', cue: 'kneel', start: 12, end: 16 });
@@ -134,9 +139,8 @@ await show('gridiron-classic', async call => {
       await place(11, [
         winds(line(P(23, 36), P(49.3, 36), { mirror: true, ranks: 4, rankInterval: '2.4 steps' }), { name: 'Hymn' }),
         drumBlock(50, 26.5),
-        guard({ type: 'arc', center: P(50, 22), radius: 24.5, startAngle: 53, endAngle: 127, ranks: 2, rankInterval: 2.2 }, { name: 'Flag arc' }),
+        guard({ type: 'arc', center: P(50, 22), radius: 24.5, startAngle: 53, endAngle: 127, ranks: 2, rankInterval: 2.5 }, { name: 'Flag arc' }),
       ]);
-      await call('move_schedule', { session, set: 11, members: 'Cymbals', pattern: 'late', counts: 2 });
       await face(11, 'all', { face: 'box' });
       await call('visual_cue', { session, set: 11, members: 'Color guard', cue: 'flag-up', start: 8, end: 16 });
       await call('visual_cue', { session, set: 11, members: 'winds', cue: 'horns-up', start: 12, end: 16, angle: 20 });
@@ -175,10 +179,9 @@ await show('gridiron-classic', async call => {
       await add({ arriveAt: { mark: 'Tag' }, name: 'STATE' });
       await place(15, [
         { members: 'winds', shape: { type: 'text', text: 'STATE', center: P(50, 34), height: 19, letterSpacing: .3 }, name: 'STATE', assign: 'min-travel' },
-        drums({ type: 'block', center: P(50, 22.7), columns: 14, rows: 2, interval: '2 steps' }),
+        ...drumLayers(22.7, 9),
         guard(line(P(3, 34), P(5, 46), { mirror: true, ranks: 2, rankInterval: 2.2 }), { name: 'Flag lines' }),
       ]);
-      await call('move_schedule', { session, set: 15, members: 'Cymbals', pattern: 'late', counts: 4 });
       await face(15, 'all', { toward: 'box' });
       await notes(15, 'Fight m9 to the tag: the band spells STATE across the field in nineteen-yard letters, the drumline in two ranks just behind them.');
     }],
