@@ -22,7 +22,12 @@ export function check(schema: JsonSchema, value: unknown, path = ''): { path: st
   }
   if (schema.type) {
     const types = Array.isArray(schema.type) ? schema.type : [schema.type];
-    if (!types.some(t => matches(t, value))) return [{ path: at, message: `must be ${types.join(' or ')}, got ${typeOf(value)}.` }];
+    if (!types.some(t => matches(t, value))) {
+      // Lengths and angles say which text forms they take, e.g. {value: 30, unit: "ft"} should be "30 ft".
+      const hint = schema.description && schema.description.length <= 160 ? ` ${schema.description}` : '';
+      const asText = typeOf(value) === 'object' && types.includes('string') && typeof (value as { value?: unknown }).value === 'number' ? ` Write it as "${(value as { value: number }).value} ${(value as { unit?: string }).unit ?? 'yd'}".` : '';
+      return [{ path: at, message: `must be ${types.join(' or ')}, got ${typeOf(value)}.${asText}${hint}` }];
+    }
   }
   if (schema.const !== undefined && value !== schema.const) return [{ path: at, message: `must be ${JSON.stringify(schema.const)}.` }];
   if (schema.enum && !schema.enum.includes(value)) return [{ path: at, message: `must be one of ${schema.enum.map(v => JSON.stringify(v)).join(', ')}.` }];

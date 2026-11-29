@@ -40,7 +40,6 @@ export async function show(name, build, { profile, features = [], exceptions = [
       '', '## Lint', ...(lint.data.warnings.length ? lint.data.warnings.map(w => `- [${w.severity}] ${w.rule} · Set ${w.set}: ${w.rationale}`) : ['- clean']),
       ...(lint.data.documentedExceptions?.length ? ['', '## Documented exceptions', ...lint.data.documentedExceptions.map(w => `- ${w.rule} · Set ${w.set}: ${w.reason}`)] : []),
       '', '## Tool log', ...log];
-    // Ship gate: no analysis findings and no lint warnings beyond the documented exceptions.
     // Ship gate: no danger, no step-size findings and no lint warnings beyond the documented exceptions; spacing warnings are reported.
     const gate = { findings: analysis.data.total ?? analysis.data.findings.length, danger: analysis.data.counts.danger, strides: analysis.data.counts.stride, lintWarnings: lint.data.warnings.filter(w => w.severity === 'warning').length };
     const passed = gate.danger === 0 && gate.strides === 0 && gate.lintWarnings === 0;

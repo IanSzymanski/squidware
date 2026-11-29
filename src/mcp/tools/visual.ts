@@ -297,7 +297,8 @@ ripple (counts) starts each performer that much after the previous, in order; st
           cues.push({ set: from, start: at, end: at, kind: 'silk', color: hexColor(args.flagColor, 'flagColor'), performers: carriers.map(p => p.id) });
         }
         edit(s, `Equipment change for ${people.length} from Set ${from + 1}`, draft => { draft.sets[from].notes = notesWith(draft, from, [...readScore(draft).filter(c => c.set === from), ...cues]); });
-        return { summary: `From count ${at} of the move into Set ${from + 1}: ${cues.map(c => cueText(c)).join('; ')} for ${people.length} performer(s). Renders, dot sheets and visual_score show it from then on; the app's 3D view keeps the show-wide colours.` };
+        const change = cues.map(c => c.kind === 'equipment' ? `equipment to ${c.equipment}` : c.kind === 'silk' ? `silk to ${c.color}` : cueText(c)).join(', ');
+        return { summary: `From count ${at} of the move into Set ${from + 1}: ${change} for ${people.length} performer(s). Renders, dot sheets and visual_score show it from then on; the app's 3D view keeps the show-wide colours.` };
       }
       if (args.section !== undefined) {
         const t = String(args.section).trim().toLowerCase(), sec = s.project.sections.find(x => x.id.toLowerCase() === t || x.name.toLowerCase() === t);

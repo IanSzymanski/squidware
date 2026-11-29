@@ -117,7 +117,8 @@ export const projectTools: Tool<Context>[] = [
         if (args.meter) draft.meter = { ...(fromSections([{ meter: String(args.meter), measures: 1, tempo: 120 }]).meter) };
         s.project = validateProject(draft);
       }
-      return { summary: `Created ${s.id}: “${s.project.title}” with ${s.project.performers.length} performers on a ${project.field.preset} field.`, data: summary(s) };
+      const surface = isCustomSurface(project.field) ? `a floor of ${Math.round(project.field.width * 3)} × ${Math.round(project.field.height * 3)} ft` : `a ${project.field.preset} field`;
+      return { summary: `Created ${s.id}: “${s.project.title}” with ${s.project.performers.length} performers on ${surface}.`, data: summary(s) };
     },
   },
   {
