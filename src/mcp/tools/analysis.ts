@@ -284,10 +284,17 @@ export const analysisTools: Tool<Context>[] = [
         return a + pairs.length + 4 * (1 - Math.min(1, ...pairs.map(x => x.yards)));
       }, 0);
       const lintBefore = lintWeight(base);
+      // A repair that moves destination dots also changes where the next move starts: it must not make that move worse.
+      let nextBefore: number | undefined;
+      const nextScore = async (project: Project) => { const r = await analyzeMove(project, index + 1, undefined, undefined, s); return r.error ? Infinity : score(r.issues); };
       const offer = async (c: Candidate) => {
         const full = await analyzeMove(c.project, index, undefined, undefined, s);
         if (full.error || score(full.issues) >= score(before.issues)) return;
         if (lintWeight(c.project) > lintBefore + 1e-9) return;
+        if (index + 1 < base.sets.length && Object.keys(base.sets[index].positions).some(id => dist(base.sets[index].positions[id], c.project.sets[index].positions[id]) > 1e-9)) {
+          nextBefore ??= await nextScore(base);
+          if (await nextScore(c.project) > nextBefore) return;
+        }
         const id = `R${index}.${out.length + 1}`;
         const d = diffProjects(base, c.project);
         s.suggestions.set(id, { id, label: c.description, project: c.project, moveIndex: mi, summary: {} });
