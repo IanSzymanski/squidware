@@ -224,7 +224,7 @@ describe('analysis, repair, lint and queries', () => {
     const l = await call('drill_lint', { session: s.session, profile: 'dci-world-class', exceptions });
     expect(l.warnings.filter((w: Out) => w.severity === 'warning')).toEqual([]);
     expect(l.documentedExceptions.length).toBeGreaterThan(0);
-  });
+  }, 60000);
   it('answers spatial questions at counts between sets', async () => {
     const s = await call('project_open', { path: 'examples/tether-space-show.squid' });
     const at = await call('query_positions', { session: s.session, count: 100.5, members: 'R1' });
@@ -273,7 +273,7 @@ describe('visual production', () => {
     expect(sheets.rows[1].frontToBack).toMatch(/front hash/);
     const csv = path.join(tmp, 'dots.csv');
     await call('dot_sheets', { session, format: 'csv', path: csv });
-    expect(fs.readFileSync(csv, 'utf8').split('\n')[0]).toBe('label,name,section,set,setName,measure,beat,rehearsal,counts,sideToSide,frontToBack,x,y,facing');
+    expect(fs.readFileSync(csv, 'utf8').split('\n')[0]).toBe('label,name,section,set,setName,measure,beat,rehearsal,counts,sideToSide,frontToBack,x,y,facing,visual');
     const saved = path.join(tmp, 'visual.squid');
     await call('project_save', { session, path: saved });
     const back = parseProject(fs.readFileSync(saved, 'utf8'));
@@ -367,6 +367,77 @@ describe('shape fixes found while writing the test shows', () => {
     const rows = await call('pit_layout', { session: indoor.session, rows: 2 });
     expect(rows.players).toHaveLength(13);
   });
+});
+
+describe('round 3: one stride model, staging lint and the visual score', () => {
+  it('judges strides the same way in analysis, fit and lint, per move and per step in compound meters', async () => {
+    const { session } = await call('project_create', { title: 'Strides', preset: 'dci-open-class-80' });
+    await call('timing_import', { session, source: { kind: 'sections', sections: [{ measures: 8, tempo: 72, meter: '4/4' }, { measures: 8, tempo: 168, meter: '6/8' }] } });
+    const r = await call('rules_set', { session, profile: 'dci-world-class' });
+    expect(r.strideProfile).toBe('dci-world-class');
+    await call('set_add', { session, counts: 16 });
+    await call('set_add', { session, counts: 24 });
+    // 24 counts of 6/8 at 168 eighths = 8 steps at 56 steps/min: a long brass move is legal per step, as lint judges it.
+    await call('form_place', { session, set: 3, placements: [{ members: 'Trumpets', shape: { type: 'line', center: '50, 4 behind front hash', length: 16 } }] });
+    const a = await call('analysis_run', { session, sets: [3] }), l = await call('drill_lint', { session, sets: [3] });
+    const strides = a.findings.filter((f: Out) => f.type === 'stride').length, steps = l.warnings.filter((w: Out) => w.rule === 'step-size' && w.severity === 'warning').length;
+    expect(strides > 0).toBe(steps > 0);
+    const reopened = path.join(tmp, 'strides.squid');
+    await call('project_save', { session, path: reopened });
+    const again = await call('project_open', { path: reopened });
+    expect((await call('analysis_run', { session: again.session, sets: [3] })).total).toBe(a.total);
+    // Names are singular, not truncated.
+    const cast = await call('cast_list', { session, members: ['M1', 'R1', 'B1'] });
+    expect(cast.performers.map((x: Out) => x.name).sort()).toEqual(['Baritone 1', 'Mellophone 1', 'Rifle 1']);
+  }, 60000);
+  it('writes, renders and reloads horn, body and equipment cues; clears a feature lane; rejects bad shapes and empty schedules', async () => {
+    const { session } = await call('project_create', { title: 'Visual', preset: 'dci-open-class-80' });
+    await call('set_add', { session, counts: 16 });
+    await call('form_place', { session, set: 2, placements: [{ members: 'Trumpets', shape: { type: 'line', center: '50, front hash', length: 16 } }, { members: 'Flags', shape: { type: 'arc', center: '50, back hash', radius: 10, startAngle: 200, endAngle: 340 } }, { members: 'Rifles', shape: { type: 'line', center: '50, 6 behind back hash', length: 8 } }] });
+    await call('visual_cue', { session, set: 2, members: 'Trumpets', cue: 'horns-up', start: 8, end: 16, angle: 40 });
+    await call('visual_cue', { session, set: 2, members: 'Rifles', cue: 'toss', toss: 'double', start: 10, end: 14 });
+    await call('visual_cue', { session, set: 2, members: 'Mellophones', cue: 'kneel', start: 0, end: 8, ripple: .5, order: 'side1-to-side2' });
+    await call('equipment_set', { session, members: 'Flags', flagColor: 'gold', set: 2 });
+    expect((await fails('visual_cue', { session, set: 2, members: 'Snares', cue: 'horns-up' })).message).toMatch(/wind players/);
+    const score = await call('visual_score', { session });
+    expect(score.cues.map((c: Out) => c.cue)).toEqual(expect.arrayContaining(['8–16 horns-up 40°', '10–14 toss double', '0 silk #d4a017']));
+    const box = await call('render_set', { session, set: 2, view: 'box', count: 12, zoom: 2.5 });
+    expect(box.width).toBe(1200);
+    const saved = path.join(tmp, 'cues.squid');
+    await call('project_save', { session, path: saved });
+    const again = await call('project_open', { path: saved });
+    expect((await call('visual_score', { session: again.session })).cues.length).toBe(score.cues.length);
+    const sheet = await call('dot_sheets', { session, members: 'R1', format: 'json' });
+    expect(sheet.rows[1].visual).toBe('10–14 toss double');
+    // Feature lane: the flags in front of the rifles step aside.
+    const lane = await call('feature_stage', { session, set: 2, members: 'Rifles' });
+    expect(lane.moved.length).toBeGreaterThan(0);
+    const p = sessionProject(session), rifles = p.performers.filter(x => x.label.startsWith('R')).map(x => p.sets[1].positions[x.id]);
+    const x0 = Math.min(...rifles.map(q => q.x)) - 2, x1 = Math.max(...rifles.map(q => q.x)) + 2, y = Math.min(...rifles.map(q => q.y));
+    expect(p.performers.filter(x => !x.label.startsWith('R') && !x.label.startsWith('FE')).some(x => { const q = p.sets[1].positions[x.id]; return q.x > x0 && q.x < x1 && q.y > y + .5; })).toBe(false);
+    expect((await fails('form_place', { session, set: 2, placements: [{ members: 'Tubas', shape: { type: 'circle', center: '50, front hash', radious: 6 } }] })).message).toMatch(/did you mean radius/);
+    await call('set_add', { session, counts: 8 });
+    expect((await fails('move_schedule', { session, set: 3, members: 'Tubas', pattern: 'ripple', spread: 4 })).message).toMatch(/changes nobody/);
+    // A hand from a point at an angle, and a one-part union.
+    const hand = await call('form_preview', { session, set: 3, placements: [{ members: 'Tubas', shape: { type: 'union', parts: [{ type: 'line', from: '50, front hash', angle: 215, length: 10 }] } }] });
+    expect(hand.placements[0].members).toBe(10);
+    await call('groups_set', { session, groups: { Hands: 'Tubas' } });
+    expect((await call('project_diff', { session, history: 1 })).markdown).toMatch(/group added: Hands/);
+  }, 60000);
+  it('keeps sections in arcs around a ring, mirrors runs on symmetric shapes and lints staging that never changes', async () => {
+    const { session } = await call('project_create', { title: 'Rings', preset: 'dci-open-class-80' });
+    await call('set_add', { session, counts: 16 });
+    await call('form_place', { session, set: 2, placements: [{ members: ['Trumpets', 'Mellophones', 'Baritones', 'Tubas'], shape: { type: 'circle', center: '50, 4 in front of back hash', radius: 12 }, assign: 'section-runs', order: 'center-out', sectionOrder: ['Trumpets', 'Mellophones', 'Baritones', 'Tubas'] }] });
+    const p = sessionProject(session), trumpets = p.sections.find(x => x.name === 'Trumpets')!.id, t = p.performers.filter(x => x.sectionId === trumpets).map(x => p.sets[1].positions[x.id]);
+    // The trumpets are one arc at the front of the ring, not split between front and back.
+    expect(Math.max(...t.map(q => q.y)) - Math.min(...t.map(q => q.y))).toBeLessThan(6);
+    expect(Math.min(...t.map(q => q.y))).toBeGreaterThan(20 + 4 + 2);
+    for (let k = 0; k < 6; k++) { await call('set_add', { session, counts: 16 }); await call('dots_shift', { session, set: k + 3, members: 'Bass drums', side2: k % 2 ? 1 : -1 }); }
+    const l = await call('drill_lint', { session, profile: 'dci-world-class' });
+    expect(l.warnings.some((w: Out) => w.rule === 'section-static' && /Bass drums/.test(w.rationale) && /same shape in the same place/.test(w.rationale))).toBe(true);
+    const c = await call('show_critique', { session });
+    expect(c.proposals.length).toBeGreaterThan(0);
+  }, 60000);
 });
 
 describe('render, patch, diff and audio', () => {

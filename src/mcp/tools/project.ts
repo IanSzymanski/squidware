@@ -23,7 +23,7 @@ import type { Project, ProjectAnalysisRules } from '../../types';
 const session = S.str('Session ID from project_open or project_create.');
 const setRef = (d = 'Set: number (1 = opening picture), ID or name.') => ({ type: ['integer', 'string'], description: d });
 const memberSel = { description: 'Performers: labels ("S1"), ranges ("S1-S12"), section names, group names, "role:soloist", "all" (everyone except fixed front ensemble), "everyone"; a list, or {include, exclude}.' };
-const ROLE_PREFIX = 'Role: ', FIXED_GROUP = 'Fixed: front ensemble';
+const ROLE_PREFIX = 'Role: ', FIXED_GROUP = 'Fixed: front ensemble', STRIDE_PREFIX = 'Stride profile: ';
 
 function readText(ctx: Context, file: string) {
   const full = path.resolve(ctx.cwd, file);
@@ -32,19 +32,21 @@ function readText(ctx: Context, file: string) {
 }
 /** Roles and fixed members survive save/reopen as clearly named selection groups. */
 function restoreMetadata(s: Session) {
-  s.roles = {}; s.fixed = new Set();
+  s.roles = {}; s.fixed = new Set(); s.strideProfile = undefined;
   for (const g of s.project.selectionGroups ?? []) {
     if (g.name.startsWith(ROLE_PREFIX)) for (const id of g.performerIds) s.roles[id] = g.name.slice(ROLE_PREFIX.length);
     if (g.name === FIXED_GROUP) g.performerIds.forEach(id => s.fixed.add(id));
+    if (g.name.startsWith(STRIDE_PREFIX) && PROFILES[g.name.slice(STRIDE_PREFIX.length)]) s.strideProfile = g.name.slice(STRIDE_PREFIX.length);
   }
   if (!s.fixed.size) for (const sec of s.project.sections) if (sectionKind(sec) === 'pit') s.project.performers.filter(p => p.sectionId === sec.id).forEach(p => s.fixed.add(p.id));
 }
-function metadataGroups(project: Project, roles: Record<string, string>, fixed: Set<string>) {
-  const plain = (project.selectionGroups ?? []).filter(g => !g.name.startsWith(ROLE_PREFIX) && g.name !== FIXED_GROUP);
+function metadataGroups(project: Project, roles: Record<string, string>, fixed: Set<string>, stride?: string) {
+  const plain = (project.selectionGroups ?? []).filter(g => !g.name.startsWith(ROLE_PREFIX) && g.name !== FIXED_GROUP && !g.name.startsWith(STRIDE_PREFIX));
   const byRole = new Map<string, string[]>();
   for (const [id, role] of Object.entries(roles)) if (project.performers.some(p => p.id === id)) byRole.set(role, [...(byRole.get(role) ?? []), id]);
   const groups = [...plain, ...[...byRole].map(([role, ids], i) => ({ id: `role-${i + 1}-${role.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40)}`, name: `${ROLE_PREFIX}${role}`.slice(0, 80), performerIds: ids })),
-    ...(fixed.size ? [{ id: 'fixed-front-ensemble', name: FIXED_GROUP, performerIds: project.performers.filter(p => fixed.has(p.id)).map(p => p.id) }] : [])];
+    ...(fixed.size ? [{ id: 'fixed-front-ensemble', name: FIXED_GROUP, performerIds: project.performers.filter(p => fixed.has(p.id)).map(p => p.id) }] : []),
+    ...(stride ? [{ id: 'stride-profile', name: `${STRIDE_PREFIX}${stride}`, performerIds: [] }] : [])];
   if (groups.length > PROJECT_LIMITS.selectionGroups) throw new ToolError(`At most ${PROJECT_LIMITS.selectionGroups} selection groups (including roles) are allowed.`);
   return groups.length ? groups : undefined;
 }
@@ -111,7 +113,7 @@ export const projectTools: Tool<Context>[] = [
         const draft = structuredClone(s.project);
         castInto(draft, specs, s);
         if (preset?.roles) for (const [lab, role] of Object.entries(preset.roles)) { const p = draft.performers.find(x => x.label === lab); if (p) s.roles[p.id] = role; }
-        draft.selectionGroups = metadataGroups(draft, s.roles, s.fixed);
+        draft.selectionGroups = metadataGroups(draft, s.roles, s.fixed, s.strideProfile);
         if (args.meter) draft.meter = { ...(fromSections([{ meter: String(args.meter), measures: 1, tempo: 120 }]).meter) };
         s.project = validateProject(draft);
       }
@@ -200,7 +202,7 @@ export const projectTools: Tool<Context>[] = [
         castInto(draft, specs, s);
         s.roles = {};
         if (preset?.roles) for (const [lab, role] of Object.entries(preset.roles)) { const p = draft.performers.find(x => x.label === lab); if (p) s.roles[p.id] = role; }
-        draft.selectionGroups = metadataGroups(draft, s.roles, s.fixed);
+        draft.selectionGroups = metadataGroups(draft, s.roles, s.fixed, s.strideProfile);
       });
       return { summary: `Cast: ${project.performers.length} performers in ${project.sections.length} sections.`, data: { sections: project.sections.map(sec => ({ name: sec.name, count: project.performers.filter(p => p.sectionId === sec.id).length, labels: labels(project.performers.filter(p => p.sectionId === sec.id), 4) })), fixed: labels(project.performers.filter(p => s.fixed.has(p.id)), 20), roles: Object.fromEntries(Object.entries(s.roles).map(([id, r]) => [project.performers.find(p => p.id === id)!.label, r])) } };
     },
@@ -214,7 +216,7 @@ export const projectTools: Tool<Context>[] = [
       const roles = { ...s.roles }, fixed = new Set(s.fixed);
       for (const [sel, role] of Object.entries((args.roles ?? {}) as Record<string, string>)) for (const p of members(s, sel)) { if (role) roles[p.id] = role.slice(0, 40); else delete roles[p.id]; changed.push(`${p.label}=${role || '—'}`); }
       for (const [sel, on] of Object.entries((args.fixed ?? {}) as Record<string, boolean>)) for (const p of members(s, sel)) { if (on) fixed.add(p.id); else fixed.delete(p.id); changed.push(`${p.label} ${on ? 'fixed' : 'free'}`); }
-      edit(s, 'Assign roles', draft => { draft.selectionGroups = metadataGroups(draft, roles, fixed); });
+      edit(s, 'Assign roles', draft => { draft.selectionGroups = metadataGroups(draft, roles, fixed, s.strideProfile); });
       s.roles = roles; s.fixed = fixed;
       return { summary: `Updated ${changed.length} role/fixed tag(s).`, data: { changed } };
     },
@@ -228,7 +230,7 @@ export const projectTools: Tool<Context>[] = [
       const list: { name: string; members: unknown }[] = Array.isArray(raw) ? raw as { name: string; members: unknown }[] : Object.entries(raw as Record<string, unknown>).map(([name, members]) => ({ name, members }));
       list.forEach((g, i) => { if (typeof g?.name !== 'string' || !g.name.trim() || g.members === undefined) throw new ToolError(`groups[${i}] needs a name and members.`); });
       const { project } = edit(s, 'Set selection groups', draft => {
-        const keep = (draft.selectionGroups ?? []).filter(g => !args.replace || g.name.startsWith(ROLE_PREFIX) || g.name === FIXED_GROUP).filter(g => !list.some(n => n.name.toLowerCase() === g.name.toLowerCase()));
+        const keep = (draft.selectionGroups ?? []).filter(g => !args.replace || g.name.startsWith(ROLE_PREFIX) || g.name === FIXED_GROUP || g.name.startsWith(STRIDE_PREFIX)).filter(g => !list.some(n => n.name.toLowerCase() === g.name.toLowerCase()));
         const added = list.map((g, i) => ({ id: `group-${Date.now().toString(36)}-${i}`, name: g.name.trim().slice(0, 80), performerIds: members(s, g.members, `groups[${i}].members`).map(p => p.id) }));
         draft.selectionGroups = [...keep, ...added];
       });
@@ -445,7 +447,10 @@ export const projectTools: Tool<Context>[] = [
       const pick = (o: Record<string, unknown> | undefined) => o ? Object.fromEntries(Object.entries({ minimumSpacing: spacing(o.minimumSpacing), maximumStride: stride(o.maximumStride) }).filter(([, v]) => v !== undefined)) : undefined;
       const dirs = (o: unknown) => o ? Object.fromEntries(Object.entries(o as Record<string, Record<string, unknown>>).map(([k, v]) => [k, pick(v)])) : undefined;
       let seeded = '';
+      const strideName = args.profile ? String(args.profile) : undefined;
       const { project } = edit(s, 'Set analysis rules', draft => {
+        // An explicit profile is judged move by move; explicit rules or clear replace it.
+        draft.selectionGroups = metadataGroups(draft, s.roles, s.fixed, strideName);
         if (args.clear) { delete draft.analysisRules; return; }
         const base = draft.analysisRules ?? { defaults: { minimumSpacing: 1, maximumStride: 1.25 } };
         if (args.profile) {
@@ -466,7 +471,7 @@ export const projectTools: Tool<Context>[] = [
             notes.push(`${sec.name} ${fwd}-to-5${back && kind !== 'guard' ? ` (backward ${back}, sideways ${side ?? fwd})` : ''}`);
           }
           draft.analysisRules = { defaults: base.defaults, ...(base.directions ? { directions: base.directions } : {}), sections: entries };
-          seeded = `Stride rules from ${prof.name} at ${Math.round(tempo)} counts/min (the drill's median tempo): ${notes.join('; ')}. drill_lint still applies the tempo bands move by move.`;
+          seeded = `Stride profile ${prof.name}: every check (analysis_run, form_place fit, repair_suggest, drill_lint, show_critique) now judges each move at that move's own tempo and pulse, with the profile's limits by section and direction (declared, from authored facing, else inferred from travel). Saved with the file. The app's own Problems panel gets the median-tempo rules (${Math.round(tempo)} counts/min): ${notes.join('; ')}.`;
           return;
         }
         const rules: ProjectAnalysisRules = { defaults: { ...base.defaults, ...(pick(args.defaults as Record<string, unknown>) ?? {}) } };
@@ -482,7 +487,9 @@ export const projectTools: Tool<Context>[] = [
         if (sections.length) rules.sections = sections;
         draft.analysisRules = rules;
       });
-      return { summary: seeded || 'Analysis rules updated.', data: { rules: project.analysisRules ?? 'default' } };
+      const hadProfile = s.strideProfile && !strideName;
+      s.strideProfile = strideName;
+      return { summary: seeded || `Analysis rules updated.${hadProfile ? ' The stride profile no longer applies: these rules are used as stored for every move.' : ''}`, data: { rules: project.analysisRules ?? 'default', ...(strideName ? { strideProfile: strideName } : {}) } };
     },
   },
   {
@@ -514,7 +521,7 @@ export const projectTools: Tool<Context>[] = [
       else if (a.history !== undefined) { const k = Number(a.history); if (k < 1 || k > s.history.length) throw new ToolError(`History has ${s.history.length} step(s).`); before = s.history[s.history.length - k].project; }
       else throw new ToolError('Give against {session | path | history} or history (steps back).');
       const d = diffProjects(before, s.project, Number(args.epsilon ?? .01));
-      return { summary: d.unchanged ? 'No changes.' : `${d.sets.moved.length} set(s) with moved dots, ${d.moves.length} changed move(s), ${d.sets.added.length} added and ${d.sets.removed.length} removed set(s).`, data: { ...d, markdown: diffMarkdown(d) } };
+      return { summary: d.unchanged ? 'No changes.' : `${d.sets.moved.length} set(s) with moved dots, ${d.moves.length} changed move(s), ${d.sets.added.length} added and ${d.sets.removed.length} removed set(s)${d.other.length ? `; also ${d.other.slice(0, 6).join('; ')}${d.other.length > 6 ? ', …' : ''}` : ''}.`, data: { ...d, markdown: diffMarkdown(d) } };
     },
   },
   {

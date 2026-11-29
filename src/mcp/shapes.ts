@@ -30,6 +30,12 @@ export interface ShapePart { name: string; slots: number[]; live?: LiveSpec; liv
 export interface ShapeResult { points: Point[]; closed: boolean; parts: ShapePart[]; description: string; mirrored?: boolean }
 
 const DEFAULT_INTERVAL = 2 * STEP;
+const SHAPE_KEYS = new Set(['type', 'name', 'from', 'to', 'through', 'center', 'apex', 'points', 'angle', 'rotation', 'length', 'width', 'depth', 'height', 'radius', 'radiusX', 'radiusY', 'startAngle', 'endAngle', 'sweep', 'bulge', 'toward', 'interval', 'rankInterval', 'ranks', 'stagger', 'rows', 'columns', 'spread', 'pointing', 'amplitude', 'cycles', 'startRadius', 'endRadius', 'turns', 'closed', 'tension', 'region', 'spacing', 'seed', 'distribution', 'clusterStrength', 'parts', 'counts', 'reverse', 'direction', 'route', 'start', 'mirror', 'text', 'letterSpacing', 'rankCounts']);
+/** The known key a misspelling most likely meant (edit distance at most 2). */
+function closestKey(k: string): string | undefined {
+  const d = (a: string, b: string) => { const m = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]); for (let j = 1; j <= b.length; j++) m[0][j] = j; for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (a[i - 1].toLowerCase() === b[j - 1].toLowerCase() ? 0 : 1)); return m[a.length][b.length]; };
+  let best: string | undefined, bd = 3; for (const key of SHAPE_KEYS) { const v = d(k, key); if (v < bd) { bd = v; best = key; } } return best;
+}
 const opts = (center: Point, width: number, height: number, rotation: number, columns = 1): LiveFormation['options'] => ({ center, width: Math.max(.1, width), height: Math.max(0, height), rotation, columns, assignment: 'position' });
 const fmt = (n: number) => String(Math.round(n * 100) / 100);
 const stepsText = (yards: number) => `${fmt(yards / STEP)} steps`;
@@ -86,12 +92,20 @@ export function buildShape(project: Project, spec: ShapeSpec, count: number, lab
   const field = project.field, pt = (p: PointInput | undefined, what: string) => { if (p === undefined) throw new ToolError(`${label}.${what} is required for a ${spec.type}.`); return point(project, p, `${label}.${what}`); };
   const len = (v: LengthInput | undefined, what: string, unit: 'yards' | 'steps' = 'yards') => v === undefined ? undefined : length(v, unit, `${label}.${what}`);
   const name = spec.name ?? spec.type;
+  const unknown = Object.keys(spec).filter(k => !SHAPE_KEYS.has(k));
+  if (unknown.length) throw new ToolError(`${label}: unknown key(s) ${unknown.map(k => { const near = closestKey(k); return `“${k}”${near ? ` (did you mean ${near}?)` : ''}`; }).join(', ')}.`);
   const interval = len(spec.interval, 'interval') ?? undefined;
   if (spec.mirror) return mirrored(project, spec, count, label);
   switch (spec.type) {
     case 'line': case 'company-front': {
       let a: Point, b: Point;
       if (spec.from !== undefined && spec.to !== undefined) { a = pt(spec.from, 'from'); b = pt(spec.to, 'to'); }
+      else if (spec.from !== undefined && spec.center === undefined) {
+        // From a point at an angle for a length (a clock hand, a spoke).
+        a = pt(spec.from, 'from');
+        const L = len(spec.length, 'length') ?? (count - 1) * (interval ?? DEFAULT_INTERVAL);
+        b = add(a, scale(heading(angle(spec.angle, 0)), L));
+      }
       else {
         const c = pt(spec.center ?? (spec.type === 'company-front' ? '50, front hash' : undefined), 'center'), dir = heading(angle(spec.angle, 0));
         const L = len(spec.length, 'length') ?? (count - 1) * (interval ?? DEFAULT_INTERVAL);
@@ -259,7 +273,7 @@ export function buildShape(project: Project, spec: ShapeSpec, count: number, lab
     }
     case 'union': {
       const parts = spec.parts ?? [];
-      if (parts.length < 2) throw new ToolError(`${label}: a union needs at least two parts.`);
+      if (parts.length < 1) throw new ToolError(`${label}: a union needs at least one part.`);
       const counts = spec.counts ?? distribute(count, parts.map((p, i) => shapeWeight(project, p, `${label}.parts[${i}]`)));
       if (counts.length !== parts.length || counts.reduce((a, b) => a + b, 0) !== count) throw new ToolError(`${label}.counts must have one entry per part and add up to ${count}.`);
       const points: Point[] = [], out: ShapePart[] = [], descriptions: string[] = [];
@@ -415,6 +429,12 @@ function pullBackFromAxis(project: Project, shape: ShapeResult, part: ShapePart,
 function mirrored(project: Project, spec: ShapeSpec, count: number, label: string): ShapeResult {
   const axis = project.field.width / 2, rc = spec.rankCounts;
   const halves = rc?.map(n => Math.ceil(n / 2));
+  // A mirrored union's counts describe the Side 1 half; whole-picture counts (each even) are halved.
+  if (spec.type === 'union' && spec.counts) {
+    const total = spec.counts.reduce((a, b) => a + b, 0), need = Math.ceil(count / 2);
+    if (total === count && total !== need && spec.counts.every(n => n % 2 === 0)) spec = { ...spec, counts: spec.counts.map(n => n / 2) };
+    else if (total !== need) throw new ToolError(`${label}: a mirrored union's counts describe the Side 1 half, one entry per part, adding up to ${need} (or give whole-picture counts, each even, adding up to ${count}).`);
+  }
   const base = buildShape(project, { ...spec, mirror: false, ...(halves ? { rankCounts: halves } : {}) }, halves ? halves.reduce((a, b) => a + b, 0) : Math.ceil(count / 2), label);
   const flip = (p: Point): Point => ({ x: 2 * axis - p.x, y: p.y });
   // A half that ends on the 50 with an even count would put two dots on the axis: pull it back half an interval so the pair straddles it.

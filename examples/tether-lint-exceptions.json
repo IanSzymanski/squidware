@@ -9,6 +9,9 @@
     { "rule": "phasing", "sets": [6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44], "reason": "The battery is the show’s singularity: it stays at front centre through Event Horizon, Gravity Assist and Tether while the winds orbit behind it. The demo accepts that separation as its staging concept; a production would draw the orbits forward or set the battery back as the tempo rises." },
     { "rule": "phasing", "sets": [52,53,54,55,56,57,59,60,61,62,63,64,65,66,67], "reason": "In Release the battery anchors the back of the field while the winds push forward to the company front and the final pictures; the demo keeps that depth for the reveal." },
     { "rule": "interleaved-sections", "sets": [25,58,65,66], "reason": "These impacts deliberately mix the brass sections into one orbiting texture (min-travel assignment through rotating rings); the demo teaches the orbit, not sectional blocks." },
-    { "rule": "section-static", "sets": [21,47,63,36,51,67], "reason": "The battery holds the singularity and the guard holds its frame through long passages while the winds and the routes carry the motion; the demo accepts the stillness as part of the concept." }
+    { "rule": "section-static", "sets": [3,21,47,63,36,51,67], "reason": "The battery holds the singularity and the guard holds its frame through long passages while the winds and the routes carry the motion; the demo accepts the stillness as part of the concept." },
+    { "rule": "close-pass", "sets": [41], "reason": "R11 and R12 trade places along the back sideline in the move into Set 41; analysis_run reports the same crossing as a danger. Kept so the demo still shows a known problem to repair." },
+    { "rule": "bass-order", "reason": "The demo stages its basses with BD1 at the centre of the line (2-3-1-4-5); a production would restage them in voice order." },
+    { "rule": "bass-split", "sets": [22,23,24], "reason": "The basses open around the singularity for three sets with no split-note writing in that passage." }
   ]
 }

@@ -7,6 +7,9 @@ import { type Tool } from '../server';
 import { members, measureOf, sessionOf, type Context } from '../context';
 import { sectionKind } from '../cast';
 import { Canvas, encodePng, hex, type RGB } from '../render/raster';
+import { pulseAt } from '../metrics';
+import { guardRole, inVoiceOrder, median, profileFor } from './lint';
+import type { LintProfile } from '../profiles';
 import type { Point, Project } from '../../types';
 
 /** Convex hull area by the monotone chain. */
@@ -25,10 +28,10 @@ function hullArea(points: Point[]): number {
 export interface SetMetrics {
   set: number; name: string; measure?: number; tempo: number; counts?: number;
   footprint: number; width: number; depth: number; frontness: number; symmetry: number; cohesion?: number;
-  motion?: number; batteryGap?: number; guardFromWinds?: number; forms: string[];
+  motion?: number; batteryGap?: number; phaseLimit?: number; guardFromWinds?: number; guard?: 'feature' | 'frame' | 'other'; batteryX?: number; batteryForward?: boolean; bassOrder?: boolean; centreX: number; forms: string[];
 }
 
-export function measureShow(project: Project, fixed: ReadonlySet<string>): SetMetrics[] {
+export function measureShow(project: Project, fixed: ReadonlySet<string>, profile?: LintProfile): SetMetrics[] {
   const marching = project.performers.filter(p => !fixed.has(p.id));
   const kindOf = new Map(project.performers.map(p => [p.id, sectionKind(project.sections.find(s => s.id === p.sectionId)!)]));
   const winds = marching.filter(p => kindOf.get(p.id) === 'brass' || kindOf.get(p.id) === 'woodwind');
@@ -37,26 +40,35 @@ export function measureShow(project: Project, fixed: ReadonlySet<string>): SetMe
   return project.sets.map((set, i) => {
     // The body (winds and battery) carries the picture; the guard frames it and is measured separately.
     const body = winds.length + battery.length >= 4 ? [...winds, ...battery] : marching, pos = set.positions, pts = body.map(p => pos[p.id]);
+    // Percussion-only shows (indoor): the battery is the body, and its sections stand for the wind sections below.
+    const voices = winds.length >= 4 ? winds : battery;
     const xs = pts.map(p => p.x), ys = pts.map(p => p.y), c = centroid(pts);
     // Symmetry: share of members with someone standing on their mirror image across the 50 (within a yard).
     const mirrored = pts.filter(p => pts.some(q => dist2(q, { x: 2 * axis - p.x, y: p.y }) < 1)).length / Math.max(1, pts.length);
-    const sections = project.sections.filter(sec => winds.filter(p => p.sectionId === sec.id).length >= 4);
+    const sections = project.sections.filter(sec => voices.filter(p => p.sectionId === sec.id).length >= (voices === winds ? 4 : 2));
     let cohesion: number | undefined;
     if (sections.length >= 2) {
-      const pool = [...winds, ...battery], counted = winds.filter(p => sections.some(sec => sec.id === p.sectionId));
+      const pool = [...winds, ...battery], counted = voices.filter(p => sections.some(sec => sec.id === p.sectionId));
       cohesion = counted.filter(p => { let best = '', bd = Infinity; for (const q of pool) { if (q.id === p.id) continue; const d = dist2(pos[p.id], pos[q.id]); if (d < bd) { bd = d; best = q.sectionId; } } return best === p.sectionId; }).length / Math.max(1, counted.length);
     }
     const move = i ? project.moves[i - 1] : undefined;
     const motion = move ? marching.reduce((a, p) => a + dist(project.sets[i - 1].positions[p.id], pos[p.id]), 0) / marching.length / move.counts : undefined;
-    const median = (v: number[]) => { const a = [...v].sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };
-    const m = measureOf(project, setStartCount(project, i));
+    const m = measureOf(project, setStartCount(project, i)), at = setStartCount(project, i), steps = tempoAt(project, at) / pulseAt(project, at);
+    const pit = project.performers.filter(p => fixed.has(p.id) && pos[p.id]);
+    // Front-to-back gap the time has to cross: battery to winds, or battery to the front ensemble when there are no winds.
+    const gap = battery.length >= 3 && winds.length >= 4 ? Math.abs(median(battery.map(p => pos[p.id].y)) - median(winds.map(p => pos[p.id].y))) : battery.length >= 3 && pit.length ? Math.abs(median(battery.map(p => pos[p.id].y)) - median(pit.map(p => pos[p.id].y))) : undefined;
+    const phaseLimit = (profile?.phasing?.bands ?? [[120, 16], [160, 13], [400, 11]]).find(([max]) => steps <= max)?.[1];
+    const basses = battery.filter(p => /bass/i.test(project.sections.find(s => s.id === p.sectionId)?.name ?? '')).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
     return {
-      set: i + 1, name: set.name, ...(m ? { measure: m.measure } : {}), tempo: Math.round(tempoAt(project, setStartCount(project, i))), ...(move ? { counts: move.counts } : {}),
+      set: i + 1, name: set.name, ...(m ? { measure: m.measure } : {}), tempo: Math.round(steps), ...(move ? { counts: move.counts } : {}), centreX: Math.round(c.x * 10) / 10,
       footprint: Math.round(hullArea(pts)), width: Math.round((Math.max(...xs) - Math.min(...xs)) * 10) / 10, depth: Math.round((Math.max(...ys) - Math.min(...ys)) * 10) / 10,
       frontness: Math.round(c.y / H * 100) / 100, symmetry: Math.round(mirrored * 100) / 100, ...(cohesion === undefined ? {} : { cohesion: Math.round(cohesion * 100) / 100 }),
       ...(motion === undefined ? {} : { motion: Math.round(motion * 1000) / 1000 }),
-      ...(battery.length >= 3 && winds.length >= 4 ? { batteryGap: Math.round(Math.abs(median(battery.map(p => pos[p.id].y)) - median(winds.map(p => pos[p.id].y))) * 10) / 10 } : {}),
+      ...(gap !== undefined ? { batteryGap: Math.round(gap * 10) / 10, ...(phaseLimit ? { phaseLimit } : {}) } : {}),
       ...(guard.length >= 2 && winds.length >= 4 ? { guardFromWinds: Math.round(dist(centroid(guard.map(p => pos[p.id])), centroid(winds.map(p => pos[p.id]))) * 10) / 10 } : {}),
+      ...(guard.length >= 4 && body.length >= 4 ? { guard: guardRole(pos, guard.map(p => p.id), (winds.length >= 4 ? winds : battery).map(p => p.id), axis) } : {}),
+      ...(battery.length >= 3 ? { batteryX: Math.round(centroid(battery.map(p => pos[p.id])).x * 10) / 10, ...(winds.length >= 4 ? { batteryForward: median(battery.map(p => pos[p.id].y)) > median(winds.map(p => pos[p.id].y)) + 1 } : {}) } : {}),
+      ...(basses.length >= 3 ? { bassOrder: inVoiceOrder(basses.map(p => pos[p.id])) } : {}),
       forms: (set.liveFormations ?? []).map(f => f.scatter ? 'scatter' : f.kind),
     };
   });
@@ -86,9 +98,55 @@ export function critique(metrics: SetMetrics[], climax?: number): string[] {
   notes.push(`Vocabulary: ${kinds.size ? [...kinds].join(', ') : 'no live forms'} across ${n} sets.`);
   const mixed = metrics.filter(m => m.cohesion !== undefined && m.cohesion < .35).map(m => m.set);
   if (mixed.length) notes.push(`Sections mixed together in sets ${mixed.slice(0, 15).join(', ')}${mixed.length > 15 ? '…' : ''}.`);
-  const far = metrics.filter(m => m.batteryGap !== undefined && m.batteryGap > (m.tempo >= 160 ? 11 : m.tempo >= 120 ? 13 : 16)).map(m => m.set);
-  if (far.length) notes.push(`Battery far from the winds (front to back) for the tempo in sets ${far.slice(0, 15).join(', ')}${far.length > 15 ? '…' : ''}.`);
+  const far = metrics.filter(m => m.batteryGap !== undefined && m.phaseLimit !== undefined && m.batteryGap > m.phaseLimit).map(m => m.set);
+  if (far.length) notes.push(`Battery far from the winds (front to back) for the tempo in sets ${far.slice(0, 15).join(', ')}${far.length > 15 ? '…' : ''} (the same phasing bands drill_lint uses, in steps per minute).`);
+  const withBattery = metrics.filter(m => m.batteryX !== undefined);
+  if (withBattery.length >= 3) {
+    const centred = withBattery.filter(m => Math.abs(m.batteryX! - 50) < 4).length, forward = withBattery.filter(m => m.batteryForward).length, order = withBattery.filter(m => m.bassOrder === false).map(m => m.set);
+    notes.push(`Percussion: the battery's centre is within 4 yd of the 50 in ${centred} of ${withBattery.length} sets and in front of the winds in ${forward}${order.length ? `; bass drums out of voice order in sets ${order.slice(0, 12).join(', ')}` : ''}.`);
+  }
+  const roles = metrics.filter(m => m.guard);
+  if (roles.length) notes.push(`Guard: featured (in front of the band or inside it) in ${roles.filter(m => m.guard === 'feature').length}, framing in ${roles.filter(m => m.guard === 'frame').length} of ${roles.length} sets.`);
   return notes;
+}
+
+/** Concrete design alternatives for what the measurements show: which set to change, where to put whom. */
+export function proposals(metrics: SetMetrics[], project: Project, climax?: number): string[] {
+  const out: string[] = [], n = metrics.length, H = project.field.height, axis = project.field.width / 2;
+  if (n < 4) return out;
+  const yard = (x: number) => { const d = Math.round(Math.abs(x - axis) / 5) * 5; return d === 0 ? 'the 50' : `the Side ${x < axis ? 1 : 2} ${50 - d}`; };
+  // Longest run of symmetric sets.
+  let run = { from: 0, to: -1 };
+  for (let i = 0; i < n;) { let j = i; while (j < n && metrics[j].symmetry >= .85) j++; if (j - i > run.to - run.from + 1) run = { from: i, to: j - 1 }; i = j + 1; }
+  if (run.to - run.from + 1 >= 4) {
+    const mid = metrics[Math.floor((run.from + run.to) / 2)];
+    out.push(`Sets ${metrics[run.from].set}–${metrics[run.to].set} are all mirror-symmetric. Break the run at Set ${mid.set}: put the winds' centre near ${yard(axis - 10)} (an asymmetric shape, or the current one moved 10 yd with move_transform translate) and counterweight with the guard or battery near ${yard(axis + 14)}; come back to symmetry for the next impact.`);
+  }
+  // Depth.
+  const back = metrics.filter(m => m.frontness < .4).length;
+  if (!back) {
+    const quiet = [...metrics.slice(1, Math.max(2, Math.floor(n * .7)))].sort((a, b) => a.footprint - b.footprint)[0];
+    out.push(`The backfield is never used. Stage Set ${quiet.set}${quiet.name ? ` (${quiet.name})` : ''} with the body's centre behind the back hash (about ${Math.round(H * .3)} yd from the back sideline), small and dense, then push forward into Set ${quiet.set + 1} so the arrival reads as a surge.`);
+  }
+  // Climax.
+  const wide = metrics.reduce((b, m) => m.width * (.5 + m.frontness) > b.width * (.5 + b.frontness) ? m : b), target = climax ?? metrics[Math.round(n * .8) - 1]?.set;
+  if (target && wide.set !== target && Math.abs(wide.set - target) > 1) out.push(`The widest, most forward picture is Set ${wide.set}; ${climax ? 'the climax is' : 'a climax usually lands near'} Set ${target}. Keep Set ${wide.set} narrower (or deeper) and save the full-width, forward picture for Set ${target}.`);
+  // Guard.
+  const roles = metrics.filter(m => m.guard);
+  if (roles.length >= 4 && !roles.some(m => m.guard === 'feature')) {
+    const k = roles[Math.floor(roles.length * .45)];
+    out.push(`The guard never features. In Set ${k.set}, bring it front and centre (between ${yard(axis - 8)} and ${yard(axis + 8)}, about ${Math.round(H * .7)} yd from the back sideline) with the winds opened behind it, or place it inside an opening of the form; phrase its equipment work to that passage.`);
+  }
+  // Battery.
+  const bats = metrics.filter(m => m.batteryX !== undefined);
+  if (bats.length >= 4 && bats.filter(m => Math.abs(m.batteryX! - axis) < 4).length >= .8 * bats.length) {
+    const a = bats[Math.floor(bats.length * .3)], b = bats[Math.floor(bats.length * .6)];
+    out.push(`The battery stays at the 50. Move it with the visual: in Set ${a.set} put it inside the brass form or near ${yard(axis + 12)}, and in Set ${b.set} bring it in front of the winds for a feature${bats.some(m => m.batteryForward) ? '' : ' (it is never in front of them now)'}.`);
+  }
+  // Vocabulary.
+  const kinds = new Set(metrics.flatMap(m => m.forms));
+  if (kinds.size <= 3) out.push(`Only ${kinds.size || 'no'} live form kind(s) (${[...kinds].join(', ') || 'none'}). Add contrast: a scatter that resolves into a line, a spiral, a ranked wedge, or text.`);
+  return out;
 }
 
 /** A small line chart of the arc: footprint, depth and motion per set. */
@@ -123,10 +181,10 @@ export const critiqueTools: Tool<Context>[] = [
       const s = sessionOf(ctx, args), p = s.project;
       const only = args.members === undefined ? undefined : new Set(members(s, args.members).map(x => x.id));
       const fixed = new Set([...s.fixed, ...(only ? p.performers.filter(x => !only.has(x.id)).map(x => x.id) : [])]);
-      const metrics = measureShow(p, fixed), climax = args.climax === undefined ? undefined : Number(String(args.climax).replace(/\D+/g, '')) || undefined;
-      const notes = critique(metrics, climax);
+      const metrics = measureShow(p, fixed, profileFor(s, p)), climax = args.climax === undefined ? undefined : Number(String(args.climax).replace(/\D+/g, '')) || undefined;
+      const notes = critique(metrics, climax), ideas = proposals(metrics, p, climax);
       const images = args.image ? [{ data: Buffer.from(encodePng(arcChart(metrics, `${p.title} · arc`))).toString('base64'), mimeType: 'image/png' }] : undefined;
-      return { summary: notes.join('\n'), data: { notes, sets: metrics }, images };
+      return { summary: [...notes, ...(ideas.length ? ['Proposals:', ...ideas.map(x => `- ${x}`)] : [])].join('\n'), data: { notes, proposals: ideas, sets: metrics }, images };
     },
   },
 ];

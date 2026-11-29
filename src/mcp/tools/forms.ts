@@ -12,6 +12,8 @@ import { describe, length, parseDrillPoint, point, setIndex, setLabel, steps, ya
 import { sectionStrides, moveConflicts, stepText, trackStats, pulseAt } from '../metrics';
 import { setStartCount } from '../../domain';
 import { renderSetImage } from './render';
+import { judged, stepLimitFor } from '../strides';
+import { moveLintWarnings } from './lint';
 import type { Session } from '../session';
 import type { DrillSet, LiveFormation, Performer, Point, Project } from '../../types';
 
@@ -47,7 +49,7 @@ const placementSchema = S.obj({
   assign: S.enum(['min-travel', 'section-runs', 'section-ranks', 'section-layers', 'section-columns', 'keep-order', 'by-label', 'reverse-label'], 'min-travel (default): joint minimum squared travel, no in-group crossings on straight paths. section-ranks: rankSections sets which sections stand in each rank (front first), symmetric about the centre by default (order); on shapes without ranks (blocks, scatters, clusters, unions) the ranks are depth bands, front first. section-runs: each section contiguous along the shape, ordered by where they stand (or sectionOrder). section-layers: sections in bands from front to back (sectionOrder front first). section-columns: sections in bands from Side 1 to Side 2 (on shapes symmetric about the 50, from the sidelines in toward the 50 on both sides). keep-order: member list order along the shape. by-label / reverse-label: natural label order.'),
   sectionOrder: S.arr(S.str(), 'section-runs: sections in order along the shape; section-layers: front to back; section-columns: Side 1 to Side 2.'),
   rankSections: S.arr(S.arr(S.str()), 'section-ranks: the sections of each rank, front rank first, e.g. [["Sopranos","Mellophones"],["Baritones","Euphoniums","Tubas"]]. Rank sizes follow the sections.'),
-  order: S.enum(['center-out', 'outside-in', 'runs'], 'section-ranks (default center-out) and section-runs: center-out puts the first section in the middle and the next ones symmetrically outward; outside-in starts at both ends; runs keeps contiguous runs ordered as listed.'),
+  order: S.enum(['center-out', 'outside-in', 'runs', 'side1-to-side2'], 'section-ranks (default center-out) and section-runs: center-out puts the first section in the middle and the next ones symmetrically outward (on rings, from the front centre around both ways); outside-in starts at both ends; runs keeps contiguous runs ordered as listed (on shapes symmetric about the 50, the same runs on both halves). section-columns: side1-to-side2 bands straight across even on a symmetric shape.'),
   pins: { type: 'object', additionalProperties: { type: ['integer', 'object', 'string'] }, description: 'Pin performers: {"S1": 12} (slot number along the shape, 1-based) or {"S1": point} (nearest slot).' },
   name: S.str('Live formation name.'), live: S.bool('Store as live formation(s) (default true).'),
   fit: { type: ['boolean', 'string', 'number'], description: 'Slide the shape toward where the group stands now, only as far as needed, so nobody steps larger than the limit: true (each member’s analysis stride rule), "6 to 5" or 6 (steps per 5 yards). Mirrored shapes slide front to back only. The report says how far it moved.' },
@@ -94,7 +96,13 @@ function assign(project: Project, index: number, people: Performer[], shape: Sha
   };
   // Comparisons round to a micron so mirrored slots, which differ by floating-point noise, pair up exactly.
   const q = (v: number) => Math.round(v * 1e6) / 1e6, ax = (k: number) => q(Math.abs(points[k].x - axis)), py = (k: number) => q(points[k].y), px = (k: number) => q(points[k].x);
-  const symmetric = (slots: number[], how: string) => [...slots].sort((a, b) => (how === 'outside-in' ? -1 : 1) * (ax(a) - ax(b)) || py(b) - py(a) || px(a) - px(b));
+  const byAxis = (slots: number[], how: string) => [...slots].sort((a, b) => (how === 'outside-in' ? -1 : 1) * (ax(a) - ax(b)) || py(b) - py(a) || px(a) - px(b));
+  // Rings (circles, ellipses, closed curves) open from the front centre around both ways, so each section is one arc.
+  const ring = (slots: number[], how: string) => {
+    const c = centroid(slots.map(k => points[k])), off = (k: number) => { let a = Math.atan2(points[k].y - c.y, points[k].x - c.x) - Math.PI / 2; while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return q(Math.abs(a)); };
+    return [...slots].sort((a, b) => (how === 'outside-in' ? -1 : 1) * (off(a) - off(b)) || px(a) - px(b));
+  };
+  const symmetric = (slots: number[], how: string) => closed ? ring(slots, how) : byAxis(slots, how);
   const presentSections = (who: number[]) => [...new Set(who.map(i => people[i].sectionId))];
   const listed = (o.sectionOrder ?? []).map(name => sectionIdOf(project, name, 'sectionOrder'));
   // Listed sections first; the rest in the order that keeps travel short (by where they stand now).
@@ -129,10 +137,11 @@ function assign(project: Project, index: number, people: Performer[], shape: Sha
   }
   if (strategy === 'section-layers' || strategy === 'section-columns') {
     // Bands front to back (layers: by rank on ranked shapes, else by depth) or Side 1 to Side 2 (columns; mirrored shapes band from the sidelines toward the 50).
+    const mirrorBands = symmetric50 && o.order !== 'side1-to-side2';
     const ordered = [...open].sort((a, b) => strategy === 'section-layers'
       ? (ranked ? (rankOf.get(a) ?? 0) - (rankOf.get(b) ?? 0) : 0) || py(b) - py(a) || ax(a) - ax(b) || px(a) - px(b)
-      : symmetric50 ? ax(b) - ax(a) || py(b) - py(a) || px(a) - px(b) : px(a) - px(b) || py(b) - py(a));
-    const sections = sectionsBy(free, ids => strategy === 'section-layers' ? -mean(ids, p => p.y) : symmetric50 ? -mean(ids, p => Math.abs(p.x - axis)) : mean(ids, p => p.x));
+      : mirrorBands ? ax(b) - ax(a) || py(b) - py(a) || px(a) - px(b) : px(a) - px(b) || py(b) - py(a));
+    const sections = sectionsBy(free, ids => strategy === 'section-layers' ? -mean(ids, p => p.y) : mirrorBands ? -mean(ids, p => Math.abs(p.x - axis)) : mean(ids, p => p.x));
     fill(sections, ordered, free);
     return result;
   }
@@ -140,6 +149,20 @@ function assign(project: Project, index: number, people: Performer[], shape: Sha
     const sections = sectionsBy(free, ids => (o.order === 'outside-in' ? -1 : 1) * mean(ids, p => Math.abs(p.x - axis)));
     fill(sections, symmetric(open, o.order), free);
     return result;
+  }
+  if (strategy === 'section-runs' && symmetric50 && !closed && !pinned.size) {
+    // Mirrored shapes: the same runs on both halves, following the shape's own order along each half (spiral arms, curves).
+    const mirror = (k: number) => open.find(j => j !== k && Math.abs(points[j].x - (2 * axis - points[k].x)) < .05 && Math.abs(points[j].y - points[k].y) < .05);
+    const left = open.filter(k => points[k].x < axis - 1e-6).sort((a, b) => a - b), centre = open.filter(k => Math.abs(points[k].x - axis) <= 1e-6);
+    const pairs = left.map(k => [k, mirror(k)].filter((v): v is number => v !== undefined));
+    if (pairs.every(pr => pr.length === 2)) {
+      const nearAxisFirst = pairs.length > 1 && ax(pairs[0][0]) <= ax(pairs.at(-1)![0]);
+      const centreFirst = centre.length && pairs.length ? dist2(points[centre[0]], points[pairs[0][0]]) <= dist2(points[centre[0]], points[pairs.at(-1)![0]]) : true;
+      const ordered = [...(centreFirst ? centre : []), ...pairs.flat(), ...(centreFirst ? [] : centre)];
+      const sections = sectionsBy(free, ids => (nearAxisFirst ? 1 : -1) * mean(ids, p => Math.abs(p.x - axis)));
+      fill(sections, ordered, free);
+      return result;
+    }
   }
   if (strategy === 'section-runs') {
     const secOrder = o.sectionOrder?.map(name => sectionIdOf(project, name, 'sectionOrder'));
@@ -156,18 +179,18 @@ function assign(project: Project, index: number, people: Performer[], shape: Sha
 }
 
 /** Slides a shape toward the group's current centre by the least fraction that keeps every straight-line step within the limit. */
-function fitShape(project: Project, index: number, people: Performer[], shape: ShapeResult, fit: boolean | string | number, assignTo: (sh: ShapeResult) => number[]): { shape: ShapeResult; note?: string } {
+function fitShape(s: Session, project: Project, index: number, people: Performer[], shape: ShapeResult, fit: boolean | string | number, assignTo: (sh: ShapeResult) => number[]): { shape: ShapeResult; note?: string } {
   const move = project.moves[index - 1], start = project.sets[index - 1].positions, pulse = pulseAt(project, setStartCount(project, index - 1) + move.counts / 2);
-  let perCount: (p: Performer) => number, label: string;
-  if (fit === true) { perCount = p => resolveAnalysisRules(project, index - 1, p).maximumStride; label = 'the stride rules'; }
+  let perCount: (p: Performer, to: Point) => number, label: string;
+  // fit: true aims under the same limits analysis and lint judge by (the stride profile at this move's tempo, by direction of travel).
+  if (fit === true) { perCount = (p, to) => stepLimitFor(s, project, index - 1, p, start[p.id], to) ?? resolveAnalysisRules(project, index - 1, p).maximumStride; label = s.strideProfile ? `${s.strideProfile} at this move's tempo` : 'the stride rules'; }
   else {
     const m = typeof fit === 'number' ? [String(fit), String(fit)] : /^\s*(\d+(?:\.\d+)?)\s*(?:to|-|:)\s*5\s*$/i.exec(String(fit));
     const n = m ? Number(m[1]) : NaN;
     if (!(n > 0)) throw new ToolError('fit must be true, a step size such as "6 to 5", or steps per 5 yards (6).');
     perCount = () => 5 / n / pulse; label = `${n}-to-5`;
   }
-  const limits = people.map(perCount);
-  const worst = (sh: ShapeResult) => { const slot = assignTo(sh); return Math.max(...people.map((p, i) => dist(start[p.id], sh.points[slot[i]]) / move.counts / limits[i])); };
+  const worst = (sh: ShapeResult) => { const slot = assignTo(sh); return Math.max(...people.map((p, i) => { const to = sh.points[slot[i]]; return dist(start[p.id], to) / move.counts / perCount(p, to); })); };
   if (worst(shape) <= 1 + 1e-9) return { shape };
   const from = centroid(shape.points), to = centroid(people.map(p => start[p.id]));
   const d = { x: shape.mirrored ? 0 : to.x - from.x, y: to.y - from.y };
@@ -205,7 +228,7 @@ export function planPlacements(s: Session, index: number, placements: Record<str
     let shape = buildShape(project, spec, people.length, `placements[${n}].shape`);
     const assignTo = (sh: ShapeResult) => assign(project, index, people, sh, strategy, options, sel => members(s, sel));
     let fitNote: string | undefined;
-    if (pl.fit !== undefined && pl.fit !== false && index > 0) ({ shape, note: fitNote } = fitShape(project, index, people, shape, pl.fit as boolean | string | number, assignTo));
+    if (pl.fit !== undefined && pl.fit !== false && index > 0) ({ shape, note: fitNote } = fitShape(s, project, index, people, shape, pl.fit as boolean | string | number, assignTo));
     const problems = shapeProblems(project, shape.points);
     if (problems.length) throw new ToolError(`placements[${n}] (${spec.type}): ${problems.join(' ')}`);
     const slotOf = assignTo(shape);
@@ -267,8 +290,10 @@ export function applyPlans(draft: Project, index: number, plans: Planned[], keep
   return notes;
 }
 
-export function moveReport(project: Project, index: number, focus?: Set<string>) {
+export function moveReport(original: Project, index: number, focus?: Set<string>, s?: Session) {
   if (index === 0) return undefined;
+  const project = s ? judged(s, index - 1, original) : original;
+  const lintNotes = s ? moveLintWarnings(s, original, index).filter(w => !focus || w.performers.some(l => original.performers.some(p => p.label === l && focus.has(p.id)))) : [];
   const stats = trackStats(project, index - 1), label = new Map(project.performers.map(p => [p.id, p])), pulse = pulseAt(project, setStartCount(project, index - 1) + project.moves[index - 1].counts / 2);
   const relevant = focus ? stats.filter(t => focus.has(t.id)) : stats;
   const worst = [...relevant].sort((a, b) => b.peakStride - a.peakStride).slice(0, 5);
@@ -282,6 +307,7 @@ export function moveReport(project: Project, index: number, focus?: Set<string>)
     overStrideRule: overStride.length ? labels(overStride.map(t => label.get(t.id)!)) : undefined,
     closeCalls: conflicts.slice(0, 8).map(c => ({ pair: `${label.get(c.a)!.label}/${label.get(c.b)!.label}`, yards: Math.round(c.distance * 100) / 100, atCount: Math.round(c.at * 4) / 4 })),
     closeCallCount: conflicts.length,
+    ...(lintNotes.length ? { lint: lintNotes.map(w => `${w.rule}: ${w.rationale}`) } : {}),
   };
 }
 
@@ -323,11 +349,11 @@ async function place(args: Record<string, unknown>, ctx: Context, preview: boole
     ({ project, notes } = edit(s, label, draft => applyPlans(draft, index, plans, !!args.keepPaths)));
   }
   const focus = new Set(plans.flatMap(p => p.people.map(x => x.id)));
-  const data = { set: setFacts(project, index), placements: report(project, index, plans), incomingMove: moveReport(project, index, focus), ...(notes.length ? { notes } : {}), preview };
+  const data = { set: setFacts(project, index), placements: report(project, index, plans), incomingMove: moveReport(project, index, focus, s), ...(notes.length ? { notes } : {}), preview };
   const images = args.image ? [await renderSetImage(project, index, { paths: index > 0 ? 'incoming' : 'none', width: Number(args.imageWidth ?? 1100) })] : undefined;
   const worst = data.incomingMove?.largestSteps[0];
   const tight = data.placements.filter(x => 'tooClose' in x).map(x => `${x.name}: ${(x as { tooClose: string }).tooClose}`);
-  return { summary: `${preview ? 'Preview' : 'Placed'} ${data.placements.map(x => `${x.name} (${x.members}${x.members > 1 ? `, ${'alongFormSteps' in x && x.alongFormSteps ? `${x.alongFormSteps.mean} steps along` : `${x.intervalSteps.mean} steps`}${'rankSpacingSteps' in x && x.rankSpacingSteps ? `, ranks ${x.rankSpacingSteps.mean} steps apart` : ''}` : ''}${'fit' in x && x.fit ? `; ${x.fit}` : ''})`).join(', ')} in ${setLabel(project, index)}${worst ? `; largest step ${worst.stepSize} (${worst.performer})` : ''}${data.incomingMove?.closeCallCount ? `; ${data.incomingMove.closeCallCount} close call(s) in the move` : ''}${tight.length ? `. TOO TIGHT: ${tight.join('; ')}` : ''}.`, data, images };
+  return { summary: `${preview ? 'Preview' : 'Placed'} ${data.placements.map(x => `${x.name} (${x.members}${x.members > 1 ? `, ${'alongFormSteps' in x && x.alongFormSteps ? `${x.alongFormSteps.mean} steps along` : `${x.intervalSteps.mean} steps`}${'rankSpacingSteps' in x && x.rankSpacingSteps ? `, ranks ${x.rankSpacingSteps.mean} steps apart` : ''}` : ''}${'fit' in x && x.fit ? `; ${x.fit}` : ''})`).join(', ')} in ${setLabel(project, index)}${worst ? `; largest step ${worst.stepSize} (${worst.performer})` : ''}${data.incomingMove?.closeCallCount ? `; ${data.incomingMove.closeCallCount} close call(s) in the move` : ''}${data.incomingMove?.lint?.length ? `; lint: ${data.incomingMove.lint.length} warning(s) in the move (${data.incomingMove.lint.map(l => l.split(':')[0]).join(', ')})` : ''}${tight.length ? `. TOO TIGHT: ${tight.join('; ')}` : ''}.`, data, images };
 }
 
 export const formTools: Tool<Context>[] = [
@@ -357,7 +383,7 @@ export const formTools: Tool<Context>[] = [
         updates[who[0].id] = q;
       }
       const { project, notes } = edit(s, `Place ${Object.keys(updates).length} dot(s) in ${setLabel(s.project, index)}`, draft => placeDots(draft, index, updates, { keepPaths: !!args.keepPaths }));
-      return { summary: `Placed ${Object.keys(updates).length} dot(s).`, data: { dots: Object.fromEntries(Object.entries(updates).map(([id, q]) => [project.performers.find(p => p.id === id)!.label, { ...yardsOut(q), drill: describe(project, q) }])), incomingMove: moveReport(project, index, new Set(Object.keys(updates))), ...(notes.length ? { notes } : {}) } };
+      return { summary: `Placed ${Object.keys(updates).length} dot(s).`, data: { dots: Object.fromEntries(Object.entries(updates).map(([id, q]) => [project.performers.find(p => p.id === id)!.label, { ...yardsOut(q), drill: describe(project, q) }])), incomingMove: moveReport(project, index, new Set(Object.keys(updates)), s), ...(notes.length ? { notes } : {}) } };
     },
   },
   {
@@ -371,7 +397,37 @@ export const formTools: Tool<Context>[] = [
       const people = members(s, args.members, 'members', s.project.sets[index].positions), updates: Record<string, Point> = {};
       for (const p of people) { const q = s.project.sets[index].positions[p.id], r = P(q.x + dx, q.y + dy); if (r.x < 0 || r.y < 0 || r.x > s.project.field.width || r.y > s.project.field.height) throw new ToolError(`${p.label} would leave the field (${describe(s.project, r)}); the whole shift was rejected.`); updates[p.id] = r; }
       const { project, notes } = edit(s, `Shift ${people.length} dot(s) in ${setLabel(s.project, index)}`, draft => placeDots(draft, index, updates, { keepPaths: !!args.keepPaths }));
-      return { summary: `Shifted ${people.length} performer(s) ${Math.round(Math.hypot(dx, dy) / STEP * 100) / 100} steps.`, data: { incomingMove: moveReport(project, index, new Set(people.map(p => p.id))), ...(notes.length ? { notes } : {}) } };
+      return { summary: `Shifted ${people.length} performer(s) ${Math.round(Math.hypot(dx, dy) / STEP * 100) / 100} steps.`, data: { incomingMove: moveReport(project, index, new Set(people.map(p => p.id)), s), ...(notes.length ? { notes } : {}) } };
+    },
+  },
+  {
+    name: 'feature_stage', title: 'Stage a feature',
+    description: 'Gives a featured group a clear view to the audience in a set: optionally places the featured members first (shape and assign, as form_place), then moves everyone else who stands in front of them inside the lane (the feature’s width plus margin each side, from the feature to the front sideline) sideways out of it by the least distance, keeping a 2-step interval, so nobody blocks the feature from the press box. The fixed front ensemble is ignored. Reports who moved and the incoming move.',
+    inputSchema: S.obj({ session, set: setRef, members: { ...memberSel, description: 'The featured performers.' }, shape: shapeSchema, assign: S.str('Assignment for shape (default min-travel).'), margin: { ...lengthS, description: 'Clear space beside the feature, each side (default 2 yd).' }, preview: S.bool('Report without changing the show.') }, ['session', 'set', 'members']),
+    async run(args, ctx) {
+      const s = sessionOf(ctx, args), index = setIndex(s.project, args.set);
+      if (args.shape) {
+        const plans = planPlacements(s, index, [{ members: args.members, shape: args.shape, ...(args.assign ? { assign: args.assign } : {}), name: 'Feature' }]);
+        if (!args.preview) edit(s, `Place the feature in ${setLabel(s.project, index)}`, draft => applyPlans(draft, index, plans, false));
+      }
+      const project = s.project, pos = project.sets[index].positions, featured = members(s, args.members, 'members', pos), ids = new Set(featured.map(p => p.id));
+      const margin = args.margin === undefined ? 2 : length(args.margin as never, 'yards', 'margin'), gap = 2 * STEP;
+      const fx = featured.map(p => pos[p.id].x), x0 = Math.min(...fx) - margin, x1 = Math.max(...fx) + margin, front = Math.min(...featured.map(p => pos[p.id].y));
+      const others = project.performers.filter(p => !ids.has(p.id) && !s.fixed.has(p.id));
+      const blockers = others.filter(p => pos[p.id].x > x0 && pos[p.id].x < x1 && pos[p.id].y > front + .5);
+      const updates: Record<string, Point> = {}, taken = others.filter(p => !blockers.includes(p)).map(p => pos[p.id]).concat(featured.map(p => pos[p.id]));
+      // Out the nearer side of the lane, then further out until the spot keeps a 2-step interval from everyone already standing.
+      for (const p of [...blockers].sort((a, b) => Math.min(pos[a.id].x - x0, x1 - pos[a.id].x) - Math.min(pos[b.id].x - x0, x1 - pos[b.id].x))) {
+        const q = pos[p.id], left = q.x - x0 <= x1 - q.x, candidates: Point[] = [];
+        for (let k = 0; k < 40; k++) for (const side of left ? [-1, 1] : [1, -1]) { const x = side < 0 ? x0 - gap / 2 - k * gap : x1 + gap / 2 + k * gap; if (x >= .5 && x <= project.field.width - .5) candidates.push(P(x, q.y)); }
+        const spot = candidates.sort((a, b) => Math.abs(a.x - q.x) - Math.abs(b.x - q.x)).find(c => taken.every(t => dist(t, c) >= gap - 1e-6));
+        if (!spot) throw new ToolError(`No room beside the lane for ${p.label} at that depth; narrow the margin or move the feature.`);
+        updates[p.id] = spot; taken.push(spot);
+      }
+      const moved = Object.entries(updates).map(([id, q]) => `${project.performers.find(p => p.id === id)!.label} ${Math.round(Math.abs(q.x - pos[id].x) * 10) / 10} yd to ${q.x < pos[id].x ? 'Side 1' : 'Side 2'}`);
+      if (args.preview || !moved.length) return { summary: `${moved.length ? `Would move ${moved.length}` : 'Nobody stands'} in front of the feature (${labels(featured, 8)}) between ${describe(project, P(x0, front))} and ${describe(project, P(x1, front))}.${moved.length ? ` ${moved.slice(0, 12).join('; ')}` : ''}`, data: { lane: { fromX: x0, toX: x1, frontOf: front }, moved } };
+      const { project: after, notes } = edit(s, `Clear the lane for ${featured.length} featured in ${setLabel(project, index)}`, draft => placeDots(draft, index, updates));
+      return { summary: `Cleared the lane in front of ${labels(featured, 8)}: moved ${moved.length} (${moved.slice(0, 10).join('; ')}${moved.length > 10 ? '; …' : ''}).`, data: { moved, incomingMove: moveReport(after, index, new Set(Object.keys(updates)), s), ...(notes.length ? { notes } : {}) } };
     },
   },
 ];

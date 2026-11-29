@@ -15,6 +15,8 @@ import { setIndex, setLabel, steps } from '../resolve';
 import { sectionStrides, moveConflicts, strideText } from '../metrics';
 import { diffMarkdown, diffProjects } from '../patch';
 import { detachMoved, type FindingRecord, type Session } from '../session';
+import { judged, inferredIn } from '../strides';
+import { moveLintWarnings } from './lint';
 import type { Point, Project, TransitionIssue } from '../../types';
 
 const session = S.str('Session ID.');
@@ -22,9 +24,10 @@ const yieldNow = () => Promise.resolve();
 let epoch = 1000;
 
 export interface MoveResult { moveIndex: number; issues: TransitionIssue[]; elapsedMs: number; error?: string; pairs?: number }
-export async function analyzeMove(project: Project, index: number, analyzer = new TransitionAnalyzer(), only?: Set<string>): Promise<MoveResult> {
+export async function analyzeMove(project: Project, index: number, analyzer = new TransitionAnalyzer(), only?: Set<string>, s?: Pick<Session, 'strideProfile' | 'fixed'>): Promise<MoveResult> {
   const started = performance.now();
   try {
+    if (s && index > 0) project = judged(s, index - 1, project);
     let input = transitionInput(project, index, ++epoch);
     if (!input) return { moveIndex: index - 1, issues: [], elapsedMs: 0 };
     if (only) input = { ...input, tracks: input.tracks.filter(t => only.has(t.id)), projectKey: `${input.projectKey}:subset` } as AnalysisInput;
@@ -64,7 +67,7 @@ function measure(project: Project, moveIndex: number, issue: TransitionIssue) {
 export function findingRecord(project: Project, moveIndex: number, issue: TransitionIssue, n: number): FindingRecord {
   const label = byLabel(project), m = measure(project, moveIndex, issue), start = setStartCount(project, moveIndex);
   const people = issue.performerIds.map(id => project.performers.find(p => p.id === id)!).filter(Boolean);
-  const rules = people.map(p => resolveAnalysisRules(project, moveIndex, p));
+  const inferred = inferredIn(project), rules = people.map(p => { const r = resolveAnalysisRules(project, moveIndex, p); return inferred?.has(p.id) ? { ...r, context: r.context.replace(/ declared$/, ' inferred from travel') } : r; });
   const sections = [...new Set(people.map(p => project.sections.find(s => s.id === p.sectionId)?.name))];
   const at = start + m.local, pos = measureOf(project, at);
   const data: Record<string, unknown> = {
@@ -84,10 +87,10 @@ export function findingRecord(project: Project, moveIndex: number, issue: Transi
 
 async function runAnalysis(s: Session, which: number[]) {
   const analyzer = new TransitionAnalyzer(), results: MoveResult[] = [];
-  for (const i of which) results.push(await analyzeMove(s.project, i, analyzer));
+  for (const i of which) results.push(await analyzeMove(s.project, i, analyzer, undefined, s));
   s.findings.clear();
   const findings: FindingRecord[] = [];
-  for (const r of results) r.issues.forEach((issue, k) => { const f = findingRecord(s.project, r.moveIndex, issue, k + 1); s.findings.set(f.id, f); findings.push(f); });
+  for (const r of results) { const p = judged(s, r.moveIndex, s.project); r.issues.forEach((issue, k) => { const f = findingRecord(p, r.moveIndex, issue, k + 1); s.findings.set(f.id, f); findings.push(f); }); }
   return { results, findings };
 }
 const moveList = (project: Project, input: unknown): number[] => {
@@ -112,7 +115,7 @@ function structuralHints(project: Project, mi: number, issues: TransitionIssue[]
   const across = new Map<string, number>();
   for (const i of pairs) { const a = formOf(i.performerIds[0]), b = formOf(i.performerIds[1]); if (a !== b) { const key = [a, b].sort().join(' × '); across.set(key, (across.get(key) ?? 0) + 1); } }
   const top = [...across].sort((x, y) => y[1] - x[1]).slice(0, 3);
-  if (top.length && top.reduce((n, [, k]) => n + k, 0) * 2 >= pairs.length) hints.push(`${top.map(([k, n]) => `${k} (${n})`).join(', ')} cross because they were placed separately: place them in one form_place call (joint minimum travel), or start one group late or early with move_schedule so they pass at different times.`);
+  if (top.length && top.reduce((n, [, k]) => n + k, 0) * 2 >= pairs.length) hints.push(`${top.map(([k, n]) => `${k} (${n})`).join(', ')}: these groups' paths cross. Each placement assigns its own members, so swap which members take each form, make them one placement (a union shape assigned jointly), bring one group in from the other side, or start one group late or early with move_schedule so they pass at different times.`);
   const strides = issues.filter(i => i.type === 'stride').length;
   if (strides >= 3) hints.push(`${strides} step-size findings: add counts, split the move with a set halfway (set_add arriveAt), or bring the destination closer (form_place fit).`);
   if (best ? best.dangerAfter > 0 : issues.some(i => i.severity === 'danger')) hints.push('Dangers remain after every local fix: restage this move (another assignment such as section-runs, a different destination, or an intermediate set).');
@@ -152,7 +155,7 @@ export const analysisTools: Tool<Context>[] = [
         const g = move.groupMotions?.find(x => x.members.includes(id)), own = p.moves[f.moveIndex].paths[id];
         const kind = g ? `group movement “${g.name}” (${g.mode}, member ${g.members.indexOf(id) + 1}/${g.members.length})` : !own ? 'straight' : own.segments.some(x => x.kind === 'hold') ? 'timed path with holds' : own.segments.some(x => x.kind === 'cubic') ? 'curved path' : 'timed straight path';
         const a = p.sets[f.moveIndex].positions[id], b = p.sets[f.moveIndex + 1].positions[id];
-        return { performer: byLabel(p)(id), travel: kind, yards: Math.round(dist(a, b) * 100) / 100, rule: resolveAnalysisRules(p, f.moveIndex, p.performers.find(x => x.id === id)!) };
+        return { performer: byLabel(p)(id), travel: kind, yards: Math.round(dist(a, b) * 100) / 100, rule: resolveAnalysisRules(judged(s, f.moveIndex, p), f.moveIndex, p.performers.find(x => x.id === id)!) };
       });
       const grouped = travel.some(t => t.travel.startsWith('group'));
       const suggestions = f.issue.type === 'stride' ? ['extend (more counts, if the music allows)', 'reassign (shorter travel inside the section)', 'move the destination closer'] : grouped ? ['adjust group spacing/interval or cues', 'move one member out of the group'] : ['stagger (hold then go / arrive early)', 'detour (bow one path)', 'swap (exchange destinations)', 'reassign (joint minimum travel for the cluster)'];
@@ -164,20 +167,20 @@ export const analysisTools: Tool<Context>[] = [
     inputSchema: S.obj({ session }, ['session']), annotations: { readOnlyHint: true },
     async run(args, ctx) {
       const s = sessionOf(ctx, args), analyzer = new TransitionAnalyzer(), rows: { set: number; ms: number; pairs?: number; findings: number; error?: string }[] = [];
-      for (let i = 1; i < s.project.sets.length; i++) { const r = await analyzeMove(s.project, i, analyzer); rows.push({ set: i + 1, ms: Math.round(r.elapsedMs * 10) / 10, pairs: r.pairs, findings: r.issues.length, ...(r.error ? { error: r.error } : {}) }); }
+      for (let i = 1; i < s.project.sets.length; i++) { const r = await analyzeMove(s.project, i, analyzer, undefined, s); rows.push({ set: i + 1, ms: Math.round(r.elapsedMs * 10) / 10, pairs: r.pairs, findings: r.issues.length, ...(r.error ? { error: r.error } : {}) }); }
       const total = rows.reduce((n, r) => n + r.ms, 0);
       return { summary: `Analysis takes ${Math.round(total)} ms for ${rows.length} moves; slowest Set ${[...rows].sort((a, b) => b.ms - a.ms)[0]?.set ?? '—'}.`, data: { totalMs: Math.round(total), moves: rows } };
     },
   },
   {
     name: 'repair_suggest', title: 'Suggest repairs',
-    description: 'Proposes concrete, validated fixes for the findings in the move into a set. Strategies: stagger (hold-then-go or arrive-early for one performer of a pair), detour (bow one path ±1–3 yd), swap (exchange two same-section destinations), reassign (joint minimum-travel re-assignment of the cluster around the finding, same destination dots), clear-lane (stagger or bow a nearby third performer), wave (staggered departures for the whole group along its direction of travel, for systemic compression), extend (add counts to the move: changes the show’s timing), combined (greedy sequence of the best fixes). Each suggestion lists the findings before and after and a diff; apply one with repair_apply.',
-    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to repair.' }, strategies: S.arr(S.enum(['stagger', 'detour', 'swap', 'reassign', 'clear-lane', 'wave', 'extend', 'combined'])), maxSuggestions: S.int('Default 8.') }, ['session', 'set']),
+    description: 'Proposes concrete, validated fixes for the findings in the move into a set. Strategies: stagger (hold-then-go or arrive-early for one performer of a pair), detour (bow one path ±1–3 yd), swap (exchange two same-section destinations), reassign (joint minimum-travel re-assignment of the cluster around the finding, same destination dots), clear-lane (stagger or bow a nearby third performer), wave (staggered departures for the whole group along its direction of travel, for systemic compression), regroup (a whole crossing form or section leaves late or arrives early, so two groups pass at different times), section-reassign (joint minimum-travel re-assignment of a whole section to its own dots), extend (add counts to the move: changes the show’s timing), combined (greedy sequence of the best fixes). Every suggestion is validated: it must lower the findings and add no step-size or close-pass lint warning to the move. Each suggestion lists the findings before and after and a diff; apply one with repair_apply.',
+    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to repair.' }, strategies: S.arr(S.enum(['stagger', 'detour', 'swap', 'reassign', 'clear-lane', 'wave', 'regroup', 'section-reassign', 'extend', 'combined'])), maxSuggestions: S.int('Default 8.') }, ['session', 'set']),
     async run(args, ctx) {
       const s = sessionOf(ctx, args), base = s.project, index = setIndex(base, args.set);
       if (index === 0) throw new ToolError('Set 1 has no incoming move.');
-      const mi = index - 1, strategies = new Set((args.strategies as string[] | undefined) ?? ['stagger', 'detour', 'swap', 'reassign', 'clear-lane', 'combined']);
-      const before = await analyzeMove(base, index);
+      const mi = index - 1, strategies = new Set((args.strategies as string[] | undefined) ?? ['stagger', 'detour', 'swap', 'reassign', 'clear-lane', 'regroup', 'section-reassign', 'combined']);
+      const before = await analyzeMove(base, index, undefined, undefined, s);
       if (before.error) throw new ToolError(`The move could not be analysed: ${before.error}`);
       if (!before.issues.length) return { summary: `No findings in the move into ${setLabel(base, index)}.`, data: { suggestions: [] } };
       const label = byLabel(base);
@@ -228,12 +231,32 @@ export const analysisTools: Tool<Context>[] = [
           variant('wave', `Staggered departures, ${label}, spread over ${Math.round(spread * 100) / 100} counts`, p => { order.forEach((m, k) => { const wait = spread * k / Math.max(1, order.length - 1); if (wait > 1e-9 && wait < counts) p.moves[mi].paths[m.id] = latePath(wait, counts); }); });
         }
       }
+      // Structural fixes that can be applied: a whole crossing group leaves late or arrives early, or a whole section is re-assigned.
+      const formOf = (id: string) => base.sets[index].liveFormations?.find(f => f.members.some(m => m.performerId === id))?.name ?? base.sections.find(x => x.id === base.performers.find(p => p.id === id)?.sectionId)?.name ?? '';
+      const involved = new Map<string, number>();
+      for (const i of before.issues) for (const id of i.performerIds) involved.set(formOf(id), (involved.get(formOf(id)) ?? 0) + 1);
+      const groupIds = (name: string) => base.performers.filter(p => formOf(p.id) === name && free(p.id)).map(p => p.id);
+      if (strategies.has('regroup')) for (const [name] of [...involved].sort((a, b) => b[1] - a[1]).slice(0, 3)) {
+        const ids = groupIds(name); if (ids.length < 2) continue;
+        for (const d of [2, 4, Math.round(counts / 4)].filter((d, k, a) => d > 0 && d < counts && a.indexOf(d) === k)) {
+          variant('regroup', `${name} (${ids.length}) leave ${d} count(s) late`, p => { for (const id of ids) p.moves[mi].paths[id] = latePath(d, counts); });
+          variant('regroup', `${name} (${ids.length}) arrive ${d} count(s) early`, p => { for (const id of ids) p.moves[mi].paths[id] = earlyPath(d, counts); });
+        }
+      }
+      if (strategies.has('section-reassign')) for (const sec of [...new Set(before.issues.flatMap(i => i.performerIds.map(id => base.performers.find(p => p.id === id)!.sectionId)))].slice(0, 4)) {
+        const ids = base.performers.filter(p => p.sectionId === sec && !grouped.has(p.id)).map(p => p.id); if (ids.length < 2) continue;
+        variant('section-reassign', `Re-assign all ${ids.length} ${base.sections.find(x => x.id === sec)?.name ?? ''} to the same dots by joint minimum travel`, p => {
+          const prior = { ...p.sets[index].positions }, slots = ids.map(id => p.sets[index].positions[id]), pick = minTravelAssignment(ids.map(id => p.sets[mi].positions[id]), slots);
+          ids.forEach((id, k) => { p.sets[index].positions[id] = slots[pick[k]]; delete p.moves[mi].paths[id]; });
+          p.sets[index] = detachMoved(p.sets[index], prior);
+        });
+      }
       if (strategies.has('extend')) for (const extra of [2, 4]) variant('extend', `Extend the move to ${counts + extra} counts (later sets arrive ${extra} counts later)`, p => { const m = p.moves[mi]; const r = (counts + extra) / counts; for (const path of Object.values(m.paths)) for (const seg of path.segments) { seg.startCount *= r; seg.endCount *= r; } m.counts += extra; delete m.groupMotions; });
       // Evaluate on the neighbourhood first, then confirm on the whole move.
       // Each local fix is judged on its own neighbourhood; whole-group strategies on the whole move.
       const focus = new Set(before.issues.flatMap(i => [...neighbourhood(base, mi, i.performerIds, 4)]));
       const baseline = new Map<Set<string> | undefined, number>();
-      const scoreOn = async (project: Project, area?: Set<string>) => { const r = await analyzeMove(project, index, new TransitionAnalyzer(), area); return r.error ? Infinity : score(r.issues); };
+      const scoreOn = async (project: Project, area?: Set<string>) => { const r = await analyzeMove(project, index, new TransitionAnalyzer(), area, s); return r.error ? Infinity : score(r.issues); };
       const scored: (Candidate & { local: number })[] = [];
       for (const c of candidates) {
         const area = c.focus;
@@ -245,13 +268,16 @@ export const analysisTools: Tool<Context>[] = [
       const dangers = (issues: TransitionIssue[]) => issues.filter(i => i.severity === 'danger').length;
       const out: { id: string; strategy: string; description: string; findingsBefore: number; findingsAfter: number; dangerBefore: number; dangerAfter: number; remaining: unknown[]; diff: string }[] = [];
       s.suggestions.clear();
+      // A repair is offered only if it lowers the findings and adds no step-size or close-pass lint warning to the move.
+      const lintBefore = moveLintWarnings(s, base, index).length;
       const offer = async (c: Candidate) => {
-        const full = await analyzeMove(c.project, index);
+        const full = await analyzeMove(c.project, index, undefined, undefined, s);
         if (full.error || score(full.issues) >= score(before.issues)) return;
+        if (moveLintWarnings(s, c.project, index).length > lintBefore) return;
         const id = `R${index}.${out.length + 1}`;
         const d = diffProjects(base, c.project);
         s.suggestions.set(id, { id, label: c.description, project: c.project, moveIndex: mi, summary: {} });
-        out.push({ id, strategy: c.strategy, description: c.description, findingsBefore: before.issues.length, findingsAfter: full.issues.length, dangerBefore: dangers(before.issues), dangerAfter: dangers(full.issues), remaining: full.issues.slice(0, 5).map((i, k) => findingRecord(c.project, mi, i, k + 1).data), diff: diffMarkdown(d) });
+        out.push({ id, strategy: c.strategy, description: c.description, findingsBefore: before.issues.length, findingsAfter: full.issues.length, dangerBefore: dangers(before.issues), dangerAfter: dangers(full.issues), remaining: full.issues.slice(0, 5).map((i, k) => findingRecord(judged(s, mi, c.project), mi, i, k + 1).data), diff: diffMarkdown(d) });
       };
       const seen = new Set<string>();
       for (const c of scored) { if (out.length >= Number(args.maxSuggestions ?? 8) - (strategies.has('combined') ? 1 : 0)) break; if (seen.has(c.description)) continue; seen.add(c.description); await offer(c); }
@@ -266,7 +292,7 @@ export const analysisTools: Tool<Context>[] = [
             for (const id of Object.keys(src.paths)) if (JSON.stringify(src.paths[id]) !== JSON.stringify(base.moves[mi].paths[id])) mv.paths[id] = structuredClone(src.paths[id]);
             if (c.strategy === 'swap' || c.strategy === 'reassign') { const prior = { ...d.sets[index].positions }; d.sets[index].positions = { ...d.sets[index].positions, ...Object.fromEntries(Object.entries(c.project.sets[index].positions).filter(([id, q]) => dist(q, base.sets[index].positions[id]) > 1e-9)) }; d.sets[index] = detachMoved(d.sets[index], prior); }
             let checked: Project; try { checked = validateProject(d); } catch { continue; }
-            const r = await analyzeMove(checked, index, new TransitionAnalyzer(), focus);
+            const r = await analyzeMove(checked, index, new TransitionAnalyzer(), focus, s);
             if (!r.error && score(r.issues) < (best?.score ?? currentScore)) best = { project: checked, description: c.description, score: score(r.issues) };
           }
           if (!best) break;
@@ -282,7 +308,7 @@ export const analysisTools: Tool<Context>[] = [
       const structural = structuralHints(base, mi, before.issues, out[0]);
       const tally = (n: number, d: number) => `${n} finding(s)${d ? `, ${d} danger` : ''}`;
       const head = out[0] ? (out[0].findingsAfter < out[0].findingsBefore || out[0].dangerAfter < out[0].dangerBefore ? `best: ${out[0].description} (${tally(out[0].findingsBefore, out[0].dangerBefore)} → ${tally(out[0].findingsAfter, out[0].dangerAfter)})` : `no local fix lowers the count; least bad: ${out[0].description}`) : 'no local fix helps';
-      return { summary: `${out.length} validated suggestion(s) for ${tally(before.issues.length, dangers(before.issues))} in the move into ${setLabel(base, index)}; ${head}.${structural.length ? ` Structural options: ${structural.join(' ')}` : ''}`, data: { set: setFacts(base, index), ...(structural.length ? { structural } : {}), findings: before.issues.map((i, k) => findingRecord(base, mi, i, k + 1).data), suggestions: out } };
+      return { summary: `${out.length} validated suggestion(s) for ${tally(before.issues.length, dangers(before.issues))} in the move into ${setLabel(base, index)}; ${head}.${structural.length ? ` Structural options: ${structural.join(' ')}` : ''}`, data: { set: setFacts(base, index), ...(structural.length ? { structural } : {}), findings: before.issues.map((i, k) => findingRecord(judged(s, mi, base), mi, i, k + 1).data), suggestions: out } };
     },
   },
   {
@@ -292,8 +318,8 @@ export const analysisTools: Tool<Context>[] = [
       const s = sessionOf(ctx, args), sug = s.suggestions.get(String(args.suggestion));
       if (!sug) throw new ToolError(`No suggestion ${args.suggestion} for the current revision. Run repair_suggest again.`);
       s.commit(`Repair: ${sug.label}`, sug.project);
-      const after = await analyzeMove(s.project, sug.moveIndex + 1);
-      return { summary: `Applied ${sug.id}: ${sug.label}. ${after.issues.length} finding(s) remain in that move.`, data: { remaining: after.issues.map((i, k) => findingRecord(s.project, sug.moveIndex, i, k + 1).data) } };
+      const after = await analyzeMove(s.project, sug.moveIndex + 1, undefined, undefined, s);
+      return { summary: `Applied ${sug.id}: ${sug.label}. ${after.issues.length} finding(s) remain in that move.`, data: { remaining: after.issues.map((i, k) => findingRecord(judged(s, sug.moveIndex, s.project), sug.moveIndex, i, k + 1).data) } };
     },
   },
 ];

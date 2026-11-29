@@ -89,6 +89,14 @@ export function equipmentFor(name: string, kind?: string): string | undefined {
   const hit = table.find(([re]) => re.test(t))?.[1];
   return hit ?? (kind === 'guard' ? 'flag' : undefined);
 }
+/** A section name in the singular for performer names: Mellophones → Mellophone, Saxes → Sax, Brass stays Brass. */
+export function singularOf(name: string): string {
+  const n = name.trim();
+  if (/ies$/i.test(n)) return `${n.slice(0, -3)}y`;
+  if (/(ch|sh|ss|x|z)es$/i.test(n)) return n.slice(0, -2);
+  if (/(ss|us|is)$/i.test(n)) return n;
+  return /s$/i.test(n) ? n.slice(0, -1) : n;
+}
 export function buildCast(specs: SectionSpec[]): { sections: Section[]; performers: Performer[]; fixed: string[]; kinds: Record<string, SectionKind> } {
   if (!specs.length) throw new ToolError('Give at least one section.');
   const total = specs.reduce((n, s) => n + s.count, 0);
@@ -107,7 +115,7 @@ export function buildCast(specs: SectionSpec[]): { sections: Section[]; performe
     sections.push({ id, name: spec.name.trim(), color: color.toLowerCase(), ...(carried ? { equipment: carried } : {}) });
     kinds[id] = sectionKind(spec, spec.kind);
     const prefix = (spec.label ?? spec.name.replace(/[^A-Za-z]/g, '').slice(0, 2)).toUpperCase().slice(0, 12) || `P${si + 1}`;
-    const singular = spec.singular ?? spec.name.replace(/(e?s)$/i, '').trim();
+    const singular = spec.singular ?? singularOf(spec.name);
     for (let i = 1; i <= spec.count; i++) {
       const label = `${prefix}${i}`;
       if (usedLabels.has(label.toLowerCase())) throw new ToolError(`Label ${label} is used twice. Give section ${spec.name} a different label prefix.`);

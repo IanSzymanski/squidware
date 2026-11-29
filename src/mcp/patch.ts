@@ -91,6 +91,8 @@ export interface ProjectDiff {
   title?: [string, string]; performers: { added: string[]; removed: string[]; relabeled: string[] };
   sets: { added: string[]; removed: string[]; renamed: string[]; reordered: boolean; moved: { set: string; dots: number; maxYards: number; performers: string[] }[]; forms: { set: string; added: string[]; removed: string[] }[] };
   moves: { set: string; changes: string[] }[]; timing: { set: string; driftSeconds: number }[]; unchanged: boolean;
+  /** Everything else that changed: groups, rules, facings, notes and the visual score, appearance, props, routes, cues. */
+  other: string[];
 }
 /** Differences from `before` to `after`: what a reviewer needs, sorted by set order. */
 export function diffProjects(before: Project, after: Project, epsilon = .01): ProjectDiff {
@@ -135,11 +137,28 @@ export function diffProjects(before: Project, after: Project, epsilon = .01): Pr
   const afterIds = new Set(after.sets.map(s => s.id));
   before.sets.forEach((s, i) => { if (!afterIds.has(s.id)) sets.removed.push(name(before, i)); });
   const title = before.title !== after.title ? [before.title, after.title] as [string, string] : undefined;
-  const unchanged = !title && !performers.added.length && !performers.removed.length && !performers.relabeled.length && !sets.added.length && !sets.removed.length && !sets.renamed.length && !sets.moved.length && !sets.forms.length && !moves.length && !timing.length && !sets.reordered;
-  return { ...(title ? { title } : {}), performers, sets, moves, timing, unchanged };
+  const other: string[] = [], json = (v: unknown) => JSON.stringify(v ?? null);
+  const groupsA = new Map((before.selectionGroups ?? []).map(g => [g.name, g])), groupsB = new Map((after.selectionGroups ?? []).map(g => [g.name, g]));
+  for (const [n, g] of groupsB) { const o = groupsA.get(n); if (!o) other.push(`group added: ${n} (${g.performerIds.length})`); else if (json(o.performerIds) !== json(g.performerIds)) other.push(`group changed: ${n} (${o.performerIds.length} → ${g.performerIds.length})`); }
+  for (const n of groupsA.keys()) if (!groupsB.has(n)) other.push(`group removed: ${n}`);
+  if (json(before.analysisRules) !== json(after.analysisRules)) other.push('analysis rules');
+  if (json(before.choreography) !== json(after.choreography)) other.push(`3D cues ${(before.choreography ?? []).length} → ${(after.choreography ?? []).length}`);
+  if (json(before.stagingObjects) !== json(after.stagingObjects)) other.push('props');
+  if (json(before.sharedRoutes) !== json(after.sharedRoutes)) other.push(`routes ${(before.sharedRoutes ?? []).length} → ${(after.sharedRoutes ?? []).length}`);
+  if (json(before.sections) !== json(after.sections)) other.push('sections (names, colours or equipment)');
+  const looks = after.performers.filter(p => A.has(p.id) && json(before.performers.find(x => x.id === p.id)!.appearance) !== json(p.appearance)).length;
+  if (looks) other.push(`appearance of ${looks} performer(s)`);
+  after.sets.forEach((s, i) => {
+    const j = beforeIndex.get(s.id); if (j === undefined) return; const old = before.sets[j];
+    if (old.notes !== s.notes) other.push(`${name(after, i)}: notes${/Visual score:/.test(old.notes + s.notes) ? ' (visual score)' : ''}`);
+    if (json(old.facings) !== json(s.facings)) other.push(`${name(after, i)}: facings`);
+    if (json(old.staging) !== json(s.staging)) other.push(`${name(after, i)}: prop poses`);
+  });
+  const unchanged = !other.length && !title && !performers.added.length && !performers.removed.length && !performers.relabeled.length && !sets.added.length && !sets.removed.length && !sets.renamed.length && !sets.moved.length && !sets.forms.length && !moves.length && !timing.length && !sets.reordered;
+  return { ...(title ? { title } : {}), performers, sets, moves, timing, unchanged, other };
 }
 export function diffMarkdown(d: ProjectDiff): string {
-  if (d.unchanged) return 'No drill changes.';
+  if (d.unchanged) return 'No changes.';
   const lines: string[] = [];
   if (d.title) lines.push(`- Title: “${d.title[0]}” → “${d.title[1]}”`);
   if (d.performers.added.length) lines.push(`- Performers added: ${d.performers.added.join(', ')}`);
@@ -152,5 +171,6 @@ export function diffMarkdown(d: ProjectDiff): string {
   for (const f of d.sets.forms) lines.push(`- ${f.set}: forms ${f.added.length ? `added/changed ${f.added.join(', ')}` : ''}${f.added.length && f.removed.length ? '; ' : ''}${f.removed.length ? `removed ${f.removed.join(', ')}` : ''}`);
   for (const m of d.moves) lines.push(`- Move into ${m.set}: ${m.changes.join('; ')}`);
   for (const t of d.timing) lines.push(`- ${t.set} arrives ${t.driftSeconds > 0 ? '+' : ''}${t.driftSeconds} s`);
+  for (const o of d.other ?? []) lines.push(`- ${o}`);
   return lines.join('\n');
 }

@@ -17,6 +17,7 @@ import { ToolError, type Tool } from '../server';
 import type { Session } from '../session';
 import { edit, labels, measureOf, members, sessionOf, sortedLabels, type Context } from '../context';
 import { angle, length, point, setIndex, type PointInput } from '../resolve';
+import { HORN, RIPPLE_ORDERS, SCORE_KINDS, TOSS, cueText, cuesFor, labelRanges, notesWith, readScore, towardFacing, unsuited, type ScoreCue, type ScoreKind } from '../visualScore';
 import type { ChoreographyCue, MarchingDirection, Performer, Point, Project } from '../../types';
 
 const session = S.str('Session ID.');
@@ -32,6 +33,7 @@ const facingToward = (from: Point, to: Point) => wrap(Math.atan2(to.x - from.x, 
 const COMPASS = ['front', 'front angled to Side 2', 'Side 2', 'back angled to Side 2', 'back', 'back angled to Side 1', 'Side 1', 'front angled to Side 1'];
 export const facingWords = (a: number) => COMPASS[Math.round(wrap(a) / 45) % 8];
 const BOX_DEPTH = 30, HELD_TURN = 15;
+const round2 = (n: number) => Math.round(n * 100) / 100;
 
 function setRange(project: Project, args: Record<string, unknown>): number[] {
   const a = setIndex(project, args.set), b = args.through === undefined ? a : setIndex(project, args.through, 'through');
@@ -175,9 +177,15 @@ export const visualTools: Tool<Context>[] = [
     },
   },
   {
-    name: 'visual_cue', title: 'Body and flag cues',
-    description: `Adds a body or equipment cue inside a move: "flag-up" (flags raised; flag carriers only), "second" (feet in second position; turnout ${CHOREOGRAPHY_LIMITS.turnout.min}–${CHOREOGRAPHY_LIMITS.turnout.max}°, default ${CHOREOGRAPHY_LIMITS.turnout.default}) or "plie" (plié in second; depth ${CHOREOGRAPHY_LIMITS.depth.min}–${CHOREOGRAPHY_LIMITS.depth.max}, default ${CHOREOGRAPHY_LIMITS.depth.default}). start and end are counts within the move into the set (0 = the set it leaves); transition is the ease in and out (default up to 1 count). The same performer cannot hold two cues of one kind at once. clear: true removes that move's cues (for members, or all).`,
-    inputSchema: S.obj({ session, set: { ...setRef, description: 'Destination set of the move.' }, members: memberSel, cue: S.enum(['flag-up', 'second', 'plie']), start: S.num(), end: S.num(), transition: S.num(), turnout: S.num(), depth: S.num(), clear: S.bool() }, ['session', 'set']),
+    name: 'visual_cue', title: 'Visual cues: horns, body, equipment',
+    description: `Adds a visual cue inside the move into a set; start and end are counts within that move (0 = the set it leaves, the move's counts = arrival). Vocabulary:
+- horns: "horns-up" (angle degrees above level, default 30), "horns-down" (default 45), "horns-level", "horn-swing" (toward: box, side 1, side 2, back, or a field angle); wind players only.
+- body: "kneel", "lunge", "lean", "lean-back", "contract", "jump", "turn" (a full turn over the cue), plus the app's 3D presets "second" (turnout ${CHOREOGRAPHY_LIMITS.turnout.min}–${CHOREOGRAPHY_LIMITS.turnout.max}°) and "plie" (depth ${CHOREOGRAPHY_LIMITS.depth.min}–${CHOREOGRAPHY_LIMITS.depth.max}).
+- guard equipment: "flag-up" (flag carriers), "toss" (toss: flat, single, double, triple, quad), "spin", "drop"; guard only.
+- changes that last until changed: "silk" (color: hex or a colour name; flag carriers) and "equipment" (equipment: flag, guard-rifle, guard-saber, …), from start onward.
+- "note" (text): anything else, kept on the cue sheet.
+ripple (counts) starts each performer that much after the previous, in order (side1-to-side2, side2-to-side1, front-to-back, back-to-front, center-out, ends-in, listed). Cues show in render_set and render_move with view "box", on dot sheets and in visual_score. flag-up, second and plie also drive the app's 3D view; the rest are kept in the set's notes under "Visual score:". clear: true removes the move's cues (for members, or all).`,
+    inputSchema: S.obj({ session, set: { ...setRef, description: 'Destination set of the move.' }, members: memberSel, cue: S.enum(['flag-up', 'second', 'plie', ...SCORE_KINDS]), start: S.num(), end: S.num(), transition: S.num(), turnout: S.num(), depth: S.num(), angle: S.num('Horn angle in degrees.'), toward: { type: ['string', 'number'], description: 'horn-swing target: box, side 1, side 2, back, or a field angle.' }, toss: S.enum(Object.keys(TOSS)), color: S.str('silk colour.'), equipment: S.str('equipment change.'), text: S.str('note text.'), ripple: S.num('Counts between successive performers.'), order: S.enum([...RIPPLE_ORDERS]), clear: S.bool() }, ['session', 'set']),
     run(args, ctx) {
       const s = sessionOf(ctx, args), index = setIndex(s.project, args.set);
       if (index === 0) throw new ToolError('Set 1 has no incoming move; cue the move into a later set.');
@@ -194,40 +202,102 @@ export const visualTools: Tool<Context>[] = [
             if (rest.length) kept.push({ ...c, performerIds: rest });
           }
           if (kept.length) draft.choreography = kept; else delete draft.choreography;
+          const score = readScore(draft).filter(c => c.set === index), left = score.flatMap(c => { const rest = people ? c.performers.filter(id => !people.has(id)) : []; removed += c.performers.length - rest.length; return rest.length ? [{ ...c, performers: rest }] : []; });
+          draft.sets[index].notes = notesWith(draft, index, left);
         });
         return { summary: `Removed ${removed} performer cue(s) from the move into Set ${index + 1}.` };
       }
       const cue = String(args.cue ?? '');
-      if (!['flag-up', 'second', 'plie'].includes(cue)) throw new ToolError('cue must be flag-up, second or plie.');
+      if (!['flag-up', 'second', 'plie', ...SCORE_KINDS].includes(cue)) throw new ToolError(`cue must be one of flag-up, second, plie, ${SCORE_KINDS.join(', ')}.`);
       const people = members(s, args.members ?? 'all', 'members', s.project.sets[index - 1].positions);
-      const start = Number(args.start ?? 0), end = Number(args.end ?? move.counts);
-      if (!(start >= 0 && end <= move.counts && end > start)) throw new ToolError(`start and end must lie within the move (0–${move.counts} counts), end after start.`);
-      if (end - start < 2 * CHOREOGRAPHY_LIMITS.transitionMin) throw new ToolError(`A cue needs at least ${2 * CHOREOGRAPHY_LIMITS.transitionMin} counts to ease in and out.`);
-      const transition = Math.max(CHOREOGRAPHY_LIMITS.transitionMin, Math.min(Number(args.transition ?? 1), (end - start) / 2));
-      if (cue === 'flag-up') {
-        const bad = incompatibleFlagPerformers(s.project, people.map(p => p.id));
-        if (bad.length) throw new ToolError(`${bad.length} selected performer(s) carry no flag: ${labels(bad, 20)}. Give them flags with equipment_set {equipment: "flag"} or narrow members (for example "Flags").`);
+      const state = cue === 'silk' || cue === 'equipment';
+      const start = Number(args.start ?? 0), end = Number(args.end ?? (state ? start : move.counts));
+      if (!(start >= 0 && end <= move.counts && end >= start && (state || end > start))) throw new ToolError(`start and end must lie within the move (0–${move.counts} counts), end after start.`);
+      const m0 = measureOf(s.project, setStartCount(s.project, index - 1) + start), when = `counts ${start}${end > start ? `–${end}` : ''} of ${move.counts} in the move into Set ${index + 1}${m0 ? ` (from m${m0.measure} beat ${m0.beat})` : ''}`;
+      if (cue === 'flag-up' || cue === 'second' || cue === 'plie') {
+        if (end - start < 2 * CHOREOGRAPHY_LIMITS.transitionMin) throw new ToolError(`A cue needs at least ${2 * CHOREOGRAPHY_LIMITS.transitionMin} counts to ease in and out.`);
+        const transition = Math.max(CHOREOGRAPHY_LIMITS.transitionMin, Math.min(Number(args.transition ?? 1), (end - start) / 2));
+        if (cue === 'flag-up') {
+          const bad = incompatibleFlagPerformers(s.project, people.map(p => p.id));
+          if (bad.length) throw new ToolError(`${bad.length} selected performer(s) carry no flag: ${labels(bad, 20)}. Give them flags with equipment_set {equipment: "flag"} or narrow members (for example "Flags").`);
+        }
+        const turnout = Number(args.turnout ?? CHOREOGRAPHY_LIMITS.turnout.default), depth = Number(args.depth ?? CHOREOGRAPHY_LIMITS.depth.default);
+        const used = new Set((s.project.choreography ?? []).map(c => c.id));
+        let n = used.size + 1; while (used.has(`cue-${n}`)) n++;
+        const base = { id: `cue-${n}`, moveId: move.id, fromSetId: move.fromSetId, toSetId: move.toSetId, performerIds: people.map(p => p.id), start, end, transition };
+        const entry: ChoreographyCue = cue === 'flag-up' ? { ...base, preset: 'flag-up' } : cue === 'second' ? { ...base, preset: 'second', turnout } : { ...base, preset: 'plie', turnout, depth };
+        edit(s, `Cue ${cue} for ${people.length} in the move into Set ${index + 1}`, draft => { draft.choreography = [...(draft.choreography ?? []), entry]; });
+        return { summary: `Cue ${entry.id}: ${cue} for ${people.length} performer(s), ${when}.`, data: { cue: entry } };
       }
-      const turnout = Number(args.turnout ?? CHOREOGRAPHY_LIMITS.turnout.default), depth = Number(args.depth ?? CHOREOGRAPHY_LIMITS.depth.default);
-      const used = new Set((s.project.choreography ?? []).map(c => c.id));
-      let n = used.size + 1; while (used.has(`cue-${n}`)) n++;
-      const base = { id: `cue-${n}`, moveId: move.id, fromSetId: move.fromSetId, toSetId: move.toSetId, performerIds: people.map(p => p.id), start, end, transition };
-      const entry: ChoreographyCue = cue === 'flag-up' ? { ...base, preset: 'flag-up' } : cue === 'second' ? { ...base, preset: 'second', turnout } : { ...base, preset: 'plie', turnout, depth };
-      edit(s, `Cue ${cue} for ${people.length} in the move into Set ${index + 1}`, draft => { draft.choreography = [...(draft.choreography ?? []), entry]; });
-      const m0 = measureOf(s.project, setStartCount(s.project, index - 1) + start);
-      return { summary: `Cue ${entry.id}: ${cue} for ${people.length} performer(s), counts ${start}–${end} of ${move.counts} in the move into Set ${index + 1}${m0 ? ` (from m${m0.measure} beat ${m0.beat})` : ''}.`, data: { cue: entry } };
+      const kind = cue as ScoreKind, bad = unsuited(s.project, kind, people);
+      if (bad.length) throw new ToolError(`${kind} is for ${(HORN as readonly string[]).includes(kind) ? 'wind players' : kind === 'silk' ? 'flag carriers' : 'the guard'}; ${bad.length} selected performer(s) are not: ${labels(bad, 20)}. Narrow members${kind === 'silk' ? ' or give them flags with equipment_set' : ''}.`);
+      const entry: ScoreCue = { set: index, start, end, kind, performers: people.map(p => p.id) };
+      if (args.angle !== undefined) entry.angle = Number(args.angle);
+      if (kind === 'horn-swing') { entry.toward = String(args.toward ?? 'box'); if (towardFacing(entry.toward) === undefined) throw new ToolError('toward must be box, side 1, side 2, back or a field angle in degrees.'); }
+      if (kind === 'toss') entry.toss = String(args.toss ?? 'single');
+      if (kind === 'silk') { if (args.color === undefined) throw new ToolError('silk needs color.'); entry.color = hexColor(args.color, 'color'); }
+      if (kind === 'equipment') { const key = String(args.equipment ?? '').trim().toLowerCase(); if (!key) throw new ToolError('equipment needs the new equipment, for example guard-rifle.'); entry.equipment = equipmentKey(key) ?? key; }
+      if (kind === 'note') { if (!args.text) throw new ToolError('note needs text.'); entry.text = String(args.text).slice(0, 80); }
+      if (args.ripple !== undefined) { entry.ripple = Number(args.ripple); entry.order = (args.order as ScoreCue['order']) ?? 'side1-to-side2'; if (!(entry.ripple > 0)) throw new ToolError('ripple must be a positive number of counts.'); }
+      const lastStart = start + (entry.ripple ?? 0) * (people.length - 1);
+      if (entry.ripple && end + (entry.ripple ?? 0) * (people.length - 1) > move.counts + 1e-9) throw new ToolError(`With ripple ${entry.ripple} over ${people.length} performers the last one starts at count ${round2(lastStart)} and ends after the move's ${move.counts} counts. Shorten the cue, the ripple or the group.`);
+      edit(s, `Cue ${kind} for ${people.length} in the move into Set ${index + 1}`, draft => { draft.sets[index].notes = notesWith(draft, index, [...readScore(draft).filter(c => c.set === index), entry]); });
+      return { summary: `${cueText(entry)} for ${people.length} performer(s) (${labelRanges(s.project, entry.performers)}), ${when}.`, data: { cue: { ...entry, set: index + 1, performers: labelRanges(s.project, entry.performers) } } };
+    },
+  },
+  {
+    name: 'visual_score', title: 'Visual score (cue sheet)',
+    description: 'The show’s visual cue sheet in time order: every horn, body and equipment cue, silk and equipment change and 3D pose cue, with set, counts, measure and performers. sets narrows it; members lists only cues that touch those performers.',
+    inputSchema: S.obj({ session, sets: { description: 'Destination sets: a number, name, list or "5-12" (default all).' }, members: memberSel }, ['session']),
+    annotations: { readOnlyHint: true },
+    run(args, ctx) {
+      const s = sessionOf(ctx, args), p = s.project, only = args.members === undefined ? undefined : new Set(members(s, args.members).map(x => x.id));
+      const range = typeof args.sets === 'string' && /^\s*\d+\s*-\s*\d+\s*$/.test(args.sets) ? (() => { const [a, b] = String(args.sets).split('-').map(Number); return new Set(Array.from({ length: Math.abs(b - a) + 1 }, (_, k) => Math.min(a, b) + k - 1)); })() : args.sets === undefined || args.sets === 'all' ? undefined : new Set((Array.isArray(args.sets) ? args.sets : [args.sets]).map(v => setIndex(p, v)));
+      const rows: { set: number; start: number; end: number; measure?: string; cue: string; performers: string }[] = [];
+      for (const c of readScore(p)) {
+        if (range && !range.has(c.set)) continue;
+        const ids = only ? c.performers.filter(id => only.has(id)) : c.performers; if (!ids.length) continue;
+        const m = measureOf(p, setStartCount(p, c.set - 1) + c.start);
+        rows.push({ set: c.set + 1, start: c.start, end: c.end, ...(m ? { measure: `m${m.measure}.${m.beat}` } : {}), cue: cueText(c), performers: labelRanges(p, ids) });
+      }
+      for (const c of p.choreography ?? []) {
+        const i = p.sets.findIndex(x => x.id === c.toSetId); if (range && !range.has(i)) continue;
+        const ids = only ? c.performerIds.filter(id => only.has(id)) : c.performerIds; if (!ids.length) continue;
+        const m = measureOf(p, setStartCount(p, i - 1) + c.start);
+        rows.push({ set: i + 1, start: c.start, end: c.end, ...(m ? { measure: `m${m.measure}.${m.beat}` } : {}), cue: `${c.start}–${c.end} ${c.preset} (3D)`, performers: labelRanges(p, ids) });
+      }
+      rows.sort((a, b) => a.set - b.set || a.start - b.start);
+      return { summary: rows.length ? rows.slice(0, 80).map(r => `Set ${r.set}${r.measure ? ` ${r.measure}` : ''}: ${r.cue} · ${r.performers}`).join('\n') + (rows.length > 80 ? `\n… ${rows.length - 80} more` : '') : 'No visual cues yet.', data: { cues: rows } };
     },
   },
   {
     name: 'equipment_set', title: 'Equipment and colours',
     description: `Sets what performers carry and wear: equipment (${[...Object.keys(instrumentCatalog), ...Object.keys(guardCatalog)].join(', ')}, aliases such as rifle, sabre, quads, sousaphone, or none), flagColor and costumeColor (hex "#rrggbb" or a colour name). Give section instead of members to set a section's default equipment. Flag cues (visual_cue flag-up) need flag carriers.`,
-    inputSchema: S.obj({ session, members: memberSel, section: S.str('Section name or ID.'), equipment: S.str(), flagColor: S.str(), costumeColor: S.str() }, ['session']),
+    inputSchema: S.obj({ session, members: memberSel, section: S.str('Section name or ID.'), equipment: S.str(), flagColor: S.str(), costumeColor: S.str(), set: { ...setRef, description: 'Change equipment or flag colour from this set on (a silk or equipment change at the start of the move into it), instead of for the whole show.' }, at: S.num('Count within the move into set where the change happens (default 0).') }, ['session']),
     run(args, ctx) {
       const s = sessionOf(ctx, args);
       const key = args.equipment === undefined ? undefined : String(args.equipment).trim().toLowerCase();
       const resolved = key === undefined ? undefined : key === 'none' ? 'none' : equipmentKey(key) ?? key;
       if (resolved !== undefined && !/^[a-z0-9][a-z0-9-]{0,39}$/.test(resolved)) throw new ToolError('equipment must be a catalogue name such as flag, guard-rifle, trumpet, or a short lowercase identifier.');
       const custom = resolved !== undefined && resolved !== 'none' && !equipmentKey(resolved);
+      const from = args.set === undefined ? 0 : setIndex(s.project, args.set);
+      if (from > 0) {
+        // A change from a set on: silk and equipment cues in the visual score, applied in renders and dot sheets from then on.
+        if (args.costumeColor !== undefined) throw new ToolError('Costume colour is show-wide; leave out set to change it.');
+        if (resolved === undefined && args.flagColor === undefined) throw new ToolError('Give equipment or flagColor to change from that set.');
+        const people = args.section !== undefined ? members(s, String(args.section)) : members(s, args.members ?? 'all');
+        const at = Number(args.at ?? 0), counts = s.project.moves[from - 1].counts;
+        if (!(at >= 0 && at <= counts)) throw new ToolError(`at must be within the move (0–${counts}).`);
+        const cues: ScoreCue[] = [];
+        if (resolved !== undefined) cues.push({ set: from, start: at, end: at, kind: 'equipment', equipment: resolved, performers: people.map(p => p.id) });
+        if (args.flagColor !== undefined) {
+          const carriers = people.filter(p => !unsuited(s.project, 'silk', [p]).length || /flag/.test(resolved ?? ''));
+          if (!carriers.length) throw new ToolError('None of these performers carries a flag; give them flags first (equipment: "flag").');
+          cues.push({ set: from, start: at, end: at, kind: 'silk', color: hexColor(args.flagColor, 'flagColor'), performers: carriers.map(p => p.id) });
+        }
+        edit(s, `Equipment change for ${people.length} from Set ${from + 1}`, draft => { draft.sets[from].notes = notesWith(draft, from, [...readScore(draft).filter(c => c.set === from), ...cues]); });
+        return { summary: `From count ${at} of the move into Set ${from + 1}: ${cues.map(c => cueText(c)).join('; ')} for ${people.length} performer(s). Renders, dot sheets and visual_score show it from then on; the app's 3D view keeps the show-wide colours.` };
+      }
       if (args.section !== undefined) {
         const t = String(args.section).trim().toLowerCase(), sec = s.project.sections.find(x => x.id.toLowerCase() === t || x.name.toLowerCase() === t);
         if (!sec) throw new ToolError(`No section “${String(args.section)}”. Sections: ${s.project.sections.map(x => x.name).join(', ')}.`);
@@ -371,21 +441,23 @@ export const visualTools: Tool<Context>[] = [
       const precision = String(args.precision ?? 'quarter') as CoordinatePrecision, format = String(args.format ?? 'markdown');
       const section = new Map(p.sections.map(x => [x.id, x.name]));
       const facts = Array.from({ length: last - first + 1 }, (_, k) => { const i = first + k, m = measureOf(p, setStartCount(p, i)); return { i, set: i + 1, name: p.sets[i].name, measure: m?.measure, beat: m?.beat, mark: m?.mark, counts: i ? p.moves[i - 1].counts : undefined }; });
+      const score = readScore(p), core = p.choreography ?? [];
+      const cueList = (i: number, id: string) => [...cuesFor(p, i, id, score), ...core.filter(c => c.toSetId === p.sets[i].id && c.performerIds.includes(id)).map(c => `${c.start}–${c.end} ${c.preset}`)].join('; ');
       const rows = people.flatMap(person => facts.map(f => {
         const at = p.sets[f.i].positions[person.id], text = coordinateDescription(at, p.field, { coordinatePrecision: precision }), cut = text.indexOf('; ');
         const facing = facingAt(p.sets[f.i].facings, person.id);
-        return { label: person.label, name: person.name, section: section.get(person.sectionId) ?? '', set: f.set, setName: f.name, measure: f.measure, beat: f.beat, rehearsal: f.mark || undefined, counts: f.counts, sideToSide: cut < 0 ? text : text.slice(0, cut), frontToBack: cut < 0 ? '' : text.slice(cut + 2), x: Math.round(at.x * 1000) / 1000, y: Math.round(at.y * 1000) / 1000, facing: facing === undefined ? undefined : facingWords(facing) };
+        return { label: person.label, name: person.name, section: section.get(person.sectionId) ?? '', set: f.set, setName: f.name, measure: f.measure, beat: f.beat, rehearsal: f.mark || undefined, counts: f.counts, sideToSide: cut < 0 ? text : text.slice(0, cut), frontToBack: cut < 0 ? '' : text.slice(cut + 2), x: Math.round(at.x * 1000) / 1000, y: Math.round(at.y * 1000) / 1000, facing: facing === undefined ? undefined : facingWords(facing), visual: cueList(f.i, person.id) || undefined };
       }));
       let text: string;
       if (format === 'csv') {
-        const keys = ['label', 'name', 'section', 'set', 'setName', 'measure', 'beat', 'rehearsal', 'counts', 'sideToSide', 'frontToBack', 'x', 'y', 'facing'] as const;
+        const keys = ['label', 'name', 'section', 'set', 'setName', 'measure', 'beat', 'rehearsal', 'counts', 'sideToSide', 'frontToBack', 'x', 'y', 'facing', 'visual'] as const;
         text = [keys.join(','), ...rows.map(r => keys.map(k => csvCell(r[k])).join(','))].join('\n') + '\n';
       } else if (format === 'json') text = JSON.stringify(rows, null, 1);
       else {
         const out = [`# ${p.title || 'Production'}: coordinate sheets`, '', '8-to-5 steps (1 step = 0.625 yd). Side 1 is on the left facing the field from the stands; inside means toward the 50.', ''];
         for (const person of people) {
-          out.push(`## ${person.label}${person.name ? ` · ${person.name}` : ''} · ${section.get(person.sectionId) ?? ''}`, '', '| Set | Measure | Counts | Side to side | Front to back | Facing |', '| --- | --- | --- | --- | --- | --- |');
-          for (const r of rows) if (r.label === person.label) out.push(`| ${r.set}${r.setName && r.setName !== String(r.set) ? ` ${r.setName}` : ''} | ${r.measure === undefined ? '' : `${r.measure}${r.beat && r.beat !== 1 ? `.${r.beat}` : ''}${r.rehearsal ? ` (${r.rehearsal})` : ''}`} | ${r.counts ?? '–'} | ${r.sideToSide} | ${r.frontToBack} | ${r.facing ?? ''} |`);
+          out.push(`## ${person.label}${person.name ? ` · ${person.name}` : ''} · ${section.get(person.sectionId) ?? ''}`, '', '| Set | Measure | Counts | Side to side | Front to back | Facing | Visual (counts in the move) |', '| --- | --- | --- | --- | --- | --- | --- |');
+          for (const r of rows) if (r.label === person.label) out.push(`| ${r.set}${r.setName && r.setName !== String(r.set) ? ` ${r.setName}` : ''} | ${r.measure === undefined ? '' : `${r.measure}${r.beat && r.beat !== 1 ? `.${r.beat}` : ''}${r.rehearsal ? ` (${r.rehearsal})` : ''}`} | ${r.counts ?? '–'} | ${r.sideToSide} | ${r.frontToBack} | ${r.facing ?? ''} | ${r.visual ?? ''} |`);
           out.push('');
         }
         text = out.join('\n');

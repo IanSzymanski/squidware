@@ -41,6 +41,8 @@ export class Session {
   fixed = new Set<string>();
   /** The staging block cast_create stands everyone in; position filters on it would split arbitrarily. */
   staging?: Record<string, Point>;
+  /** The drill_lint profile every stride check judges by, move by move at that move's tempo (rules_set profile). */
+  strideProfile?: string;
   findings = new Map<string, FindingRecord>();
   suggestions = new Map<string, Suggestion>();
   audio?: { path: string; name: string; size: number };
