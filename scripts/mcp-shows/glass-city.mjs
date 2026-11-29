@@ -136,11 +136,11 @@ await show('glass-city', async call => {
         ww({ type: 'arc', center: P(50, 44), radius: 14, startAngle: 215, endAngle: 325 }, { name: 'Woodwind arc' }),
         brass({ type: 'arc', center: P(50, 73), radius: 56, startAngle: 248, endAngle: 292, ranks: 2, rankInterval: '2.6 steps' }, { name: 'Brass bowl' }),
         ...drums(50, 13),
-        guard(line(P(20, 40), P(28, 44), { mirror: true }), { name: 'Reflection' }),
+        guard(line(P(30, 42), P(37, 44.5), { mirror: true }), { name: 'Reflection' }),
       ]);
       await face(9, 'all', { face: 'box' });
       await call('equipment_set', { session, members: 'Color guard', flagColor: 'silver', set: 9, at: 8 });
-      await notes(9, 'Reflection m5 (66), silver silks for the second movement, the brass set deep and the battery tacet behind them: the woodwinds feature in an arc cupped toward the audience, flute and clarinet soloists at its centre; the brass hold a long quiet bowl behind it; the guard slip out along the front to the corners.');
+      await notes(9, 'Reflection m5 (66), silver silks for the second movement, the brass set deep and the battery tacet behind them: the woodwinds feature in an arc cupped toward the audience, flute and clarinet soloists at its centre; the brass hold a long quiet bowl behind it; the guard stand in two short lines in front of the bowl either side of the soloists, the reflection on the water.');
     }],
     [10, async () => {
       await add({ counts: 32, name: 'Ripple' });
@@ -227,11 +227,11 @@ await show('glass-city', async call => {
         ww(line(P(28, 34), P(72, 34)), { name: 'Front' }),
         brass({ type: 'union', mirror: true, counts: [3, 4, 4, 4], parts: [line(P(33, 29.5), P(33, 26.5)), line(P(38, 29.5), P(38, 25)), line(P(43, 29.5), P(43, 23.5)), line(P(47.5, 29.5), P(47.5, 22))] }, { name: 'Skyline' }),
         ...drums(44.5, 19.5, 4),
-        guard(line(P(20, 36), P(26, 39), { mirror: true }), { name: 'Lights' }),
+        guard(line(P(27, 39.5), P(34, 41.5), { mirror: true }), { name: 'Lights' }),
       ]);
       await face(17, 'all', { toward: 'box' });
       await cue(17, 'winds', 'horns-up', { start: 12, end: 16, angle: 30 });
-      await notes(17, 'Final (192): the skyline returns at night, its towers rising toward the 50; the woodwinds a company front of lights in front of it.');
+      await notes(17, 'Final (192): the skyline returns at night, its towers rising toward the 50; the woodwinds a company front of lights in front of it and the guard in front of them on both sides.');
     }],
     [18, async () => {
       await add({ counts: 16, name: 'Lights out' });
