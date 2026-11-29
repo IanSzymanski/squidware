@@ -432,6 +432,10 @@ describe('round 3: one stride model, staging lint and the visual score', () => {
     // The trumpets are one arc at the front of the ring, not split between front and back.
     expect(Math.max(...t.map(q => q.y)) - Math.min(...t.map(q => q.y))).toBeLessThan(6);
     expect(Math.min(...t.map(q => q.y))).toBeGreaterThan(20 + 4 + 2);
+    // Bass drums take their dots in voice order along their line, whatever the assignment.
+    await call('form_place', { session, set: 2, placements: [{ members: 'Bass drums', shape: { type: 'arc', center: '50, back hash', radius: 6, startAngle: 60, endAngle: 120 }, assign: 'min-travel' }] });
+    const bass = sessionProject(session).performers.filter(x => x.label.startsWith('BD')).sort((x, y) => Number(x.label.slice(2)) - Number(y.label.slice(2))).map(x => sessionProject(session).sets[1].positions[x.id].x);
+    expect(bass.every((x, k) => k === 0 || x > bass[k - 1])).toBe(true);
     for (let k = 0; k < 6; k++) { await call('set_add', { session, counts: 16 }); await call('dots_shift', { session, set: k + 3, members: 'Bass drums', side2: k % 2 ? 1 : -1 }); }
     const l = await call('drill_lint', { session, profile: 'dci-world-class' });
     expect(l.warnings.some((w: Out) => w.rule === 'section-static' && /Bass drums/.test(w.rationale) && /same shape in the same place/.test(w.rationale))).toBe(true);

@@ -174,7 +174,7 @@ export const analysisTools: Tool<Context>[] = [
   },
   {
     name: 'repair_suggest', title: 'Suggest repairs',
-    description: 'Proposes concrete, validated fixes for the findings in the move into a set. Strategies: stagger (hold-then-go or arrive-early for one performer of a pair), detour (bow one path ±1–3 yd), swap (exchange two same-section destinations), reassign (joint minimum-travel re-assignment of the cluster around the finding, same destination dots), clear-lane (stagger or bow a nearby third performer), wave (staggered departures for the whole group along its direction of travel, for systemic compression), regroup (a whole crossing form or section leaves late or arrives early, so two groups pass at different times), section-reassign (joint minimum-travel re-assignment of a whole section to its own dots), extend (add counts to the move: changes the show’s timing), combined (greedy sequence of the best fixes). Every suggestion is validated: it must lower the findings and add no step-size or close-pass lint warning to the move. Each suggestion lists the findings before and after and a diff; apply one with repair_apply.',
+    description: 'Proposes concrete, validated fixes for the findings in the move into a set. Strategies: stagger (hold-then-go or arrive-early for one performer of a pair), detour (bow one path ±1–3 yd), swap (exchange two same-section destinations), reassign (joint minimum-travel re-assignment of the cluster around the finding, same destination dots), clear-lane (stagger or bow a nearby third performer), wave (staggered departures for the whole group along its direction of travel, for systemic compression), regroup (a whole crossing form or section leaves late or arrives early, so two groups pass at different times), section-reassign (joint minimum-travel re-assignment of a whole section to its own dots), extend (add counts to the move: changes the show’s timing), combined (greedy sequence of the best fixes). Every suggestion is validated: it must lower the findings and may not add or worsen a step-size or close-pass lint warning in the move. Each suggestion lists the findings before and after and a diff; apply one with repair_apply.',
     inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to repair.' }, strategies: S.arr(S.enum(['stagger', 'detour', 'swap', 'reassign', 'clear-lane', 'wave', 'regroup', 'section-reassign', 'extend', 'combined'])), maxSuggestions: S.int('Default 8.') }, ['session', 'set']),
     async run(args, ctx) {
       const s = sessionOf(ctx, args), base = s.project, index = setIndex(base, args.set);
@@ -277,11 +277,17 @@ export const analysisTools: Tool<Context>[] = [
       const out: { id: string; strategy: string; description: string; findingsBefore: number; findingsAfter: number; dangerBefore: number; dangerAfter: number; remaining: unknown[]; diff: string }[] = [];
       s.suggestions.clear();
       // A repair is offered only if it lowers the findings and adds no step-size or close-pass lint warning to the move.
-      const lintBefore = moveLintWarnings(s, base, index).length;
+      // Lint weight: performers over the step limit, plus close-pass pairs and how close the worst one is.
+      const lintWeight = (project: Project) => moveLintWarnings(s, project, index).reduce((a, w) => {
+        if (w.rule !== 'close-pass') return a + w.performers.length;
+        const pairs = (w.data?.pairs as { yards: number }[] | undefined) ?? [];
+        return a + pairs.length + 4 * (1 - Math.min(1, ...pairs.map(x => x.yards)));
+      }, 0);
+      const lintBefore = lintWeight(base);
       const offer = async (c: Candidate) => {
         const full = await analyzeMove(c.project, index, undefined, undefined, s);
         if (full.error || score(full.issues) >= score(before.issues)) return;
-        if (moveLintWarnings(s, c.project, index).length > lintBefore) return;
+        if (lintWeight(c.project) > lintBefore + 1e-9) return;
         const id = `R${index}.${out.length + 1}`;
         const d = diffProjects(base, c.project);
         s.suggestions.set(id, { id, label: c.description, project: c.project, moveIndex: mi, summary: {} });

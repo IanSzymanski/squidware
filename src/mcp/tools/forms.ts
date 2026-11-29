@@ -51,6 +51,7 @@ const placementSchema = S.obj({
   rankSections: S.arr(S.arr(S.str()), 'section-ranks: the sections of each rank, front rank first, e.g. [["Sopranos","Mellophones"],["Baritones","Euphoniums","Tubas"]]. Rank sizes follow the sections.'),
   order: S.enum(['center-out', 'outside-in', 'runs', 'side1-to-side2'], 'section-ranks (default center-out) and section-runs: center-out puts the first section in the middle and the next ones symmetrically outward (on rings, from the front centre around both ways); outside-in starts at both ends; runs keeps contiguous runs ordered as listed (on shapes symmetric about the 50, the same runs on both halves). section-columns: side1-to-side2 bands straight across even on a symmetric shape.'),
   pins: { type: 'object', additionalProperties: { type: ['integer', 'object', 'string'] }, description: 'Pin performers: {"S1": 12} (slot number along the shape, 1-based) or {"S1": point} (nearest slot).' },
+  voiceOrder: { type: ['boolean', 'array'], items: { type: 'string' }, description: 'Sections whose members take their dots in label order along the line they form (default: bass drum sections, so BD1 to BD5 run Side 1 to Side 2, or back to front); false turns it off.' },
   name: S.str('Live formation name.'), live: S.bool('Store as live formation(s) (default true).'),
   fit: { type: ['boolean', 'string', 'number'], description: 'Slide the shape toward where the group stands now, only as far as needed, so nobody steps larger than the limit: true (each member’s analysis stride rule), "6 to 5" or 6 (steps per 5 yards). Mirrored shapes slide front to back only. The report says how far it moved.' },
 }, ['members', 'shape']);
@@ -59,10 +60,34 @@ interface Planned { name: string; people: Performer[]; points: Point[]; slotOf: 
 
 function fromPositions(project: Project, index: number): Record<string, Point> { return project.sets[Math.max(0, index - 1)].positions; }
 
-interface AssignOptions { sectionOrder?: string[]; pins?: Record<string, unknown>; rankSections?: string[][]; order?: string }
+interface AssignOptions { sectionOrder?: string[]; pins?: Record<string, unknown>; rankSections?: string[][]; order?: string; voiceOrder?: boolean | string[] }
 const sectionIdOf = (project: Project, name: string, label: string) => project.sections.find(s => s.name.toLowerCase() === name.toLowerCase() || s.id === name)?.id ?? (() => { throw new ToolError(`${label}: unknown section ${name}. Sections: ${project.sections.map(s => s.name).join(', ')}.`); })();
 
+/** Bass drums (and any listed sections) take their own dots in label order along the line they form, so split parts run in voice order. */
+function voiceOrdered(project: Project, people: Performer[], points: Point[], result: number[], o: AssignOptions, pinned: Set<number>): number[] {
+  if (o.voiceOrder === false) return result;
+  const listed = Array.isArray(o.voiceOrder) ? o.voiceOrder.map(name => sectionIdOf(project, name, 'voiceOrder')) : project.sections.filter(sec => /bass drum|basses/i.test(sec.name)).map(sec => sec.id);
+  const out = [...result];
+  for (const sec of listed) {
+    const who = people.map((p, i) => ({ p, i })).filter(x => x.p.sectionId === sec && !pinned.has(x.i)); if (who.length < 3) continue;
+    const slots = who.map(x => out[x.i]), c = centroid(slots.map(k => points[k]));
+    let sxx = 0, syy = 0, sxy = 0; for (const k of slots) { const d = { x: points[k].x - c.x, y: points[k].y - c.y }; sxx += d.x * d.x; syy += d.y * d.y; sxy += d.x * d.y; }
+    const a = Math.atan2(2 * sxy, sxx - syy) / 2; let u = { x: Math.cos(a), y: Math.sin(a) };
+    // One canonical direction: Side 1 to Side 2, or back to front for a line running up and down the field.
+    if (u.x < -1e-9 || (Math.abs(u.x) <= 1e-9 && u.y < 0)) u = { x: -u.x, y: -u.y };
+    const along = (k: number) => (points[k].x - c.x) * u.x + (points[k].y - c.y) * u.y;
+    const sortedSlots = [...slots].sort((x, y) => along(x) - along(y)), sortedPeople = [...who].sort((x, y) => naturalCompare(x.p.label, y.p.label));
+    sortedPeople.forEach((x, k) => { out[x.i] = sortedSlots[k]; });
+  }
+  return out;
+}
 function assign(project: Project, index: number, people: Performer[], shape: ShapeResult, strategy: string, o: AssignOptions, labelOf: (sel: string) => Performer[]): number[] {
+  const raw = assignSlots(project, index, people, shape, strategy, o, labelOf);
+  if (strategy === 'keep-order' || strategy === 'by-label' || strategy === 'reverse-label') return raw;
+  const pinnedPeople = new Set(Object.keys(o.pins ?? {}).flatMap(sel => labelOf(sel).map(p => people.findIndex(x => x.id === p.id)).filter(i => i >= 0)));
+  return voiceOrdered(project, people, shape.points, raw, o, pinnedPeople);
+}
+function assignSlots(project: Project, index: number, people: Performer[], shape: ShapeResult, strategy: string, o: AssignOptions, labelOf: (sel: string) => Performer[]): number[] {
   const points = shape.points, closed = shape.closed, mirrored = !!shape.mirrored;
   const start = fromPositions(project, index), n = people.length;
   const pinned = new Map<number, number>();
@@ -215,7 +240,7 @@ export function planPlacements(s: Session, index: number, placements: Record<str
     for (const p of people) { if (used.has(p.id)) throw new ToolError(`${p.label} is in two placements of the same call.`); used.add(p.id); }
     let spec = pl.shape as ShapeSpec;
     const strategy = String(pl.assign ?? 'min-travel');
-    const options: AssignOptions = { sectionOrder: pl.sectionOrder as string[] | undefined, pins: pl.pins as Record<string, unknown> | undefined, rankSections: pl.rankSections as string[][] | undefined, order: pl.order as string | undefined };
+    const options: AssignOptions = { sectionOrder: pl.sectionOrder as string[] | undefined, pins: pl.pins as Record<string, unknown> | undefined, rankSections: pl.rankSections as string[][] | undefined, order: pl.order as string | undefined, voiceOrder: pl.voiceOrder as boolean | string[] | undefined };
     if (strategy === 'section-ranks') {
       const ranks = options.rankSections;
       if (!ranks?.length) throw new ToolError(`placements[${n}]: section-ranks needs rankSections, e.g. [["Sopranos","Mellophones"],["Baritones","Tubas"]] (front rank first).`);
