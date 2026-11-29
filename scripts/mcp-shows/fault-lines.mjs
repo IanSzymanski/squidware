@@ -6,6 +6,8 @@
 import { cleanUp, show, steps } from './common.mjs';
 
 const RANKS = [['Mellophones', 'Sopranos'], ['Tubas', 'Euphoniums', 'Baritones', 'Trombones']];
+// From the strike-slip on, the euphoniums stand inside the tubas: the back rank keeps that order so nobody cuts across.
+const RANKS_END = [RANKS[0], ['Euphoniums', 'Tubas', 'Baritones', 'Trombones']];
 const DRUMS = ['Snares', 'Tenors', 'Bass drums', 'Cymbals'];
 const P = (x, y) => ({ x, y });
 const line = (from, to, extra = {}) => ({ type: 'line', from, to, ...extra });
@@ -226,8 +228,8 @@ await show('fault-lines', async call => {
     }],
     [16, async () => {
       await add({ arriveAt: { mark: 'Faultline' }, name: 'Slip' });
-      await transform(16, RANKS[0], 'translate', { side2: 4 });
-      await transform(16, RANKS[1], 'translate', { side1: 4 });
+      await transform(16, RANKS[0], 'translate', { side2: 5 });
+      await transform(16, RANKS[1], 'translate', { side1: 5 });
       await transform(16, 'battery', 'translate', { side1: 7, forward: 3 });
       await place(16, [rifles(line(P(5, 32), P(9, 42), { mirror: true }), { name: 'Rifles' }), sabres(line(P(42, 2.5), P(58, 2.5)), { name: 'Mantle' })]);
       await transform(16, 'Guard · flags', 'expand', { pivot: P(50, 27), factor: 1.06 });
@@ -238,7 +240,7 @@ await show('fault-lines', async call => {
     [17, async () => {
       await add({ arriveAt: { mark: 'Convergence' }, name: 'Fault' });
       await place(17, [
-        brass({ type: 'curve', points: [P(22, 33), P(34, 30), P(43, 35), P(50, 31), P(57, 35), P(66, 30), P(78, 33)], ranks: 2, rankInterval: '2.6 steps' }, { name: 'Fault', fit: true, assign: 'min-travel' }),
+        brass({ type: 'curve', points: [P(22, 33), P(34, 30), P(43, 35), P(50, 31), P(57, 35), P(66, 30), P(78, 33)], ranks: 2, rankInterval: '2.6 steps' }, { name: 'Fault', rankSections: RANKS_END }),
         drumBlock(44, 21),
         rifles(line(P(4, 34), P(8, 44), { mirror: true }), { name: 'Rifles' }),
         sabres(line(P(58, 3), P(70, 9)), { name: 'Fault tail' }),
@@ -249,7 +251,7 @@ await show('fault-lines', async call => {
     [18, async () => {
       await add({ counts: 16, name: 'Collision' });
       await place(18, [
-        brass({ type: 'arc', from: P(23, 31), to: P(77, 31), bulge: '7 steps', toward: 'front', ranks: 2, rankInterval: '2.6 steps' }, { name: 'Collision' }),
+        brass({ type: 'arc', from: P(23, 31), to: P(77, 31), bulge: '7 steps', toward: 'front', ranks: 2, rankInterval: '2.6 steps' }, { name: 'Collision', rankSections: RANKS_END }),
         drumBlock(50, 22.5),
         rifles(line(P(6, 36), P(9, 45), { mirror: true }), { name: 'Rifles' }),
         sabres(line(P(42, 2.5), P(58, 2.5)), { name: 'Mantle' }),
@@ -261,7 +263,7 @@ await show('fault-lines', async call => {
     [19, async () => {
       await add({ arriveAt: { mark: 'Final' }, name: 'Company front' });
       await place(19, [
-        brass(line(P(21, 37.5), P(79, 37.5), { ranks: 2, rankInterval: '2.6 steps' }), { name: 'Company front' }),
+        brass(line(P(21, 37.5), P(79, 37.5), { ranks: 2, rankInterval: '2.6 steps' }), { name: 'Company front', rankSections: RANKS_END }),
         drumBlock(50, 28),
         rifles(line(P(5, 38), P(8, 46), { mirror: true }), { name: 'Rifles' }),
         flags({ type: 'union', mirror: true, counts: [6, 6], parts: [line(P(26, 44), P(44, 44)), { type: 'arc', center: P(50, 27), radiusX: 31, radiusY: 18, startAngle: 210, endAngle: 260 }] }, { name: 'Last crust' }),
