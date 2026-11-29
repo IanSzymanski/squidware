@@ -281,6 +281,6 @@ await show('fault-lines', async call => {
       await notes(20, 'Release: two steps to the audience, arrive two counts early and hold; flags up.');
     }],
   ]);
-  if (complete) await cleanUp(call, session);
+  if (complete) await cleanUp(call, session, 6);
   return { session, review: { sets: [1, 2, 4, 8, 10, 14, 16, 17, 18, 19], moves: [9, 16], gifs: [15] } };
 }, { profile: 'dci-world-class', features: [{ sets: [10, 11], members: 'S1' }] });
