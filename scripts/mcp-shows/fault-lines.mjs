@@ -56,7 +56,7 @@ await show('fault-lines', async call => {
     [1, async () => {
       await place(1, [
         brass({ type: 'scatter', region: { type: 'polygon', points: halfEllipse(P(50, 27), 17.5, 7.5, 1) }, spacing: '2.6 steps', seed: 'pangaea', mirror: true }, { name: 'Pangaea' }),
-        drumBlock(50, 17),
+        drumBlock(50, 15.5),
         flags({ type: 'ellipse', center: P(50, 27), radiusX: 28, radiusY: 15.5, startAngle: 90 }, { name: 'Crust' }),
         rifles(line(P(10, 38), P(16, 46), { mirror: true }), { name: 'Plates' }),
         sabres(line(P(42, 5), P(58, 5)), { name: 'Mantle' }),
@@ -95,6 +95,7 @@ await show('fault-lines', async call => {
       ]);
       await transform(4, 'Guard · flags', 'rotate', { degrees: 6, pivot: P(50, 27) });
       await call('move_schedule', { session, set: 4, members: 'Cymbals', pattern: 'late', counts: 4 });
+      await call('move_schedule', { session, set: 4, members: 'Trombones', pattern: 'late', counts: 2 });
       await notes(4, 'm9: two plates, high brass along the front of each; the battery stays in the rift between them; the sabres crack a fissure into the back Side 1 corner.');
     }],
     [5, async () => {
@@ -242,7 +243,7 @@ await show('fault-lines', async call => {
         rifles(line(P(4, 34), P(8, 44), { mirror: true }), { name: 'Rifles' }),
         sabres(line(P(58, 3), P(70, 9)), { name: 'Fault tail' }),
       ]);
-      await call('move_schedule', { session, set: 17, members: 'Tubas', pattern: 'late', counts: 2 });
+      await call('move_schedule', { session, set: 17, members: 'Euphoniums', pattern: 'early', counts: 2 });
       await call('move_schedule', { session, set: 17, members: 'battery', pattern: 'late', counts: 2 });
       await notes(17, 'Convergence (184): the whole corps lies along one jagged fault across the field, two ranks deep.');
     }],
