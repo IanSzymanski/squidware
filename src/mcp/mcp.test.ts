@@ -238,6 +238,48 @@ describe('analysis, repair, lint and queries', () => {
   });
 });
 
+describe('visual production', () => {
+  it('sets facings with inferred marching directions, cues, equipment, props and dot sheets', async () => {
+    const { session } = await call('project_create', { title: 'Visual', preset: 'high-school-band-72' });
+    await call('set_add', { session, counts: 16 });
+    await call('form_place', { session, set: 2, placements: [{ members: 'winds', shape: { type: 'line', from: 'S1 on the 30, 4 behind FH', to: 'S2 on the 30, 4 behind FH' } }] });
+    const box = await call('facings_set', { session, set: 1, through: 2, members: 'winds', face: 'box' });
+    expect(box.sets[0].facings.every((f: Out) => f.facing === 'front')).toBe(true);
+    let p = sessionProject(session);
+    const tp1 = p.performers.find(x => x.label === 'TP1')!.id;
+    expect(p.sets[0].facings![tp1]).toBeGreaterThanOrEqual(0);
+    expect(p.moves[0].marchingDirections?.[tp1]).toBeDefined();
+    await call('facings_set', { session, set: 2, members: 'Snares', toward: { x: 50, y: 0 } });
+    p = sessionProject(session);
+    const sd = p.performers.find(x => x.label === 'SD1')!.id, at = p.sets[1].positions[sd];
+    expect(Math.abs(p.sets[1].facings![sd] - (Math.atan2(50 - at.x, 0 - at.y) * 180 / Math.PI + 360) % 360)).toBeLessThan(.02);
+    expect((await fails('visual_cue', { session, set: 2, members: 'brass', cue: 'flag-up', start: 4, end: 12 })).message).toMatch(/carry no flag/);
+    await call('equipment_set', { session, members: 'guard', equipment: 'flag', flagColor: 'gold' });
+    const cue = await call('visual_cue', { session, set: 2, members: 'guard', cue: 'flag-up', start: 4, end: 12 });
+    expect(cue.cue.preset).toBe('flag-up');
+    expect((await fails('visual_cue', { session, set: 2, members: 'G1', cue: 'flag-up', start: 8, end: 14 })).message).toMatch(/overlap/);
+    await call('props_add', { session, name: 'Riser', at: '50, 8 behind FH', width: '4 yd', depth: '2 yd', height: '1 yd', firstSet: 2 });
+    await call('props_place', { session, prop: 'Riser', set: 2, at: '50, 4 behind FH', travelStart: 4, travelEnd: 12 });
+    await call('set_add', { session, counts: 8 });
+    p = sessionProject(session);
+    expect(p.sets[0].staging!['prop-riser'].visible).toBe(false);
+    expect(p.sets[2].staging!['prop-riser']).toMatchObject({ x: p.sets[1].staging!['prop-riser'].x, visible: true });
+    expect(p.sets[2].facings![tp1]).toBe(p.sets[1].facings![tp1]);
+    const sheets = await call('dot_sheets', { session, members: 'TP1', format: 'json' });
+    expect(sheets.rows).toHaveLength(3);
+    expect(sheets.rows[1].sideToSide).toMatch(/^(Side [12]: .*(yard|goal) line|On the 50)/);
+    expect(sheets.rows[1].frontToBack).toMatch(/front hash/);
+    const csv = path.join(tmp, 'dots.csv');
+    await call('dot_sheets', { session, format: 'csv', path: csv });
+    expect(fs.readFileSync(csv, 'utf8').split('\n')[0]).toBe('label,name,section,set,setName,measure,beat,rehearsal,counts,sideToSide,frontToBack,x,y,facing');
+    const saved = path.join(tmp, 'visual.squid');
+    await call('project_save', { session, path: saved });
+    const back = parseProject(fs.readFileSync(saved, 'utf8'));
+    expect(back.choreography).toHaveLength(1);
+    expect(back.stagingObjects).toHaveLength(1);
+  });
+});
+
 describe('render, patch, diff and audio', () => {
   it('renders deterministic PNGs', async () => {
     const s = await call('project_open', { path: 'examples/tether-space-show.squid' });

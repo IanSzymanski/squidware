@@ -2,7 +2,7 @@
 export const INSTRUCTIONS = `Squidware MCP: author marching drill with the app's own codec, geometry and analysis.
 Coordinates: yards, x from the Side 1 goal line (0) to Side 2 (100); y from the back sideline (0) toward the audience (53.33 on a football field). Points may also be drill text: "S1 4 outside 40, 8 behind FH", "50, front hash", "S2 2 in 35, on BH". Steps are 8-to-5 (0.625 yd); lengths accept "2 steps" or yards.
 Angles: 0° toward Side 2, 90° toward the front sideline. Sets are numbered from 1 (the opening picture). "all" means everyone except a fixed front ensemble; "everyone" includes them.
-Loop per set: set_add (counts or arriveAt a measure/mark) → form_place / move_transform / group_motion / move_schedule → render_set (image) and analysis_run → repair_suggest/repair_apply → drill_lint at milestones → project_save. Read squidware://guide for the full workflow and design checklist.`;
+Loop per set: set_add (counts or arriveAt a measure/mark) → form_place / move_transform / group_motion / move_schedule → render_set (image) and analysis_run → repair_suggest/repair_apply → drill_lint at milestones → project_save. The visual layer: facings_set (horns to the box, toward a soloist, along travel; sets marching directions), visual_cue (flags up, second, plié), equipment_set (flags, rifles, sabres, colours), props_add/props_place, and dot_sheets for performer coordinate sheets. Read squidware://guide for the full workflow and design checklist.`;
 
 export const GUIDE = `# Writing drill with Squidware MCP
 
@@ -20,7 +20,9 @@ export const GUIDE = `# Writing drill with Squidware MCP
 4. Time it: move_schedule (late, early, ripple, cascade, canon, stabs, window, hold); path_curve to bend travel.
 5. Look at it: render_set (image, incoming paths and ghost dots), render_move (png-strip or gif), render_contact_sheet for the whole show.
 6. Check it: form_place already reports the move's largest steps and close calls. analysis_run gives the app's findings as data; analysis_explain details one; repair_suggest proposes validated fixes; repair_apply applies one. drill_lint checks performability and style against a profile (dci-world-class, high-school, indoor, college-band).
-7. history_undo / project_diff / project_patch for review and exact edits; project_save writes the .squid file.
+7. Write the visual layer: facings_set (face: front/box/side 1, toward a point or performers, away, or travel: incoming/outgoing). Facings held through a move set its marching directions, so backward and slide strides are judged correctly. equipment_set gives the guard flags, rifles or sabres and colours; visual_cue adds flags up, second position or plié inside a move; props_add and props_place stage platforms, panels or instruments.
+8. Hand it out: dot_sheets writes per-performer coordinate sheets (markdown, CSV or JSON); render_contact_sheet and render_move document the show.
+9. history_undo / project_diff / project_patch for review and exact edits; project_save writes the .squid file.
 
 ## Design checklist (what experienced designers look for)
 - Phrase the drill: land sets on phrase starts, hits and rehearsal marks; let ballads breathe with longer moves, and give fast passages achievable steps.

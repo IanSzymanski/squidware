@@ -21,6 +21,8 @@ export interface ChartOptions {
   forms?: { points: Point[]; closed: boolean; name: string }[];
   markers?: { at: Point; text: string; color?: string }[];
   legend?: boolean; grid?: boolean; dotScale?: number; compact?: boolean;
+  /** Stored facings (0 = front sideline, 90 = Side 2): drawn as a tick from each dot. */
+  facings?: Readonly<Record<string, number>>;
 }
 const GRASS: RGB = [36, 92, 52], GRASS2: RGB = [40, 100, 57], LINE: RGB = [236, 242, 236], INK: RGB = [20, 24, 28], PAPER: RGB = [248, 249, 247];
 
@@ -108,6 +110,8 @@ export function drawChart(project: Project, o: ChartOptions): Canvas {
     c.disc(X(p.x), Y(p.y), dotR + Math.max(.8, dotR * .22), INK, .85);
     c.disc(X(p.x), Y(p.y), dotR, col);
     if (highlight.has(id)) c.ring(X(p.x), Y(p.y), dotR * 1.9, Math.max(1.5, dotR * .35), [255, 236, 64], .95);
+    const f = o.facings?.[id];
+    if (f !== undefined) { const a = f * Math.PI / 180, ux = Math.sin(a), uy = Math.cos(a); c.line(X(p.x) + ux * dotR * .2, Y(p.y) + uy * dotR * .2, X(p.x) + ux * dotR * 2.3, Y(p.y) + uy * dotR * 2.3, Math.max(1.2, dotR * .42), INK, .9); }
   }
   const mode = o.labels ?? 'auto';
   const show = mode === 'none' || compact ? [] : mode === 'all' || (mode === 'auto' && ids.length <= 90) ? ids : ids.filter(id => highlight.has(id));

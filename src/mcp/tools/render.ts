@@ -36,12 +36,12 @@ export function incomingPaths(project: Project, index: number, ids?: Set<string>
   }
   return out;
 }
-export interface SetRenderOptions { width?: number; labels?: ChartOptions['labels']; highlight?: string[]; paths?: 'incoming' | 'outgoing' | 'none'; ghosts?: boolean; forms?: boolean; grid?: boolean; markers?: ChartOptions['markers']; compact?: boolean; legend?: boolean }
+export interface SetRenderOptions { facings?: boolean; width?: number; labels?: ChartOptions['labels']; highlight?: string[]; paths?: 'incoming' | 'outgoing' | 'none'; ghosts?: boolean; forms?: boolean; grid?: boolean; markers?: ChartOptions['markers']; compact?: boolean; legend?: boolean }
 export function setCanvas(project: Project, index: number, o: SetRenderOptions = {}): Canvas {
   const { title, subtitle } = setTitle(project, index);
   const paths = o.paths === 'outgoing' && index < project.sets.length - 1 ? incomingPaths(project, index + 1) : o.paths !== 'none' ? incomingPaths(project, index) : {};
   const ghosts = o.ghosts !== false && index > 0 && o.paths !== 'none' && o.paths !== 'outgoing' ? Object.fromEntries(Object.keys(paths).map(id => [id, project.sets[index - 1].positions[id]])) : undefined;
-  return drawChart(project, { width: o.width, title, subtitle, positions: project.sets[index].positions, labels: o.labels, highlight: o.highlight, paths, ghosts, forms: o.forms === false ? [] : liveFormationOutlines(project, index), grid: o.grid, markers: o.markers, compact: o.compact, legend: o.legend });
+  return drawChart(project, { width: o.width, title, subtitle, positions: project.sets[index].positions, labels: o.labels, highlight: o.highlight, paths, ghosts, forms: o.forms === false ? [] : liveFormationOutlines(project, index), grid: o.grid, markers: o.markers, compact: o.compact, legend: o.legend, facings: o.facings === false ? undefined : project.sets[index].facings });
 }
 export const png = (canvas: Canvas): ImageOut => ({ data: Buffer.from(encodePng(canvas)).toString('base64'), mimeType: 'image/png' });
 export async function renderSetImage(project: Project, index: number, o: SetRenderOptions = {}) { return png(setCanvas(project, index, o)); }
@@ -71,7 +71,7 @@ export const renderTools: Tool<Context>[] = [
       let canvas: Canvas;
       if (args.count !== undefined) {
         const count = Math.max(0, Math.min(totalCounts(p), Number(args.count))), sample = sampleProject(p, count), m = measureOf(p, count);
-        canvas = drawChart(p, { width: Number(args.width ?? 1200), title: `Count ${Math.round(count * 100) / 100}${m ? ` · m${m.measure} beat ${m.beat}` : ''}`, subtitle: sample.setIndex ? `Move into Set ${sample.setIndex + 1}, count ${Math.round(sample.localCount * 100) / 100} of ${p.moves[sample.setIndex - 1].counts}` : 'Opening set', positions: sample.positions, labels: args.labels as never, highlight, grid: !!args.grid });
+        canvas = drawChart(p, { width: Number(args.width ?? 1200), title: `Count ${Math.round(count * 100) / 100}${m ? ` · m${m.measure} beat ${m.beat}` : ''}`, subtitle: sample.setIndex ? `Move into Set ${sample.setIndex + 1}, count ${Math.round(sample.localCount * 100) / 100} of ${p.moves[sample.setIndex - 1].counts}` : 'Opening set', positions: sample.positions, labels: args.labels as never, highlight, grid: !!args.grid, facings: sample.facings });
       } else {
         const index = args.set === undefined ? p.sets.length - 1 : setIndex(p, args.set);
         canvas = setCanvas(p, index, { width: Number(args.width ?? 1200), labels: args.labels as never, highlight, paths: (args.paths as never) ?? 'incoming', forms: args.forms as boolean | undefined, grid: !!args.grid });
@@ -113,7 +113,7 @@ export const renderTools: Tool<Context>[] = [
         const sample = sampleProject(p, start + local), m = measureOf(p, start + local);
         const trails = args.trails ? Object.fromEntries(Object.entries(history).map(([id, pts]) => [id, pts.slice(-6)])) : undefined;
         for (const [id, q] of Object.entries(sample.positions)) (history[id] ??= []).push(q);
-        return drawChart(p, { width, compact: strip, title: `Set ${index + 1} · ct ${Math.round(local * 100) / 100}/${move.counts}${m ? ` · m${m.measure}.${m.beat}` : ''}`, subtitle: k === 0 ? 'start' : k === n - 1 ? 'arrival' : '', positions: sample.positions, labels: strip ? 'none' : 'auto', highlight, trails, legend: !strip });
+        return drawChart(p, { width, compact: strip, title: `Set ${index + 1} · ct ${Math.round(local * 100) / 100}/${move.counts}${m ? ` · m${m.measure}.${m.beat}` : ''}`, subtitle: k === 0 ? 'start' : k === n - 1 ? 'arrival' : '', positions: sample.positions, labels: strip ? 'none' : 'auto', highlight, trails, legend: !strip, facings: sample.facings });
       });
       let bytes: Uint8Array, mime = 'image/png';
       if (strip) bytes = encodePng(contactSheet(frames, Math.min(4, frames.length), 6, [226, 229, 226], `${p.title} · move into Set ${index + 1} (${move.counts} counts)`));

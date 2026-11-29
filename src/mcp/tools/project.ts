@@ -7,6 +7,7 @@ import { PROJECT_LIMITS } from '../../projectValidation';
 import { compileScore, countForScore } from '../../score';
 import { tempoAt } from '../../tempo';
 import { rescaleGroupMotions } from '../../groupMotion';
+import { copyStaging } from '../../staging';
 import { sampleProject } from '../../domain';
 import { S } from '../schema';
 import { ToolError, type Tool } from '../server';
@@ -270,7 +271,7 @@ export const projectTools: Tool<Context>[] = [
       const { project } = edit(s, `Add set after ${after + 1}`, draft => {
         const id = uniqueSetId(draft), positions = structuredClone(draft.sets[source].positions);
         const from = draft.sets[source];
-        const set = { id, name: String(args.name ?? ''), notes: String(args.notes ?? ''), positions, ...(from.liveFormations ? { liveFormations: structuredClone(from.liveFormations) } : {}), ...(from.facings ? { facings: { ...from.facings } } : {}) };
+        const set = { id, name: String(args.name ?? ''), notes: String(args.notes ?? ''), positions, ...(from.liveFormations ? { liveFormations: structuredClone(from.liveFormations) } : {}), ...(from.facings ? { facings: { ...from.facings } } : {}), ...(from.staging ? { staging: copyStaging(from) } : {}) };
         newIndex = after + 1;
         draft.sets.splice(newIndex, 0, set);
         const move = { id: `move-${id}`, fromSetId: draft.sets[after].id, toSetId: id, counts: counts!, tempo: Number(args.tempo ?? draft.moves[after - 1]?.tempo ?? draft.openingTiming.tempo), transition: (args.transition as 'linear' | 'ease') ?? 'linear', paths: {} };
