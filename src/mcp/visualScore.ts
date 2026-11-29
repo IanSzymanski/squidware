@@ -19,7 +19,7 @@ export interface ScoreCue {
   /** Destination set index of the move the cue lives in, and counts within that move (0 = leaving the previous set). */
   set: number; start: number; end: number; kind: ScoreKind; performers: string[];
   angle?: number; toward?: string; toss?: string; color?: string; equipment?: string; text?: string;
-  /** Ripple: each performer starts `ripple` counts after the previous one, in `order`. */
+  /** Ripple: each performer starts `ripple` counts after the previous one, in `order`; start–end spans the whole ripple. */
   ripple?: number; order?: typeof RIPPLE_ORDERS[number];
 }
 
@@ -106,6 +106,8 @@ function weight(start: number, end: number, t: number, transition: number): numb
   const tr = Math.max(.01, Math.min(transition, (end - start) / 2));
   return Math.min(ease((t - start) / tr), ease((end - t) / tr), 1);
 }
+/** How long each performer holds a cue: the whole cue, less the ripple's spread. */
+export const span = (c: ScoreCue) => Math.max(0, c.end - c.start - (c.ripple ?? 0) * Math.max(0, c.performers.length - 1));
 export function rippleOffsets(project: Project, cue: ScoreCue): Map<string, number> {
   const out = new Map<string, number>(); if (!cue.ripple) return out;
   const pos = project.sets[cue.set].positions, ids = [...cue.performers], c = centroid(ids.map(id => pos[id])), axis = project.field.width / 2;
@@ -134,7 +136,7 @@ export function posesAt(project: Project, count: number, facings?: Readonly<Reco
     const start = setStartCount(project, c.set - 1), local = count - start, ripple = rippleOffsets(project, c);
     for (const id of c.performers) {
       const pose = out[id]; if (!pose) continue;
-      const t0 = c.start + (ripple.get(id) ?? 0), t1 = Math.max(t0, c.end + (ripple.get(id) ?? 0));
+      const t0 = c.start + (ripple.get(id) ?? 0), t1 = Math.max(t0, t0 + span(c));
       if (c.kind === 'silk' || c.kind === 'equipment') { if (local >= t0) { if (c.kind === 'silk' && c.color) pose.silk = c.color; if (c.kind === 'equipment' && c.equipment) pose.equipment = c.equipment; } continue; }
       const w = weight(t0, t1, local, 1); if (w <= 0) continue;
       const u = (local - t0) / Math.max(1e-6, t1 - t0);
@@ -161,7 +163,7 @@ export function posesAt(project: Project, count: number, facings?: Readonly<Reco
 
 /** Cues that touch a performer in the move into a set, as dot-sheet text. */
 export function cuesFor(project: Project, index: number, id: string, cues = readScore(project)): string[] {
-  return cues.filter(c => c.set === index && c.performers.includes(id)).map(c => { const off = rippleOffsets(project, c).get(id) ?? 0; return cueText({ ...c, start: c.start + off, end: c.end + off, ripple: undefined }); });
+  return cues.filter(c => c.set === index && c.performers.includes(id)).map(c => { const off = rippleOffsets(project, c).get(id) ?? 0; return cueText({ ...c, start: c.start + off, end: c.start + off + span(c), ripple: undefined }); });
 }
 /** Who a cue suits: horn cues need wind players, equipment cues need guard carriers, silk needs flags. */
 export function unsuited(project: Project, kind: ScoreKind, people: Performer[]): Performer[] {

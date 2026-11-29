@@ -182,8 +182,10 @@ export function lint(s: Session, profile: LintProfile, options: { sets?: number[
     // Front-sideline clearance in front of a front ensemble.
     const pit = p.performers.filter(x => kinds.get(x.id) === 'pit');
     if (pit.length) {
-      const front = marching.filter(x => pos[x.id].y > p.field.height - profile.frontSideline.marchingClearanceYards);
-      if (front.length) out.push({ rule: 'front-sideline', severity: 'warning', set: n, performers: front.map(x => x.label).slice(0, 20), rationale: `${front.length} marching member(s) within ${profile.frontSideline.marchingClearanceYards} yd of the front sideline crowd the front ensemble and block its sightline.` });
+      // Clearance from the front ensemble's back edge: a second row of instruments sits further upstage than the sideline.
+      const edge = Math.min(p.field.height, ...pit.map(x => pos[x.id].y)), deep = edge < p.field.height - .5;
+      const front = marching.filter(x => pos[x.id].y > edge - profile.frontSideline.marchingClearanceYards);
+      if (front.length) out.push({ rule: 'front-sideline', severity: 'warning', set: n, performers: front.map(x => x.label).slice(0, 20), rationale: `${front.length} marching member(s) within ${profile.frontSideline.marchingClearanceYards} yd of ${deep ? `the front ensemble's back row (${Math.round((p.field.height - edge) * 10) / 10} yd from the front sideline)` : 'the front sideline'} crowd the front ensemble and block its sightline.` });
     }
     // Edges of the field.
     const edge = marching.filter(x => { const q = pos[x.id]; return q.x < profile.edges.marginYards || q.x > p.field.width - profile.edges.marginYards || q.y < profile.edges.marginYards || (!pit.length && q.y > p.field.height - profile.edges.marginYards); });
@@ -250,7 +252,9 @@ export function lint(s: Session, profile: LintProfile, options: { sets?: number[
   }
   if (mixedSets.length) out.push({ rule: 'interleaved-sections', severity: 'info', set: mixedSets[0], performers: [], rationale: `Wind sections stand mixed (under ${Math.round((profile.interleave?.noteCohesion ?? .35) * 100)}% beside their own section) in sets ${mixedSets.join(', ')}. Fine for blend; for balance and clean pictures keep sections in runs or blocks.`, data: { sets: mixedSets } });
   // Sections parked for long stretches: no travel, or the same shape in the same place (dots traded or nudged count as parked).
-  const staticLimit = profile.hold.maxSectionStaticCounts ?? profile.hold.maxStaticCounts * 1.5, region = profile.staging?.regionYards ?? 4, shapeYards = profile.staging?.shapeYards ?? 1.5;
+  // Same place and shape scale with the surface (an indoor floor is a fraction of a football field) and with each section's size.
+  const staticLimit = profile.hold.maxSectionStaticCounts ?? profile.hold.maxStaticCounts * 1.5, region = (profile.staging?.regionYards ?? 4) * Math.max(.4, Math.min(1, p.field.width / 100)), shapeYards = profile.staging?.shapeYards ?? 1.5;
+  const spread = (pts: { x: number; y: number }[]) => { const c = centroid(pts); return Math.sqrt(pts.reduce((a, q) => a + dist2(q, c), 0) / Math.max(1, pts.length)); };
   for (const sec of p.sections) {
     const people = marching.filter(x => x.sectionId === sec.id); if (people.length < 2 || !p.moves.length) continue;
     const guard = kinds.get(people[0].id) === 'guard', limit = staticLimit * (guard ? 1.5 : 1);
@@ -264,7 +268,7 @@ export function lint(s: Session, profile: LintProfile, options: { sets?: number[
       const still = people.filter(x => !travels(p, m, x.id)).length >= .8 * people.length;
       // Compare with the first set of the run, so slow drift adds up instead of resetting every move.
       const anchor = from >= 0 ? from : m, a = people.map(x => p.sets[anchor].positions[x.id]), b = people.map(x => p.sets[m + 1].positions[x.id]);
-      const same = !still && dist(centroid(a), centroid(b)) < region && chamfer(centred(a), centred(b)) < shapeYards && !travelsFar(p, m, people.map(x => x.id), region);
+      const same = !still && dist(centroid(a), centroid(b)) < region && chamfer(centred(a), centred(b)) < Math.min(shapeYards, Math.max(.35, .2 * spread(a))) && !travelsFar(p, m, people.map(x => x.id), region);
       if (still || same) { if (from < 0) from = m; counts += p.moves[m].counts; if (same) how = 'keep the same shape in the same place (dots traded or nudged)'; } else flush(m - 1);
     }
     flush(p.moves.length - 1);
