@@ -203,7 +203,7 @@ await show('glass-city', async call => {
         ...drums(50, 20.4),
         guard(line(P(16, 36), P(22, 40), { mirror: true }), { name: 'Signals' }),
       ]);
-      await call('move_schedule', { session, set: 15, members: ['TP9', 'MP1'], pattern: 'late', counts: 2 });
+      await call('move_schedule', { session, set: 15, members: 'TP9', pattern: 'early', counts: 2 });
       await face(15, 'all', { face: 'box' });
       await notes(15, 'm13: an intersection: avenues of brass meet at the 50 with the woodwinds’ crosswalks in front, and the battery holds the centre behind the crossing.');
     }],

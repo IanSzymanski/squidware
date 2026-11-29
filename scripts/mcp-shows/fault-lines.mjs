@@ -67,7 +67,7 @@ await show('fault-lines', async call => {
       await add({ arriveAt: { mark: 'A' }, name: 'Rift' });
       await transform(2, 'brass@side1', 'translate', { side1: 9, back: 2 });
       await transform(2, 'brass@side2', 'translate', { side2: 9, forward: 2 });
-      await place(2, [drums(line(P(50, 16), P(50, 32), { ranks: 2, rankInterval: '2 steps' }), { name: 'Rift', assign: 'min-travel', voiceOrder: false }), rifles(line(P(12, 32), P(16, 41), { mirror: true }), { name: 'Plates' }), sabres(line(P(40, 5), P(60, 5)), { name: 'Mantle' })]);
+      await place(2, [drums(line(P(50, 16), P(50, 32), { ranks: 2, rankInterval: '2 steps' }), { name: 'Rift', assign: 'min-travel' }), rifles(line(P(12, 32), P(16, 41), { mirror: true }), { name: 'Plates' }), sabres(line(P(40, 5), P(60, 5)), { name: 'Mantle' })]);
       await transform(2, 'Guard · flags', 'rotate', { degrees: 6, pivot: P(50, 27) });
       await call('move_schedule', { session, set: 2, members: 'battery', pattern: 'late', counts: 20 });
       await cue(2, 'brass', 'horns-up', { start: 24, end: 32, angle: 25 });
@@ -214,7 +214,7 @@ await show('fault-lines', async call => {
     [15, async () => {
       await add({ counts: 24, name: 'Swirl' });
       for (const [route, dir] of [['Front eddy 1', 1], ['Front eddy 2', -1], ['Back eddy 1', -1], ['Back eddy 2', 1]]) {
-        await call('group_motion', { session, set: 15, mode: 'conveyor', route, members: `route:${route}`, travel: '6 steps', direction: dir });
+        await call('group_motion', { session, set: 15, mode: 'conveyor', route, members: `route:${route}`, travel: '6 steps', direction: dir, prepare: 'source' });
       }
       await place(15, [rifles(line(P(4, 34), P(8, 44), { mirror: true }), { name: 'Rifles' }), sabres(line(P(40, 2.5), P(60, 2.5)), { name: 'Mantle' })]);
       await transform(15, 'Guard · flags', 'rotate', { degrees: -8, pivot: P(50, 27) });
@@ -224,7 +224,7 @@ await show('fault-lines', async call => {
       await add({ arriveAt: { mark: 'Faultline' }, name: 'Slip' });
       await transform(16, RANKS[0], 'translate', { side2: 6 });
       await transform(16, RANKS[1], 'translate', { side1: 6 });
-      await transform(16, 'battery', 'translate', { side1: 6, forward: 3 });
+      await transform(16, 'battery', 'translate', { side1: 7, forward: 3 });
       await place(16, [rifles(line(P(5, 32), P(9, 42), { mirror: true }), { name: 'Rifles' }), sabres(line(P(42, 2.5), P(58, 2.5)), { name: 'Mantle' })]);
       await transform(16, 'Guard · flags', 'expand', { pivot: P(50, 27), factor: 1.06 });
       await cue(16, RANKS[0], 'horn-swing', { start: 0, end: 10, toward: 'side 2' });
@@ -234,7 +234,7 @@ await show('fault-lines', async call => {
     [17, async () => {
       await add({ arriveAt: { mark: 'Convergence' }, name: 'Fault' });
       await place(17, [
-        brass({ type: 'curve', points: [P(22, 33), P(34, 30), P(43, 35), P(50, 31), P(57, 35), P(66, 30), P(78, 33)], ranks: 2, rankInterval: '2.6 steps' }, { name: 'Fault' }),
+        brass({ type: 'curve', points: [P(22, 33), P(34, 30), P(43, 35), P(50, 31), P(57, 35), P(66, 30), P(78, 33)], ranks: 2, rankInterval: '2.6 steps' }, { name: 'Fault', fit: true }),
         drumBlock(44, 21),
         rifles(line(P(4, 34), P(8, 44), { mirror: true }), { name: 'Rifles' }),
         sabres(line(P(58, 3), P(70, 9)), { name: 'Fault tail' }),
