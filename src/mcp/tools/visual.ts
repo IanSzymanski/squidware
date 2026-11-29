@@ -345,7 +345,7 @@ ripple (counts) starts each performer that much after the previous, in order; st
         draft.stagingObjects = [...(draft.stagingObjects ?? []), { id, name, ...(model ? { model: model as FrontEnsembleModel } : {}), ...(args.footprint ? { footprint: 'circle' as const } : {}) }];
         draft.sets.forEach((set, i) => { set.staging = { ...(set.staging ?? {}), [id]: { ...pose, visible: i >= first && i <= last } }; });
       });
-      return { summary: `Prop ${name} (${id}) at ${Math.round(at.x * 100) / 100}, ${Math.round(at.y * 100) / 100} yd, ${pose.width}×${pose.depth}×${pose.height} yd, visible Sets ${first + 1}–${last + 1}.`, data: { id, pose } };
+      return { summary: `Prop ${name} (${id}) at ${Math.round(at.x * 100) / 100}, ${Math.round(at.y * 100) / 100} yd, ${pose.width}×${pose.depth}×${pose.height} yd, visible ${args.lastSet === undefined ? `from Set ${first + 1} on (sets added later keep it)` : `Sets ${first + 1}–${last + 1}`}.`, data: { id, pose } };
     },
   },
   {

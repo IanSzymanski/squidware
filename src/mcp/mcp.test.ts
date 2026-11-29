@@ -442,6 +442,18 @@ describe('round 3: one stride model, staging lint and the visual score', () => {
     const c = await call('show_critique', { session });
     expect(c.proposals.length).toBeGreaterThan(0);
   }, 60000);
+  it('labels custom sections with customary prefixes and critiques a floor by its centre line', async () => {
+    const band = await call('project_create', { title: 'Custom', field: 'high-school', sections: [{ name: 'Trumpets', count: 4, kind: 'brass' }, { name: 'Trombones', count: 4, kind: 'brass' },
+      { name: 'Tenor saxes', count: 2, kind: 'woodwind' }, { name: 'Tenors', count: 2, kind: 'battery' }, { name: 'Tubas', count: 2, kind: 'brass' }, { name: 'Tubes', count: 2, kind: 'other' }] });
+    expect(band.sections.map((x: Out) => x.labels)).toEqual(['TP1…', 'TB1…', 'TS1…', 'TD1…', 'TU1…', 'TUB1…']);
+    const { session } = await call('project_create', { title: 'Floor', preset: 'indoor-percussion-32' });
+    for (let k = 2; k <= 5; k++) { await call('set_add', { session, counts: 16 }); await call('dots_shift', { session, set: k, members: 'battery', forward: k % 2 ? 2 : -2 }); }
+    const c = await call('show_critique', { session });
+    const text = c.notes.join(' ');
+    expect(text).toMatch(/centre line/);
+    expect(text).not.toMatch(/winds/);
+    expect(await call('analysis_run', { session, set: 3 })).toHaveProperty('findings');
+  }, 60000);
 });
 
 describe('render, patch, diff and audio', () => {

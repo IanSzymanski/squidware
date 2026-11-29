@@ -97,12 +97,27 @@ export function singularOf(name: string): string {
   if (/(ss|us|is)$/i.test(n)) return n;
   return /s$/i.test(n) ? n.slice(0, -1) : n;
 }
+// Customary label prefixes, most specific first, so trumpets and trombones (or tenor saxes and tenors) never share one.
+const ABBREVIATIONS: [RegExp, string][] = [[/piccolo/i, 'PC'], [/flute/i, 'FL'], [/bass clarinet/i, 'BC'], [/clarinet/i, 'CL'], [/alto sax/i, 'AS'], [/tenor sax/i, 'TS'],
+  [/bari(tone)? sax/i, 'BS'], [/sax/i, 'SX'], [/trumpet|cornet/i, 'TP'], [/mellophone|horn/i, 'MP'], [/trombone/i, 'TB'], [/euphonium/i, 'EU'], [/baritone/i, 'BR'],
+  [/sousaphone/i, 'SS'], [/tuba/i, 'TU'], [/snare/i, 'SD'], [/tenor/i, 'TD'], [/bass drum|^basses$/i, 'BD'], [/cymbal/i, 'CY'], [/front ensemble|pit|keyboard|mallet/i, 'FE'],
+  [/rifle/i, 'R'], [/sab(re|er)/i, 'SB'], [/flag|guard/i, 'G'], [/dancer/i, 'D']];
+/** A label prefix for a section without one: the customary abbreviation, else letters of its name, never one already taken. */
+function defaultPrefix(name: string, taken: ReadonlySet<string>): string {
+  const letters = name.replace(/[^A-Za-z]/g, '').toUpperCase(), known = ABBREVIATIONS.find(([re]) => re.test(name))?.[1];
+  const tries = [known, letters.slice(0, 2), letters.slice(0, 3), letters[0] && letters.length > 2 ? letters[0] + letters[letters.length - 1] : undefined].filter((x): x is string => !!x);
+  for (const t of tries) if (!taken.has(t)) return t;
+  const base = tries[0] ?? 'P';
+  for (let k = 0; k < 26; k++) { const t = `${base}${String.fromCharCode(65 + k)}`.slice(0, 12); if (!taken.has(t)) return t; }
+  return '';
+}
 export function buildCast(specs: SectionSpec[]): { sections: Section[]; performers: Performer[]; fixed: string[]; kinds: Record<string, SectionKind> } {
   if (!specs.length) throw new ToolError('Give at least one section.');
   const total = specs.reduce((n, s) => n + s.count, 0);
   if (total > PROJECT_LIMITS.performers) throw new ToolError(`${total} performers exceeds the ${PROJECT_LIMITS.performers}-performer limit.`);
   if (specs.length > PROJECT_LIMITS.sections) throw new ToolError(`At most ${PROJECT_LIMITS.sections} sections are supported.`);
-  const usedIds = new Set<string>(), usedLabels = new Set<string>(), sections: Section[] = [], performers: Performer[] = [], fixed: string[] = [], kinds: Record<string, SectionKind> = {};
+  const usedIds = new Set<string>(), usedLabels = new Set<string>(), prefixes = new Set(specs.filter(x => x.label).map(x => x.label!.toUpperCase().slice(0, 12)));
+  const sections: Section[] = [], performers: Performer[] = [], fixed: string[] = [], kinds: Record<string, SectionKind> = {};
   specs.forEach((spec, si) => {
     if (!Number.isInteger(spec.count) || spec.count < 1) throw new ToolError(`Section ${spec.name || si + 1} needs a positive whole count.`);
     if (!spec.name?.trim() || spec.name.length > PROJECT_LIMITS.text.sectionName) throw new ToolError(`Section ${si + 1} needs a name of 1–${PROJECT_LIMITS.text.sectionName} characters.`);
@@ -114,7 +129,8 @@ export function buildCast(specs: SectionSpec[]): { sections: Section[]; performe
     const carried = spec.equipment ?? equipmentFor(spec.name, spec.kind);
     sections.push({ id, name: spec.name.trim(), color: color.toLowerCase(), ...(carried ? { equipment: carried } : {}) });
     kinds[id] = sectionKind(spec, spec.kind);
-    const prefix = (spec.label ?? spec.name.replace(/[^A-Za-z]/g, '').slice(0, 2)).toUpperCase().slice(0, 12) || `P${si + 1}`;
+    const prefix = spec.label ? spec.label.toUpperCase().slice(0, 12) : defaultPrefix(spec.name, prefixes) || `P${si + 1}`;
+    prefixes.add(prefix);
     const singular = spec.singular ?? singularOf(spec.name);
     for (let i = 1; i <= spec.count; i++) {
       const label = `${prefix}${i}`;

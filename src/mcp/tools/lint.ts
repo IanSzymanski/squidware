@@ -336,7 +336,7 @@ export const lintTools: Tool<Context>[] = [
   {
     name: 'drill_lint', title: 'Drill style lint',
     description: `Flags drill that is valid but hard to perform or reads poorly: step size against tempo, direction and section (backward and battery limits are tighter), cramped dots, uneven intervals along forms, guard equipment room at sets and in moves, front-sideline clearance for a front ensemble, field edges, soloists hidden behind forms, sections split apart (warning when you list them as featured), impact sets with winds deep in the backfield, wind sections mixed together at impacts (interleaved-sections), the battery too far from the winds for the tempo (phasing), sections parked for too long (section-static), long full-band holds, the same picture only moved or resized across sets and repeated pictures (repeated-picture), and arrivals off the downbeat. Step-size notes say how many counts would fit. Profiles (editable JSON data): ${Object.keys(PROFILES).join(', ')}, or profilePath to your own file. exceptions document intentional choices.`,
-    inputSchema: S.obj({ session: S.str('Session ID.'), profile: S.enum(Object.keys(PROFILES)), profilePath: S.str('A custom profile JSON file (same shape as squidware://profiles/<name>).'), sets: { description: 'Sets to lint (default all).' }, features: S.arr(S.obj({ sets: S.arr({ type: ['integer', 'string'] }), members: { description: 'Featured performers/sections.' } }, ['sets', 'members']), 'Musical features: sections that should read as one group in these sets.'), exceptions: S.arr(S.obj({ rule: S.str(), sets: S.arr(S.int()), performers: S.arr(S.str()), reason: S.str() }, ['rule', 'reason'])) }, ['session']),
+    inputSchema: S.obj({ session: S.str('Session ID.'), profile: S.enum(Object.keys(PROFILES)), profilePath: S.str('A custom profile JSON file (same shape as squidware://profiles/<name>).'), sets: { description: 'Sets to lint (default all).' }, set: { description: 'One set to lint (same as sets with one entry).' }, features: S.arr(S.obj({ sets: S.arr({ type: ['integer', 'string'] }), members: { description: 'Featured performers/sections.' } }, ['sets', 'members']), 'Musical features: sections that should read as one group in these sets.'), exceptions: S.arr(S.obj({ rule: S.str(), sets: S.arr(S.int()), performers: S.arr(S.str()), reason: S.str() }, ['rule', 'reason'])) }, ['session']),
     annotations: { readOnlyHint: true },
     run(args, ctx) {
       const s = sessionOf(ctx, args);
@@ -344,7 +344,8 @@ export const lintTools: Tool<Context>[] = [
       if (args.profilePath) { const full = path.resolve(ctx.cwd, String(args.profilePath)); if (!fs.existsSync(full)) throw new ToolError(`No profile at ${full}.`); profile = { ...PROFILES['dci-world-class'], ...JSON.parse(fs.readFileSync(full, 'utf8')) }; }
       else profile = args.profile ? PROFILES[String(args.profile)] : profileFor(s, s.project);
       profile = { ...profile, exceptions: [...profile.exceptions, ...((args.exceptions ?? []) as LintProfile['exceptions'])] };
-      const setsArg = args.sets === undefined || args.sets === 'all' ? undefined : (Array.isArray(args.sets) ? args.sets : [args.sets]).map(v => setIndex(s.project, v));
+      const asked = args.sets ?? args.set;
+      const setsArg = asked === undefined || asked === 'all' ? undefined : (Array.isArray(asked) ? asked : [asked]).map(v => setIndex(s.project, v));
       const features = (args.features as { sets: (number | string)[]; members: unknown }[] | undefined)?.map(f => ({ sets: f.sets.map(v => setIndex(s.project, v) + 1), members: members(s, f.members).map(x => x.id) }));
       const result = lint(s, profile, { sets: setsArg, features });
       const byRule: Record<string, number> = {};

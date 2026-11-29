@@ -126,10 +126,10 @@ export const analysisTools: Tool<Context>[] = [
   {
     name: 'analysis_run', title: 'Analyze moves',
     description: 'Runs Squidware’s show-wide spacing and stride analysis (the same engine as the Problems panel, including curves, holds and group movement) for every move or chosen destination sets. Findings come back as data: id, type (collision/stride/clearance), severity, performers, sections, show count, count within the move, measure, measured distance (yards and steps) or peak step size, and the rule that applied. Also per-move largest step size per section and closest approach. Use analysis_explain for detail and repair_suggest for fixes.',
-    inputSchema: S.obj({ session, sets: { description: 'Destination sets of the moves to check: "all" (default), a number/name, or a list.' }, limit: S.int('Most findings to return (default 200; dangers first, then in show order).') }, ['session']),
+    inputSchema: S.obj({ session, sets: { description: 'Destination sets of the moves to check: "all" (default), a number/name, or a list.' }, set: { description: 'One destination set (same as sets with one entry).' }, limit: S.int('Most findings to return (default 200; dangers first, then in show order).') }, ['session']),
     annotations: { readOnlyHint: true },
     async run(args, ctx) {
-      const s = sessionOf(ctx, args), which = moveList(s.project, args.sets);
+      const s = sessionOf(ctx, args), which = moveList(s.project, args.sets ?? args.set);
       const { results, findings } = await runAnalysis(s, which);
       const errors = results.filter(r => r.error).map(r => ({ set: r.moveIndex + 2, error: r.error }));
       const moves = results.filter(r => r.moveIndex >= 0).map(r => {
