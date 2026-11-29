@@ -22,7 +22,8 @@ await show('fault-lines', async call => {
   const face = (set, members, how) => call('facings_set', { session, set, members, ...how });
   const brass = (shape, extra = {}) => ({ members: 'brass', shape, assign: 'section-ranks', rankSections: RANKS, name: 'Brass', ...extra });
   const drums = (shape, extra = {}) => ({ members: 'battery', shape, assign: 'section-layers', sectionOrder: DRUMS, name: 'Battery', ...extra });
-  const drumBlock = (x, y, columns = 8) => drums({ type: 'block', center: P(x, y), columns, interval: '2 steps' });
+  // Five files wide so each drum section stands in its own rank (snares in two, then tenors, basses, cymbals).
+  const drumBlock = (x, y, columns = 5) => drums({ type: 'block', center: P(x, y), columns, interval: '2 steps' });
   const flags = (shape, extra = {}) => ({ members: 'Guard · flags', shape, name: 'Flags', ...extra });
   const cue = (set, members, what, args = {}) => call('visual_cue', { session, set, members, cue: what, ...args });
   const rifles = (shape, extra = {}) => ({ members: 'Guard · rifles', shape, name: 'Rifles', ...extra });
@@ -67,7 +68,8 @@ await show('fault-lines', async call => {
       await add({ arriveAt: { mark: 'A' }, name: 'Rift' });
       await transform(2, 'brass@side1', 'translate', { side1: 9, back: 2 });
       await transform(2, 'brass@side2', 'translate', { side2: 9, forward: 2 });
-      await place(2, [{ members: ['Snares', 'Tenors', 'Cymbals'], shape: line(P(50, 23.5), P(50, 35), { ranks: 2, rankInterval: '2 steps' }), name: 'Rift' }, { members: 'Bass drums', shape: line(P(50, 15.5), P(50, 21.5)), name: 'Rift basses' }, rifles(line(P(12, 32), P(16, 41), { mirror: true }), { name: 'Plates' }), sabres(line(P(40, 5), P(60, 5)), { name: 'Mantle' })]);
+      await place(2, [{ members: ['Snares', 'Tenors'], shape: line(P(50, 25), P(50, 35), { ranks: 2, rankInterval: '2 steps' }), name: 'Rift' }, { members: 'Bass drums', shape: line(P(50, 17.5), P(50, 23.5)), name: 'Rift basses' },
+        { members: 'Cymbals', shape: { type: 'points', points: [P(49.4, 14.5), P(50.6, 14.5), P(49.4, 16), P(50.6, 16)] }, name: 'Rift cymbals' }, rifles(line(P(12, 32), P(16, 41), { mirror: true }), { name: 'Plates' }), sabres(line(P(40, 5), P(60, 5)), { name: 'Mantle' })]);
       await transform(2, 'Guard · flags', 'rotate', { degrees: 6, pivot: P(50, 27) });
       await call('move_schedule', { session, set: 2, members: 'battery', pattern: 'late', counts: 16 });
       await cue(2, 'brass', 'horns-up', { start: 24, end: 32, angle: 25 });
@@ -92,6 +94,7 @@ await show('fault-lines', async call => {
         sabres(line(P(28, 4), P(40, 10)), { name: 'Fissure' }),
       ]);
       await transform(4, 'Guard · flags', 'rotate', { degrees: 6, pivot: P(50, 27) });
+      await call('move_schedule', { session, set: 4, members: 'Cymbals', pattern: 'late', counts: 4 });
       await notes(4, 'm9: two plates, high brass along the front of each; the battery stays in the rift between them; the sabres crack a fissure into the back Side 1 corner.');
     }],
     [5, async () => {
@@ -240,6 +243,7 @@ await show('fault-lines', async call => {
         sabres(line(P(58, 3), P(70, 9)), { name: 'Fault tail' }),
       ]);
       await call('move_schedule', { session, set: 17, members: 'Tubas', pattern: 'late', counts: 2 });
+      await call('move_schedule', { session, set: 17, members: 'battery', pattern: 'late', counts: 2 });
       await notes(17, 'Convergence (184): the whole corps lies along one jagged fault across the field, two ranks deep.');
     }],
     [18, async () => {

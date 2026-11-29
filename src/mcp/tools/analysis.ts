@@ -290,6 +290,8 @@ export const analysisTools: Tool<Context>[] = [
       const offer = async (c: Candidate) => {
         const full = await analyzeMove(c.project, index, undefined, undefined, s);
         if (full.error || score(full.issues) >= score(before.issues)) return;
+        // Fewer findings overall is not enough: a repair may not add a step-size finding or a danger.
+        if (full.issues.filter(i => i.type === 'stride').length > before.issues.filter(i => i.type === 'stride').length || dangers(full.issues) > dangers(before.issues)) return;
         if (lintWeight(c.project) > lintBefore + 1e-9) return;
         if (index + 1 < base.sets.length && Object.keys(base.sets[index].positions).some(id => dist(base.sets[index].positions[id], c.project.sets[index].positions[id]) > 1e-9)) {
           nextBefore ??= await nextScore(base);
