@@ -324,6 +324,51 @@ describe('section-aware staging and design checks', () => {
   });
 });
 
+describe('shape fixes found while writing the test shows', () => {
+  it('keeps mirrored and symmetric shapes symmetric by section, spells words and lays out narrow pits', async () => {
+    const { session } = await call('project_create', { title: 'Symmetry', preset: 'dci-world-class-165' });
+    let p = sessionProject(session);
+    expect(p.sections.find(x => x.name === 'Guard · flags')!.equipment).toBe('flag');
+    expect(p.sections.find(x => x.name === 'Guard · rifles')!.equipment).toBe('guard-rifle');
+    expect(p.sections.find(x => x.name === 'Sopranos')!.equipment).toBe('trumpet');
+    await call('set_add', { session, counts: 64 });
+    const sec = (id: string) => p.sections.find(x => x.id === p.performers.find(y => y.id === id)!.sectionId)!.name;
+    // Dots on the 50 itself (the centre of an odd rank) count on neither side.
+    const perSide = (set: number, name: string) => { const xs = p.performers.filter(x => sec(x.id) === name).map(x => p.sets[set].positions[x.id].x); return [xs.filter(x => x < 49.99).length, xs.filter(x => x > 50.01).length]; };
+    const mirrored = (set: number, ids: string[]) => ids.every(id => { const q = p.sets[set].positions[id]; return ids.some(o => Math.abs(p.sets[set].positions[o].x - (100 - q.x)) < .01 && Math.abs(p.sets[set].positions[o].y - q.y) < .01); });
+    const brass = () => p.performers.filter(x => ['Sopranos', 'Mellophones', 'Trombones', 'Baritones', 'Euphoniums', 'Tubas'].includes(sec(x.id))).map(x => x.id);
+    // A mirrored scatter keeps its flipped dots, and section-ranks bands it by depth with sections split evenly across the 50.
+    await call('form_place', { session, set: 2, placements: [{ members: 'brass', assign: 'section-ranks', rankSections: [['Mellophones', 'Sopranos'], ['Tubas', 'Euphoniums', 'Baritones', 'Trombones']], shape: { type: 'scatter', region: { type: 'rectangle', from: { x: 26, y: 20 }, to: { x: 49, y: 34 } }, spacing: '2.6 steps', seed: 'sym', mirror: true } }] });
+    p = sessionProject(session);
+    expect(mirrored(1, brass())).toBe(true);
+    for (const name of ['Sopranos', 'Mellophones', 'Trombones', 'Tubas']) { const [l, r] = perSide(1, name); expect(l).toBe(r); }
+    const front = p.performers.filter(x => ['Sopranos', 'Mellophones'].includes(sec(x.id))).map(x => p.sets[1].positions[x.id].y);
+    const back = p.performers.filter(x => ['Tubas', 'Euphoniums', 'Baritones', 'Trombones'].includes(sec(x.id))).map(x => p.sets[1].positions[x.id].y);
+    expect(Math.min(...front)).toBeGreaterThanOrEqual(Math.max(...back) - 1e-6);
+    // A symmetric arc (not built with mirror) bands section-columns from the sidelines in.
+    await call('set_add', { session, counts: 64 });
+    await call('form_place', { session, set: 3, placements: [{ members: 'brass', assign: 'section-columns', sectionOrder: ['Tubas', 'Euphoniums', 'Baritones', 'Trombones', 'Mellophones', 'Sopranos'], shape: { type: 'arc', center: { x: 50, y: 70 }, radius: 40, startAngle: 230, endAngle: 310, ranks: 2, rankInterval: '2.6 steps' } }] });
+    p = sessionProject(session);
+    for (const name of ['Tubas', 'Trombones', 'Sopranos']) { const [l, r] = perSide(2, name); expect(l).toBe(r); }
+    // An even wedge leaves its apex empty and stays symmetric; ranked wedges stack parallel V's.
+    await call('set_add', { session, counts: 64 });
+    const wedge = await call('form_place', { session, set: 4, placements: [{ members: 'brass', shape: { type: 'wedge', apex: { x: 50, y: 40 }, pointing: 'front', spread: 150, interval: '2.4 steps', ranks: 2, rankInterval: '2.6 steps' } }] });
+    expect(wedge.placements[0].rankSpacingSteps.mean).toBeGreaterThan(2.4);
+    p = sessionProject(session);
+    expect(mirrored(3, brass())).toBe(true);
+    // Words read from the stands and keep their dots apart.
+    await call('set_add', { session, counts: 64 });
+    const word = await call('form_place', { session, set: 5, placements: [{ members: 'brass', shape: { type: 'text', text: 'DCI', center: '50, 4 in front of BH', height: 16 } }] });
+    expect(word.placements[0].shape).toMatch(/“DCI” in letters 16 yd tall/);
+    expect(word.placements[0].tooClose).toBeUndefined();
+    // A narrow indoor floor takes the front ensemble in two rows.
+    const indoor = await call('project_create', { title: 'Floor', preset: 'indoor-percussion-32' });
+    expect((await fails('pit_layout', { session: indoor.session, gap: '0.75 yd' })).message).toMatch(/rows: 2/);
+    const rows = await call('pit_layout', { session: indoor.session, rows: 2 });
+    expect(rows.players).toHaveLength(13);
+  });
+});
+
 describe('render, patch, diff and audio', () => {
   it('renders deterministic PNGs', async () => {
     const s = await call('project_open', { path: 'examples/tether-space-show.squid' });
