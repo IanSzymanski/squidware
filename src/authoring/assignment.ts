@@ -83,7 +83,7 @@ export function runAssignment(groups: readonly (readonly Point[])[], slots: read
       if (n) cost += n * dist2({ x: cx / n, y: cy / n }, centers[g]);
       at += n;
     }
-    if (cost < best - 1e-9) { best = cost; bestOffset = off; }
+    if (cost < best) { best = cost; bestOffset = off; }
   }
   const runs: number[][] = groups.map(() => []);
   let at = 0;

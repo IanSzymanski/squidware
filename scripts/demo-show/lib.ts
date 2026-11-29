@@ -3,102 +3,16 @@
 import { generateFormation } from '../../src/formationGeometry';
 import { bezierFormationPoints } from '../../src/bezierFormations';
 import { generateScatter } from '../../src/scatterFormations';
-import { compileRoute } from '../../src/sharedRoutes';
+import { arcPath as arcOnField, dist, hungarian, P, rotateAbout, routeAt, routeLength, smoothBezier, spiralPath as spiralOnField, spiralPoint } from '../../src/authoring';
 import type {
   AssignmentConstraints, BezierFormation, DrillSet, GroupMotion, LiveFormation, MarchingDirection, Move, PathSegment,
   PerformerPath, Point, Project, ScatterRegion, SharedRoute,
 } from '../../src/types';
 
 export const FIELD: Project['field'] = { width: 100, height: 160 / 3, preset: 'college' };
-export const P = (x: number, y: number): Point => ({ x, y });
-const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
-const round = (n: number) => Math.round(n * 1e9) / 1e9;
-
-/** Squared-distance optimal assignment (Hungarian). Squared cost keeps straight-line travel collision-free within a group. */
-export function hungarian(cost: number[][]): number[] {
-  const n = cost.length, u = Array(n + 1).fill(0), v = Array(n + 1).fill(0), p = Array(n + 1).fill(0), way = Array(n + 1).fill(0);
-  for (let i = 1; i <= n; i++) {
-    p[0] = i; let j0 = 0; const minv = Array(n + 1).fill(Infinity), used = Array(n + 1).fill(false);
-    do {
-      used[j0] = true; const i0 = p[j0]; let delta = Infinity, j1 = 0;
-      for (let j = 1; j <= n; j++) if (!used[j]) {
-        const cur = cost[i0 - 1][j - 1] - u[i0] - v[j];
-        if (cur < minv[j]) { minv[j] = cur; way[j] = j0; }
-        if (minv[j] < delta) { delta = minv[j]; j1 = j; }
-      }
-      for (let j = 0; j <= n; j++) if (used[j]) { u[p[j]] += delta; v[j] -= delta; } else minv[j] -= delta;
-      j0 = j1;
-    } while (p[j0] !== 0);
-    do { const j1 = way[j0]; p[j0] = p[j1]; j0 = j1; } while (j0);
-  }
-  const result = Array(n).fill(0);
-  for (let j = 1; j <= n; j++) result[p[j] - 1] = j - 1;
-  return result; // performer index -> slot index
-}
-
-/** Catmull-Rom style smooth Bézier through points; interior handles are symmetric and collinear. */
-export function smooth(points: Point[], tension = 1 / 6): BezierFormation {
-  const last = points.length - 1;
-  return { anchors: points.map((p, i) => {
-    const prev = points[Math.max(0, i - 1)], next = points[Math.min(last, i + 1)];
-    if (i === 0) return { id: `a${i}`, point: p, incoming: p, outgoing: P(p.x + (next.x - p.x) / 3, p.y + (next.y - p.y) / 3), mode: 'corner' as const };
-    if (i === last) return { id: `a${i}`, point: p, incoming: P(p.x - (p.x - prev.x) / 3, p.y - (p.y - prev.y) / 3), outgoing: p, mode: 'corner' as const };
-    const t = P((next.x - prev.x) * tension, (next.y - prev.y) * tension);
-    return { id: `a${i}`, point: p, incoming: P(p.x - t.x, p.y - t.y), outgoing: P(p.x + t.x, p.y + t.y), mode: 'symmetric' as const };
-  }) };
-}
-
-export function closedCircleRoute(id: string, name: string, c: Point, rx: number, ry = rx, startAngle = 90): SharedRoute {
-  // Four cubic quarter-arcs; the route starts (and closes) at startAngle (degrees, 90 = front of the circle).
-  const k = 0.5522847498;
-  const at = (deg: number) => { const a = deg * Math.PI / 180; return P(round(c.x + Math.cos(a) * rx), round(c.y + Math.sin(a) * ry)); };
-  const tan = (deg: number, s: number) => { const a = deg * Math.PI / 180; return P(-Math.sin(a) * rx * k * s, Math.cos(a) * ry * k * s); };
-  const segs = [0, 1, 2, 3].map(i => {
-    const a0 = startAngle + 90 * i, a1 = a0 + 90, p0 = at(a0), p1 = at(a1), t0 = tan(a0, 1), t1 = tan(a1, 1);
-    return { id: `q${i}`, kind: 'cubic' as const, to: i === 3 ? at(startAngle) : p1, control1: P(round(p0.x + t0.x), round(p0.y + t0.y)), control2: P(round(p1.x - t1.x), round(p1.y - t1.y)) };
-  });
-  return { id, name, closed: true, start: at(startAngle), segments: segs };
-}
-
-export function openRoute(id: string, name: string, points: Point[]): SharedRoute {
-  const b = smooth(points);
-  return { id, name, closed: false, start: b.anchors[0].point, segments: b.anchors.slice(1).map((a, i) => ({ id: `s${i}`, kind: 'cubic' as const, to: a.point, control1: b.anchors[i].outgoing, control2: a.incoming })) };
-}
-
-export const routeCache = new Map<string, ReturnType<typeof compileRoute>>();
-export function routeAt(route: SharedRoute, distance: number): Point {
-  let c = routeCache.get(route.id); if (!c) { c = compileRoute(route); routeCache.set(route.id, c); }
-  return c.atDistance(distance);
-}
-export function routeLength(route: SharedRoute): number { routeAt(route, 0); return routeCache.get(route.id)!.length; }
-
-/** Cubic approximation of a circular arc about a pivot (rotating forms). */
-export function arcPath(from: Point, pivot: Point, degrees: number, counts: number, id = 'arc'): PerformerPath | undefined {
-  const r = dist(from, pivot); if (r < 0.05 || Math.abs(degrees) < 0.5) return undefined;
-  const a0 = Math.atan2(from.y - pivot.y, from.x - pivot.x), a1 = a0 + degrees * Math.PI / 180, k = 4 / 3 * Math.tan((a1 - a0) / 4);
-  const p1 = P(pivot.x + r * Math.cos(a1), pivot.y + r * Math.sin(a1));
-  const c1 = P(from.x - k * r * Math.sin(a0), from.y + k * r * Math.cos(a0)), c2 = P(p1.x + k * r * Math.sin(a1), p1.y - k * r * Math.cos(a1));
-  const inField = (p: Point) => p.x >= 0 && p.x <= FIELD.width && p.y >= 0 && p.y <= FIELD.height;
-  if (!inField(c1) || !inField(c2)) return undefined;
-  return { segments: [{ id, kind: 'cubic', startCount: 0, endCount: counts, control1: c1, control2: c2 }] };
-}
-/** Cubic Hermite approximation of a logarithmic spiral (rotation plus scaling about a pivot). */
-export function spiralPath(from: Point, pivot: Point, degrees: number, scale: number, counts: number): PerformerPath | undefined {
-  const dx = from.x - pivot.x, dy = from.y - pivot.y, r0 = Math.hypot(dx, dy); if (r0 < .05) return undefined;
-  const a0 = Math.atan2(dy, dx), th = degrees * Math.PI / 180, ls = Math.log(scale);
-  const at = (u: number) => { const r = r0 * Math.pow(scale, u), a = a0 + th * u; return { p: P(pivot.x + r * Math.cos(a), pivot.y + r * Math.sin(a)), d: P(r * (ls * Math.cos(a) - th * Math.sin(a)), r * (ls * Math.sin(a) + th * Math.cos(a))) }; };
-  const s = at(0), e = at(1), c1 = P(s.p.x + s.d.x / 3, s.p.y + s.d.y / 3), c2 = P(e.p.x - e.d.x / 3, e.p.y - e.d.y / 3);
-  const inField = (p: Point) => p.x >= 0 && p.x <= FIELD.width && p.y >= 0 && p.y <= FIELD.height;
-  if (!inField(c1) || !inField(c2)) return undefined;
-  return { segments: [{ id: 'spiral', kind: 'cubic', startCount: 0, endCount: counts, control1: c1, control2: c2 }] };
-}
-export function spiralPoint(p: Point, pivot: Point, degrees: number, scale: number): Point {
-  const r = rotateAbout(p, pivot, degrees); return P(pivot.x + (r.x - pivot.x) * scale, pivot.y + (r.y - pivot.y) * scale);
-}
-export function rotateAbout(p: Point, pivot: Point, degrees: number): Point {
-  const a = degrees * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
-  return P(pivot.x + (p.x - pivot.x) * c - (p.y - pivot.y) * s, pivot.y + (p.x - pivot.x) * s + (p.y - pivot.y) * c);
-}
+export { P };
+/** One cubic per rotation (the demo's 180° turns predate the library's split arcs, and its output stays byte-stable). */
+export const arcPath = (from: Point, pivot: Point, degrees: number, counts: number, id = 'arc') => arcOnField(from, pivot, degrees, counts, FIELD, id, false);
 
 export interface SetOptions { transition?: 'linear' | 'ease' }
 export interface Cast { performers: Project['performers']; sections: Project['sections'] }
@@ -125,7 +39,7 @@ export class SetBuilder {
   }
   /** Editable Bézier curve formation (arc-length spaced slots). */
   curve(name: string, ids: string[], through: Point[], opts: { keepOrder?: boolean; constraints?: AssignmentConstraints } = {}) {
-    const bezier = smooth(through), pts = bezierFormationPoints(bezier, ids.length), slots = this.assign(ids, pts, opts.keepOrder);
+    const bezier = smoothBezier(through), pts = bezierFormationPoints(bezier, ids.length), slots = this.assign(ids, pts, opts.keepOrder);
     const xs = pts.map(p => p.x), ys = pts.map(p => p.y), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
     this.addLive(name, 'curve', ids, slots, { center: P(cx, cy), width: Math.max(.1, Math.max(...xs) - Math.min(...xs)), height: Math.max(...ys) - Math.min(...ys), rotation: 0, columns: 1, assignment: 'position' },
       { bezier, ...(opts.constraints ? { assignmentConstraints: opts.constraints } : {}) });
@@ -157,7 +71,7 @@ export class SetBuilder {
   }
   /** Rotate and scale about a pivot on spiral arcs (no pair ever gets closer than scale × its spacing). */
   spiral(ids: string[], pivot: Point, degrees: number, scale: number) {
-    ids.forEach(id => { this.next[id] = spiralPoint(this.prev[id], pivot, degrees, scale); this.path(id, spiralPath(this.prev[id], pivot, degrees, scale, this.counts)); });
+    ids.forEach(id => { this.next[id] = spiralPoint(this.prev[id], pivot, degrees, scale); this.path(id, spiralOnField(this.prev[id], pivot, degrees, scale, this.counts, FIELD)); });
   }
   /** Translate the current positions of ids. */
   shift(ids: string[], dx: number, dy: number) { ids.forEach(id => { this.next[id] = P(this.prev[id].x + dx, this.prev[id].y + dy); }); }

@@ -6,9 +6,9 @@ export interface FieldSize { width: number; height: number }
 const inside = (p: Point, field: FieldSize) => p.x >= 0 && p.x <= field.width && p.y >= 0 && p.y <= field.height;
 
 /** Cubic approximation of a circular arc about a pivot. Undefined when the arc is negligible or its handles leave the field. */
-export function arcPath(from: Point, pivot: Point, degrees: number, counts: number, field: FieldSize, id = 'arc'): PerformerPath | undefined {
+export function arcPath(from: Point, pivot: Point, degrees: number, counts: number, field: FieldSize, id = 'arc', split = true): PerformerPath | undefined {
   const r = dist(from, pivot); if (r < 0.05 || Math.abs(degrees) < 0.5) return undefined;
-  if (Math.abs(degrees) > 120) {
+  if (split && Math.abs(degrees) > 120) {
     // Long sweeps keep their shape as several cubic pieces through intermediate arrivals.
     const pieces = Math.ceil(Math.abs(degrees) / 90), segments: PathSegment[] = [];
     for (let i = 0; i < pieces; i++) {

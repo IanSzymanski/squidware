@@ -1,6 +1,7 @@
 // "Tether": original drill for Squidwriter's Space show. 165 members: 84 brass, 24 battery, 13 front ensemble, 44 guard.
 import type { PathSegment, Point, ProjectAnalysisRules, RehearsalPassage, ScatterRegion, SelectionGroup, SharedRoute } from '../../src/types';
-import { arcPath, closedCircleRoute, FIELD, openRoute, P, placeOnRoute, rotateAbout, routeAt, routeLength, SetBuilder, Show, smooth } from './lib';
+import { closedCircleRoute, curveRoute, rotateAbout, routeAt, routeLength, smoothBezier } from '../../src/authoring';
+import { arcPath, FIELD, P, placeOnRoute, SetBuilder, Show } from './lib';
 import { arcPts, bandPolygon, batteryArc, bow, byAngle, form, registerLive, ringPts, SECTION_OF } from './forms';
 import { bezierFormationPoints } from '../../src/bezierFormations';
 import { generateFormation } from '../../src/formationGeometry';
@@ -67,7 +68,7 @@ const virtualStart: Record<string, Point> = {};
 {
   const ringIds = [...E, ...TU, ...BR, ...without(TB, TB1), ...M, ...without(S, S1)];
   ringPts(P(50, 25), 19, 14.5, ringIds.length, 0).forEach((p, i) => { virtualStart[ringIds[i]] = unspiral(p); });
-  for (const key of ['SD', 'TD', 'CY'] as const) bezierFormationPoints(smooth(CORE[key]), BAT[key].length).forEach((p, i) => { virtualStart[BAT[key][i]] = unspiral(p); });
+  for (const key of ['SD', 'TD', 'CY'] as const) bezierFormationPoints(smoothBezier(CORE[key]), BAT[key].length).forEach((p, i) => { virtualStart[BAT[key][i]] = unspiral(p); });
   generateFormation('circle', 5, { ...SINGULARITY, rotation: 0, columns: 1 }).forEach((p, i) => { virtualStart[BD[i]] = unspiral(p); });
   GUARD.forEach((id, i) => { virtualStart[id] = routeAt(R_HORIZON, i * routeLength(R_HORIZON) / GUARD.length); });
   FE.forEach((id, i) => { virtualStart[id] = P(26 + i * 4, 53); });
@@ -223,8 +224,8 @@ export function buildShow(show: Show) {
   show.set('GA 4 · Rise', 218, 'Measure 11. All four orbits turn at their own speeds.', b => spin(b, [0, 1, 2, 3]));
   show.set('GA 5 · Drumline break', 226, 'Measures 12–13. The system keeps turning through the drumline break into the theme.', b => spin(b, [0, 1, 2, 3]));
   show.set('GA 6 · Theme', 238, 'Measures 13–15. Theme statement over the full orbiting system.', b => spin(b, [0, 1, 2, 3], .45));
-  const R_A = openRoute('route-wave-a', 'Wave A (back)', [P(16, 22), P(28, 14), P(42, 16), P(54, 24), P(66, 26), P(78, 19), P(86, 17)]);
-  const R_B = openRoute('route-wave-b', 'Wave B (front)', [P(16, 30), P(28, 22), P(42, 24), P(54, 32), P(66, 34), P(78, 27), P(86, 25)]);
+  const R_A = curveRoute('route-wave-a', 'Wave A (back)', [P(16, 22), P(28, 14), P(42, 16), P(54, 24), P(66, 26), P(78, 19), P(86, 17)]);
+  const R_B = curveRoute('route-wave-b', 'Wave B (front)', [P(16, 30), P(28, 22), P(42, 24), P(54, 32), P(66, 34), P(78, 27), P(86, 25)]);
   const flow = { A: { order: [] as string[], phase: 0, spacing: 1.62 }, B: { order: [] as string[], phase: 0, spacing: 1.45 } };
   const wellSpin = (b: SetBuilder, speed: number) => { b.conveyor('Gravity well', R_WELL, well.order, speed, -1, well.phase); well.phase -= speed * b.counts; };
   show.set('GA 7 · Waves', 258, 'Measure 21, the corps cuts and the front ensemble circles. Brass leave orbit onto two parallel waves (joint minimum-travel assignment from the orbits). The well keeps turning.', b => {
@@ -328,14 +329,14 @@ export function buildShow(show: Show) {
   show.set('TE 2 · Breath', 600, 'Measure 13, high brass rise. The frozen scatter breathes: one slow turn and contraction on spiral arcs over twelve measures. Soprano 1 settles front and center.', b => {
     b.spiral(brass83, P(50, 20), 6, .95); b.at(S1, SOLO);
   });
-  const R_TETHER = openRoute('route-tether', 'The tether', [P(41, 44), P(36, 38), P(30, 31), P(26, 24), P(30, 17), P(40, 13), P(50, 16), P(58, 23), P(66, 28), P(74, 24), P(76, 16), P(70, 9.5), P(60, 6), P(48, 5), P(36, 5.5)]);
+  const R_TETHER = curveRoute('route-tether', 'The tether', [P(41, 44), P(36, 38), P(30, 31), P(26, 24), P(30, 17), P(40, 13), P(50, 16), P(58, 23), P(66, 28), P(74, 24), P(76, 16), P(70, 9.5), P(60, 6), P(48, 5), P(36, 5.5)]);
   const tether = { order: [] as string[], phase: 0, spacing: 1.5 };
   show.set('TE 3 · Tether', 644, 'Measure 23, the theme. The brass draw out into one long cable that leaves from beside the battery and snakes through the field (a single shared route).', b => {
     const pts = Array.from({ length: 83 }, (_, k) => routeAt(R_TETHER, 6 + k * tether.spacing));
     form(b, 'Tether', [brass83], { pts }, { live: false });
     tether.order = whoIsOn(b, brass83, pts); tether.phase = 6;
   });
-  const R_DUET = openRoute('route-duet', 'Rifle duet', [P(19, 2.5), P(25, 2.5), P(31, 2.5)]);
+  const R_DUET = curveRoute('route-duet', 'Rifle duet', [P(19, 2.5), P(25, 2.5), P(31, 2.5)]);
   let duet: string[] = [];
   const duetHome: Point[] = [];
   show.set('TE 4 · Reel in', 664, 'Measure 29, the general pause. The cable reels toward the soloist, follow the leader: every member traces the exact path of the one ahead, then freezes on the G.P. Two rifles slide out along the back sideline from the side-1 back cluster for a duet.', b => {
@@ -372,7 +373,7 @@ export function buildShow(show: Show) {
     b.shift(brass83, 0, 3);
   });
   show.set('TE 9 · Chorus', 792, 'Measure 61, the full-corps chorus. Two long fronts sweep across the field above the battery; the guard rises at the ends.', b => {
-    form(b, 'Chorus front', [brass83], { pts: [...bezierFormationPoints(smooth([P(15, 30), P(30.5, 35.5), P(50, 37.5), P(69.5, 35.5), P(85, 30)]), 42), ...bezierFormationPoints(smooth([P(18, 26.5), P(32.5, 31.8), P(50, 33.7), P(67.5, 31.8), P(82, 26.5)]), 41)] }, { live: false });
+    form(b, 'Chorus front', [brass83], { pts: [...bezierFormationPoints(smoothBezier([P(15, 30), P(30.5, 35.5), P(50, 37.5), P(69.5, 35.5), P(85, 30)]), 42), ...bezierFormationPoints(smoothBezier([P(18, 26.5), P(32.5, 31.8), P(50, 33.7), P(67.5, 31.8), P(82, 26.5)]), 41)] }, { live: false });
   });
   show.set('TE 10 · Sustain', 828, 'Measure 70. The fronts open a little wider as the chord sustains.', b => { b.spiral(brass83, P(50, 34), 0, 1.04); });
   show.set('TE 11 · Let go', 844, 'End of Tether. The fronts drift away from the soloist, the tether let go; Soprano 1 starts back toward the corps.', b => { b.shift(brass83, 0, -3); b.at(S1, P(61, 46.5)); });
@@ -395,7 +396,7 @@ export function buildShow(show: Show) {
   });
   const STREAKS = [[P(23, 14), P(28.5, 19), P(34.5, 25.5), P(40, 32), P(44, 39.5)], [P(28, 4), P(32, 8), P(36.5, 13.5), P(41, 20), P(45, 26.5), P(48, 33.5)]];
   const streakPts = [...STREAKS, ...STREAKS.map(l => l.map(p => P(100 - p.x, p.y)))];
-  const streaks = streakPts.map((pts, i) => ({ route: openRoute(`route-streak-${i + 1}`, `Streak ${i + 1}`, pts), order: [] as string[], phase: 0 }));
+  const streaks = streakPts.map((pts, i) => ({ route: curveRoute(`route-streak-${i + 1}`, `Streak ${i + 1}`, pts), order: [] as string[], phase: 0 }));
   show.set('RE 3 · Streaks', 920, 'Measure 20, snares in. The wings stretch into four burning streaks that converge toward the audience like a chevron.', b => {
     const pts = streaks.flatMap(st => Array.from({ length: 21 }, (_, k) => routeAt(st.route, .2 + k * 1.45)));
     form(b, 'Streaks', [BRASS], { pts }, { live: false });

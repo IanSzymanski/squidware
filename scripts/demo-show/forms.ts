@@ -2,7 +2,8 @@
 import { generateFormation } from '../../src/formationGeometry';
 import { bezierFormationPoints } from '../../src/bezierFormations';
 import type { AssignmentConstraints, FormationKind, LiveFormation, Point } from '../../src/types';
-import { hungarian, P, smooth, SetBuilder } from './lib';
+import { dist2, hungarian, mirrorSides, P, runAssignment, smoothBezier } from '../../src/authoring';
+import type { SetBuilder } from './lib';
 
 export const SECTION_OF: Record<string, string> = {};
 export type Source =
@@ -11,7 +12,6 @@ export type Source =
   | { pts: Point[]; closed?: boolean };
 export interface FormOptions { mix?: boolean; roles?: Record<string, string>; roleSlots?: { slot: number; role: string }[]; order?: number[]; live?: boolean }
 
-const d2 = (a: Point, b: Point) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 export const ellipse = (c: Point, rx: number, ry: number, deg: number) => P(c.x + rx * Math.cos(deg * Math.PI / 180), c.y + ry * Math.sin(deg * Math.PI / 180));
 /** n points along an elliptical arc (degrees; 0 = toward side 2, 90 = toward the front sideline). */
 export function arcPts(c: Point, rx: number, ry: number, a0: number, a1: number, n: number): Point[] {
@@ -28,7 +28,7 @@ export function form(b: SetBuilder, name: string, groups: string[][], src: Sourc
   const N = groups.reduce((n, g) => n + g.length, 0);
   let pts: Point[], liveKind: LiveFormation['kind'] | undefined, options: LiveFormation['options'] | undefined, extra: Partial<LiveFormation> = {};
   if ('curve' in src) {
-    const bezier = smooth(src.curve, src.tension); pts = bezierFormationPoints(bezier, N);
+    const bezier = smoothBezier(src.curve, src.tension); pts = bezierFormationPoints(bezier, N);
     const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
     liveKind = 'curve'; extra = { bezier };
     options = { center: P((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2), width: Math.max(.1, Math.max(...xs) - Math.min(...xs)), height: Math.max(...ys) - Math.min(...ys), rotation: 0, columns: 1, assignment: 'position' };
@@ -38,39 +38,18 @@ export function form(b: SetBuilder, name: string, groups: string[][], src: Sourc
   } else pts = src.pts;
   if (pts.length !== N) throw Error(`${name}: ${N} performers for ${pts.length} points`);
   const closed = ('kind' in src && src.kind === 'circle') || ('pts' in src && !!src.closed);
+  // Slot for each member of each group: one joint assignment, or contiguous runs ordered by where groups stand now.
   const slotsOf: number[][] = [];
   if (opt.mix || groups.length === 1) {
     const ids = groups.flat(); groups = [ids];
-    slotsOf.push(pts.map((_, i) => i));
+    slotsOf.push(hungarian(ids.map(id => pts.map(p => dist2(b.prev[id], p)))));
   } else {
-    // Order runs by where each group projects onto the shape now (nearest-slot index, circular for closed shapes).
-    const nearest = (p: Point) => { let bi = 0, bd = Infinity; pts.forEach((q, i) => { const d = d2(p, q); if (d < bd) { bd = d; bi = i; } }); return bi; };
-    const key = groups.map(g => {
-      const idx = g.map(id => nearest(b.prev[id]));
-      if (!closed) return idx.reduce((a, i) => a + i, 0) / idx.length;
-      const sx = idx.reduce((a, i) => a + Math.cos(2 * Math.PI * i / N), 0), sy = idx.reduce((a, i) => a + Math.sin(2 * Math.PI * i / N), 0);
-      return ((Math.atan2(sy, sx) / (2 * Math.PI)) * N + N) % N;
-    });
-    const perm = opt.order ?? groups.map((_, i) => i).sort((a, c) => key[a] - key[c]);
-    const cents = groups.map(g => { const s = g.reduce((a, id) => P(a.x + b.prev[id].x, a.y + b.prev[id].y), P(0, 0)); return P(s.x / g.length, s.y / g.length); });
-    let best = Infinity, bestOff = 0;
-    for (let off = 0; off < (closed ? N : 1); off++) {
-      let at = 0, cost = 0;
-      for (const g of perm) { let cx = 0, cy = 0; const n = groups[g].length; for (let k = 0; k < n; k++) { const q = pts[(off + at + k) % N]; cx += q.x; cy += q.y; } cost += n * d2(P(cx / n, cy / n), cents[g]); at += n; }
-      if (cost < best) { best = cost; bestOff = off; }
-    }
-    if (process.env.DEBUG_FORM === name) console.log(name, perm.map(g => `${groups[g][0]}x${groups[g].length}@${key[g].toFixed(1)}`).join(' '), 'off', bestOff);
-    const order = pts.map((_, k) => (bestOff + k) % N); let at = 0;
-    const runs: number[][] = groups.map(() => []);
-    for (const g of perm) { runs[g] = order.slice(at, at + groups[g].length); at += groups[g].length; }
-    slotsOf.push(...runs);
+    const runs = runAssignment(groups.map(g => g.map(id => b.prev[id])), pts, { closed, order: opt.order });
+    if (process.env.DEBUG_FORM === name) console.log(name, runs.order.map(g => `${groups[g][0]}x${groups[g].length}`).join(' '), 'off', runs.offset);
+    slotsOf.push(...runs.slots);
   }
   const allIds: string[] = [], allSlots: number[] = [];
-  groups.forEach((ids, gi) => {
-    const slots = slotsOf[gi];
-    const pick = hungarian(ids.map(id => slots.map(s => d2(b.prev[id], pts[s]))));
-    ids.forEach((id, i) => { b.next[id] = pts[slots[pick[i]]]; allIds.push(id); allSlots.push(slots[pick[i]]); });
-  });
+  groups.forEach((ids, gi) => ids.forEach((id, i) => { const slot = slotsOf[gi][i]; b.next[id] = pts[slot]; allIds.push(id); allSlots.push(slot); }));
   if (liveKind && options && opt.live !== false && N > 1) {
     const sectionSlots: AssignmentConstraints['sectionSlots'] = [];
     if (!opt.mix && groups.length > 1) groups.forEach((ids, gi) => {
@@ -119,4 +98,4 @@ export function registerLive(b: SetBuilder, name: string, kind: FormationKind, o
   b.addLive(name, kind, members, slots, o);
 }
 /** Mirror a list of points across the 50 for symmetric moments. */
-export const mirror = (pts: Point[]) => pts.map(p => P(100 - p.x, p.y));
+export const mirror = (pts: Point[]) => pts.map(p => mirrorSides(p));
