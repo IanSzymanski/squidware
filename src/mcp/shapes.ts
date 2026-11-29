@@ -7,6 +7,7 @@ import { closedLoopBezier, ellipseArcPieces, piecesToBezier, smoothBezier, smoot
 import { add, dist, heading, lerp, P, polylineLength, rad, rotateAbout, scale, STEP, sub, normalize, perpendicular, angleOf, centroid } from '../authoring/geometry';
 import { angle, length, point, type LengthInput, type PointInput } from './resolve';
 import { ToolError } from './server';
+import { textDots } from './letters';
 import type { BezierFormation, FormationKind, LiveFormation, Point, Project, ScatterFormation } from '../types';
 
 export interface ShapeSpec {
@@ -20,7 +21,7 @@ export interface ShapeSpec {
   region?: { type?: string; from?: PointInput; to?: PointInput; center?: PointInput; radiusX?: LengthInput; radiusY?: LengthInput; points?: PointInput[] };
   spacing?: LengthInput; seed?: string; distribution?: 'uniform' | 'clustered'; clusterStrength?: number;
   parts?: ShapeSpec[]; counts?: number[]; reverse?: boolean; direction?: 'clockwise' | 'counterclockwise';
-  route?: string; start?: LengthInput; mirror?: boolean;
+  route?: string; start?: LengthInput; mirror?: boolean; text?: string; letterSpacing?: number;
   /** Members per rank, front rank first (set by section-ranks so ranks match their sections). */
   rankCounts?: number[];
 }
@@ -157,10 +158,33 @@ export function buildShape(project: Project, spec: ShapeSpec, count: number, lab
       if (spec.type === 'polygon') { vertices = (spec.points ?? []).map((p, i) => pt(p, `points[${i}]`)); closed = spec.closed !== false; if (vertices.length < 2) throw new ToolError(`${label}: a polygon needs at least two points.`); }
       else if (spec.type === 'wedge' || spec.type === 'vee' || spec.type === 'chevron') {
         const apex = pt(spec.apex ?? spec.center, 'apex'), dir = angle(spec.pointing, 90), spread = spec.spread ?? 90;
+        if (spec.ranks && spec.ranks > 1) {
+          // Parallel V's behind the first: each apex steps back so the arms stay rankInterval apart.
+          const ranks = Math.min(8, Math.floor(spec.ranks)), back = heading(dir + 180), step = rankStep(spec, label) / Math.sin(spread / 2 * Math.PI / 180);
+          const counts = spec.rankCounts ?? distribute(count, Array.from({ length: ranks }, () => 1));
+          const points: Point[] = [], parts: ShapePart[] = [];
+          counts.forEach((n, k) => {
+            if (!n) return;
+            const r = buildShape(project, { ...spec, ranks: 1, rankCounts: undefined, apex: add(apex, scale(back, step * k)), center: undefined, mirror: false }, n, `${label}.rank${k + 1}`);
+            const base = points.length; points.push(...r.points);
+            parts.push(...r.parts.map(part => ({ ...part, name: `${name} rank ${k + 1}`, rank: k, slots: part.slots.map(x => x + base) })));
+          });
+          return { points, closed: false, parts, description: `${ranks}-rank wedge pointing ${fmt(dir)}°, ranks ${fmt(rankStep(spec, label))} yd apart` };
+        }
         const arm = len(spec.length, 'length') ?? Math.ceil((count - 1) / 2) * (interval ?? DEFAULT_INTERVAL);
         const back = dir + 180;
         vertices = [add(apex, scale(heading(back - spread / 2), arm)), apex, add(apex, scale(heading(back + spread / 2), arm))];
         closed = false;
+        if (count % 2 === 0 && count >= 4) {
+          // An even count leaves the apex empty: each arm stops half an interval short, so the wedge stays symmetric.
+          const d = 2 * arm / (count - 1), keep = (arm - d / 2) / arm, half = count / 2;
+          const a = lineLive(vertices[0], lerp(vertices[0], apex, keep), half), b = lineLive(vertices[2], lerp(vertices[2], apex, keep), half);
+          const points = [...a.points, ...[...b.points].reverse()];
+          return { points, closed: false, parts: [
+            { name: `${name} arm 1`, slots: a.points.map((_, j) => j), live: a, liveSlots: a.points.map((_, j) => j) },
+            { name: `${name} arm 2`, slots: b.points.map((_, j) => half + j), live: b, liveSlots: b.points.map((_, j) => half - 1 - j) },
+          ], description: `wedge of two ${fmt(arm)} yd arms pointing ${fmt(dir)}° at ${stepsText(d)} intervals (the apex falls between the two arms’ inner dots)` };
+        }
       } else {
         const center = pt(spec.center, 'center'), rot = spec.rotation ?? 0;
         let w = len(spec.width, 'width'), h = len(spec.depth ?? spec.height, 'depth');
@@ -175,7 +199,7 @@ export function buildShape(project: Project, spec: ShapeSpec, count: number, lab
     }
     case 'curve': case 'wave': case 'spiral': {
       let through: Point[], closed = !!spec.closed;
-      if (spec.type === 'curve') { through = (spec.points ?? []).map((p, i) => pt(p, `points[${i}]`)); if (through.length < 2) throw new ToolError(`${label}: a curve needs at least two points to pass through.`); }
+      if (spec.type === 'curve') { through = (spec.points ?? (Array.isArray(spec.through) ? spec.through as PointInput[] : [])).map((p, i) => pt(p, `points[${i}]`)); if (through.length < 2) throw new ToolError(`${label}: a curve needs at least two points to pass through (points: [...]).`); }
       else if (spec.type === 'wave') {
         const a = pt(spec.from, 'from'), b = pt(spec.to, 'to'), amp = len(spec.amplitude, 'amplitude') ?? 3, cycles = spec.cycles ?? 1;
         const n = perpendicular(normalize(sub(b, a))), samples = Math.min(32, Math.max(4, Math.round(cycles * 8)));
@@ -222,6 +246,12 @@ export function buildShape(project: Project, spec: ShapeSpec, count: number, lab
       const pts = Array.from({ length: count }, (_, k) => compiled.atDistance(start + (spec.reverse ? -1 : 1) * k * gap));
       return { points: pts, closed: route.closed, parts: [{ name, slots: pts.map((_, i) => i), reason: 'dots on a route (group_motion rides them exactly)' }], description: `${count} on route ${route.name} from ${fmt(start)} yd at ${stepsText(gap)} intervals` };
     }
+    case 'text': {
+      if (!spec.text) throw new ToolError(`${label}: text needs the word to spell, e.g. text: "GO".`);
+      const c = pt(spec.center ?? 'center', 'center'), h = length(spec.height ?? 12, 'yards', `${label}.height`);
+      const pts = textDots(String(spec.text), count, c, h, spec.letterSpacing ?? .45);
+      return { points: pts, closed: false, parts: [{ name, slots: pts.map((_, i) => i), reason: 'letter dots' }], description: `“${String(spec.text).toUpperCase()}” in letters ${fmt(h)} yd tall` };
+    }
     case 'points': {
       const pts = (spec.points ?? []).map((p, i) => pt(p, `points[${i}]`));
       if (pts.length !== count) throw new ToolError(`${label}: ${pts.length} points for ${count} members.`);
@@ -242,7 +272,7 @@ export function buildShape(project: Project, spec: ShapeSpec, count: number, lab
       });
       return { points, closed: false, parts: out, description: `union: ${descriptions.join('; ')}` };
     }
-    default: throw new ToolError(`${label}.type “${spec.type}” is unknown. Use line, company-front, arc, circle, ellipse, block, box, diamond, triangle, wedge, polygon, curve, wave, spiral, scatter, cluster, route, points or union.`);
+    default: throw new ToolError(`${label}.type “${spec.type}” is unknown. Use line, company-front, arc, circle, ellipse, block, box, diamond, triangle, wedge, polygon, curve, wave, spiral, scatter, cluster, route, text, points or union.`);
   }
 }
 
@@ -405,7 +435,8 @@ function mirrored(project: Project, spec: ShapeSpec, count: number, label: strin
     if (!slots.length) continue;
     const name = `${part.name} (mirror)`;
     const live = part.live, sourceSlots = part.slots.filter(i => index.has(i));
-    if (!live || sourceSlots.length !== part.slots.length) { parts.push({ name, slots, rank: part.rank, reason: part.reason ?? 'mirrored dots' }); continue; }
+    // Scatter parts mirror as plain dots: their stored points are already flipped above.
+    if (!live || live.scatter || sourceSlots.length !== part.slots.length) { parts.push({ name, slots, rank: part.rank, reason: part.reason ?? (live?.scatter ? 'mirrored scatter dots' : 'mirrored dots') }); continue; }
     let next: LiveSpec | undefined, map: number[] | undefined;
     const o = live.options;
     if (live.kind === 'line') { next = { ...live, options: { ...o, center: flip(o.center), rotation: 180 - o.rotation }, points: generateFormation('line', live.slotCount, { ...o, center: flip(o.center), rotation: 180 - o.rotation }) }; map = part.liveSlots; }

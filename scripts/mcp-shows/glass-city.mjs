@@ -1,7 +1,15 @@
-// "Glass City": a 72-member high school band on a high school field: opener, ballad with fermatas, closer with an accelerando.
-import { show } from './common.mjs';
+// "Glass City": a 72-member high school band on a high school field. Opener (96, then 168), a ballad at 66 that features
+// the woodwinds, and a closer at 176 that accelerates to 192. The band keeps one layering throughout (woodwinds in front,
+// brass behind them in mirrored columns with the low brass outside, the battery close behind the brass) so moves stay
+// short and sections never cross; the guard works the flanks and the front corners and is re-staged every phrase.
+import { cleanUp, show, steps } from './common.mjs';
 
-const WINDS = 'winds';
+const BRASS_OUT_IN = ['Sousaphones', 'Baritones', 'Trombones', 'Mellophones', 'Trumpets'];
+const WW_CENTER_OUT = ['Flutes', 'Clarinets', 'Alto saxes', 'Tenor saxes'];
+const BAT_CENTER_OUT = ['Snares', 'Tenors', 'Bass drums'];
+const P = (x, y) => ({ x, y });
+const line = (from, to, extra = {}) => ({ type: 'line', from, to, ...extra });
+
 await show('glass-city', async call => {
   const { data: p } = await call('project_create', { title: 'Glass City', ensemble: 'High school band · 72', preset: 'high-school-band-72' });
   const session = p.session;
@@ -9,138 +17,207 @@ await show('glass-city', async call => {
   const add = args => call('set_add', { session, ...args });
   const notes = (set, text) => call('set_update', { session, set, notes: text });
   const transform = (set, members, op, args) => call('move_transform', { session, set, members, op, ...args });
+  const face = (set, members, how) => call('facings_set', { session, set, members, ...how });
+  const brass = (shape, extra = {}) => ({ members: 'brass', shape, assign: 'section-columns', sectionOrder: BRASS_OUT_IN, name: 'Brass', ...extra });
+  const ww = (shape, extra = {}) => ({ members: 'woodwinds', shape, assign: 'section-runs', order: 'center-out', sectionOrder: WW_CENTER_OUT, name: 'Woodwinds', ...extra });
+  const bat = (shape, extra = {}) => ({ members: 'battery', shape, assign: 'section-runs', order: 'center-out', sectionOrder: BAT_CENTER_OUT, name: 'Battery', ...extra });
+  const guard = (shape, extra = {}) => ({ members: 'Color guard', shape, name: 'Guard', ...extra });
+  const batLine = (y, half = 5) => bat(line(P(50 - half, y), P(50 + half, y)));
+
   await call('timing_import', { session, source: { kind: 'sections', sections: [
     { label: 'I. Skyline', movement: 'I. Skyline', measures: 4, meter: '4/4', tempo: 96 },
     { label: 'A', measures: 16, tempo: 168 },
     { label: 'B', measures: 8, tempo: 168 },
-    { mark: false, measures: 2, tempo: 168, endTempo: 120, fermata: 2 },
+    { label: 'Glint', measures: 2, tempo: 168, endTempo: 120, fermata: 2 },
     { label: 'II. Reflection', movement: 'II. Reflection', measures: 16, tempo: 66 },
-    { mark: false, measures: 2, tempo: 66, endTempo: 56, fermata: 3 },
+    { label: 'Still', measures: 2, tempo: 66, endTempo: 56, fermata: 3 },
     { label: 'III. Rush Hour', movement: 'III. Rush Hour', measures: 16, tempo: 176 },
     { label: 'Accel', measures: 4, tempo: 176, endTempo: 192 },
     { label: 'Final', measures: 4, tempo: 192 },
   ] } });
   await call('cast_roles', { session, roles: { FL1: 'soloist', CL1: 'soloist' } });
-  await call('rules_set', { session, defaults: { minimumSpacing: 1, maximumStride: '5 to 5' } });
+  await call('rules_set', { session, profile: 'high-school' });
+  await call('pit_layout', { session, instruments: ['timpani', 'marimba', 'vibraphone', 'marimba', 'rack'] });
+  await call('equipment_set', { session, members: 'Color guard', equipment: 'flag', flagColor: '#8fd3ff' });
 
-  // ===== I. Skyline =====
-  await place(1, [
-    { members: WINDS, shape: { type: 'union', parts: [
-      { type: 'line', from: { x: 33, y: 33 }, to: { x: 33, y: 24 } }, { type: 'line', from: { x: 38.5, y: 33 }, to: { x: 38.5, y: 18 } }, { type: 'line', from: { x: 44, y: 33 }, to: { x: 44, y: 21 } },
-    ], counts: [8, 10, 8], mirror: true }, assign: 'section-columns', sectionOrder: ['Sousaphones', 'Baritones', 'Trombones', 'Mellophones', 'Trumpets', 'Tenor saxes', 'Alto saxes', 'Clarinets', 'Flutes'], name: 'Towers' },
-    { members: 'battery', shape: { type: 'arc', center: { x: 50, y: 22 }, radius: 3.5, startAngle: 200, endAngle: 340 }, name: 'Battery' },
-    { members: 'Color guard', shape: { type: 'line', from: { x: 41, y: 41 }, to: { x: 59, y: 41 } }, name: 'Guard line' },
+  const complete = await steps([
+    // ===== I. Skyline =====
+    [1, async () => {
+      await place(1, [
+        brass({ type: 'union', mirror: true, counts: [4, 6, 5], parts: [line(P(30, 27), P(30, 22.5)), line(P(38, 27), P(38, 19.5)), line(P(46, 27), P(46, 21))] }, { name: 'Towers' }),
+        ww(line(P(26, 31.5), P(74, 31.5)), { name: 'Street' }),
+        batLine(17.5),
+        guard(line(P(13, 14), P(19, 24), { mirror: true }), { name: 'Cranes' }),
+      ]);
+      await face(1, 'all', { face: 'box' });
+      await notes(1, 'Skyline: brass towers of three heights on each side (low brass outside, trumpets inside), the woodwinds as the street in front, battery behind the city, the guard as cranes in the back corners.');
+    }],
+    [2, async () => {
+      await add({ arriveAt: { mark: 'A' }, name: 'Lights on' });
+      await transform(2, 'brass@side1', 'rotate', { degrees: 9, pivot: P(38, 27) });
+      await transform(2, 'brass@side2', 'rotate', { degrees: -9, pivot: P(62, 27) });
+      await place(2, [ww({ type: 'arc', from: P(26, 32), to: P(74, 32), bulge: '3 steps' }, { name: 'Street' }), guard(line(P(16, 24), P(20, 33), { mirror: true }), { name: 'Cranes' })]);
+      await notes(2, 'A (168): the lights come on: the towers lean out from the centre and the street bows toward the audience; the cranes swing forward.');
+    }],
+    [3, async () => {
+      await add({ counts: 16, name: 'Panes' });
+      await place(3, [
+        brass({ type: 'box', center: P(36, 23.5), width: 12, depth: 7, mirror: true }, { name: 'Panes' }),
+        ww(line(P(27, 31.5), P(46, 31.5), { mirror: true }), { name: 'Plazas' }),
+        batLine(18),
+        guard(line(P(18, 33), P(18, 22), { mirror: true }), { name: 'Frames' }),
+      ]);
+      await call('move_schedule', { session, set: 3, members: 'Mellophones', pattern: 'late', counts: 2 });
+      await notes(3, 'm9: the towers fold into two panes of glass; the street splits into two plazas; the guard stand as window frames outside the panes.');
+    }],
+    [4, async () => {
+      await add({ counts: 16, name: 'Diamonds' });
+      await transform(4, 'brass@side1', 'rotate', { degrees: 45, pivot: P(36, 23.5) });
+      await transform(4, 'brass@side2', 'rotate', { degrees: -45, pivot: P(64, 23.5) });
+      await transform(4, 'woodwinds', 'translate', { forward: 3 });
+      await place(4, [batLine(19), guard(line(P(14, 34), P(20, 40), { mirror: true }), { name: 'Glints' })]);
+      await face(4, 'Color guard', { toward: 'center' });
+      await notes(4, 'm13: the panes turn 45° into diamonds; the plazas step forward; the guard flash at the front corners.');
+    }],
+    [5, async () => {
+      await add({ counts: 16, name: 'Facets' });
+      await place(5, [
+        brass({ type: 'wedge', apex: P(45, 23.5), pointing: 'side 2', spread: 70, interval: '2.4 steps', mirror: true }, { name: 'Facets' }),
+        ww({ type: 'arc', from: P(30, 33), to: P(70, 33), bulge: '3 steps' }, { name: 'Street' }),
+        batLine(19.5),
+        guard(line(P(16, 22), P(16, 30), { mirror: true }), { name: 'Frames' }),
+      ]);
+      await face(5, 'all', { face: 'box' });
+      await notes(5, 'm17: the diamonds sharpen into two facets aimed at each other across the 50; the street bows toward the audience.');
+    }],
+    [6, async () => {
+      await add({ arriveAt: { mark: 'B' }, name: 'Blocks' });
+      await place(6, [
+        brass({ type: 'block', center: P(42.5, 24.5), columns: 5, rows: 3, interval: '2.6 steps', mirror: true }, { name: 'Blocks' }),
+        ww({ type: 'block', center: P(43.5, 30.2), columns: 6, rows: 2, interval: '2.8 steps', mirror: true }, { name: 'Blocks front' }),
+        batLine(19.5, 4),
+        guard({ type: 'union', mirror: true, counts: [2, 2], parts: [line(P(30, 20), P(30, 26)), line(P(30, 31), P(30, 35))] }, { name: 'Avenues' }),
+      ]);
+      await notes(6, 'B (168): two city blocks either side of the 50, woodwinds in front, brass behind with the low brass on the outside files; the guard mark the avenues on the 30s.');
+    }],
+    [7, async () => {
+      await add({ counts: 16, name: 'Facade' });
+      await place(7, [
+        brass(line(P(31, 25), P(48.75, 25), { mirror: true, ranks: 2, rankInterval: '3 steps' }), { name: 'Facade' }),
+        ww({ type: 'arc', from: P(30, 31.5), to: P(70, 31.5), bulge: '4 steps' }, { name: 'Awning' }),
+        batLine(19.5),
+        guard(line(P(18, 26), P(18, 36), { mirror: true }), { name: 'Columns' }),
+      ]);
+      await notes(7, 'm29: the blocks stretch into one long facade, two ranks of brass across the field, the woodwinds an awning in front of it.');
+    }],
+    [8, async () => {
+      await add({ arriveAt: { mark: 'Glint' }, name: 'Glint' });
+      await transform(8, ['brass', 'woodwinds', 'battery'], 'expand', { factor: 1.08, pivot: P(50, 25) });
+      await place(8, [guard(line(P(14, 30), P(14, 40), { mirror: true }), { name: 'Glint' })]);
+      await face(8, 'Color guard', { face: 'front' });
+      await call('visual_cue', { session, set: 8, members: 'Color guard', cue: 'flag-up', start: 4, end: 8 });
+      await notes(8, 'Glint (168 → 120, fermata): the facade opens on the fermata and the flags go up on the flanks.');
+    }],
+    // ===== II. Reflection =====
+    [9, async () => {
+      await add({ arriveAt: { mark: 'II. Reflection', measure: 5 }, name: 'Reflection' });
+      await place(9, [
+        ww({ type: 'arc', center: P(50, 44), radius: 14, startAngle: 215, endAngle: 325 }, { name: 'Woodwind arc' }),
+        brass({ type: 'arc', center: P(50, 80), radius: 56, startAngle: 248, endAngle: 292, ranks: 2, rankInterval: '2.6 steps' }, { name: 'Brass bowl' }),
+        batLine(17.5),
+        guard({ type: 'arc', center: P(50, 44), radius: 34, startAngle: 200, endAngle: 225, mirror: true }, { name: 'Reflection' }),
+      ]);
+      await face(9, 'all', { face: 'box' });
+      await notes(9, 'Reflection m5 (66): the woodwinds feature in an arc cupped toward the audience, flute and clarinet soloists at its centre; the brass hold a long quiet bowl behind it; the guard echo the arc on the flanks.');
+    }],
+    [10, async () => {
+      await add({ counts: 32, name: 'Ripple' });
+      await place(10, [
+        ww({ type: 'curve', points: [P(34, 33), P(42, 35.5), P(50, 33), P(58, 35.5), P(66, 33)] }, { name: 'Ripple' }),
+        brass({ type: 'curve', points: [P(29, 23), P(39.5, 26.5), P(50, 23.5), P(60.5, 26.5), P(71, 23)], ranks: 2, rankInterval: '2.6 steps' }, { name: 'Wave' }),
+        batLine(17.5),
+        guard({ type: 'union', mirror: true, counts: [2, 2], parts: [line(P(17, 26), P(17, 31)), line(P(22, 37), P(26, 39))] }, { name: 'Ripples' }),
+      ]);
+      await notes(10, 'm13 of Reflection: the woodwind arc ripples into a wave across the front; the brass bowl answers with a wave behind it.');
+    }],
+    [11, async () => {
+      await add({ arriveAt: { mark: 'Still' }, name: 'Glow' });
+      await place(11, [
+        ww({ type: 'circle', center: P(50, 35.5), radius: 5 }, { name: 'Glow', assign: 'section-runs' }),
+        brass({ type: 'arc', center: P(50, 35.5), radius: 15, startAngle: 196, endAngle: 246, ranks: 2, rankInterval: '2.6 steps', mirror: true }, { name: 'Halo' }),
+        batLine(17.5),
+        guard(line(P(22, 40), P(30, 43), { mirror: true }), { name: 'Light' }),
+      ]);
+      await notes(11, 'Still (66 → 56, fermata): the woodwinds close into a glowing ring; the brass halo it from behind, open at the back where the battery stands.');
+    }],
+    // ===== III. Rush Hour =====
+    [12, async () => {
+      await add({ arriveAt: { mark: 'III. Rush Hour' }, name: 'Spark' });
+      await transform(12, ['brass', 'woodwinds'], 'expand', { factor: 1.12, pivot: P(50, 29) });
+      await place(12, [batLine(21), guard(line(P(16, 34), P(22, 40), { mirror: true }), { name: 'Sparks' })]);
+      await face(12, 'Color guard', { face: 'front' });
+      await notes(12, 'Rush Hour (176): the glow bursts open on the downbeat.');
+    }],
+    [13, async () => {
+      await add({ counts: 16, name: 'Lanes' });
+      await place(13, [
+        ww(line(P(34, 35.5), P(66, 35.5)), { name: 'Lane 1' }),
+        brass({ type: 'union', mirror: true, counts: [8, 7], parts: [line(P(30, 28), P(48.5, 28)), line(P(31.5, 24.5), P(48.5, 24.5))] }, { name: 'Lanes' }),
+        batLine(20),
+        guard(line(P(14, 24), P(18, 34), { mirror: true }), { name: 'Signals' }),
+      ]);
+      await notes(13, 'm5 (176): three traffic lanes, woodwinds in front, two lanes of brass behind; the guard as signals at the ends.');
+    }],
+    [14, async () => {
+      await add({ counts: 16, name: 'Traffic' });
+      await transform(14, 'woodwinds', 'translate', { side2: 4 });
+      await transform(14, 'brass', 'translate', { side1: 4 });
+      await call('move_schedule', { session, set: 14, members: 'brass', pattern: 'ripple', order: 'side1-to-side2', spread: 4 });
+      await place(14, [guard(line(P(13, 32), P(17, 40), { mirror: true }), { name: 'Signals' })]);
+      await notes(14, 'm9: traffic: the lanes slide past each other, woodwinds to Side 2 and the brass to Side 1 in a ripple.');
+    }],
+    [15, async () => {
+      await add({ counts: 16, name: 'Intersection' });
+      await place(15, [
+        ww({ type: 'union', mirror: true, counts: [6, 5], parts: [line(P(33, 35), P(43, 35)), line(P(46.5, 39), P(46.5, 32.5))] }, { name: 'Crosswalks' }),
+        brass({ type: 'union', mirror: true, counts: [9, 6], parts: [line(P(29, 27.5), P(43.5, 27.5)), line(P(46.5, 29), P(46.5, 22))] }, { name: 'Avenues' }),
+        batLine(20, 3.6),
+        guard(line(P(16, 36), P(22, 40), { mirror: true }), { name: 'Signals' }),
+      ]);
+      await face(15, 'all', { face: 'box' });
+      await notes(15, 'm13: an intersection: avenues of brass meet at the 50 with the woodwinds’ crosswalks in front; the battery holds the centre behind the crossing.');
+    }],
+    [16, async () => {
+      await add({ arriveAt: { mark: 'Accel' }, name: 'Gridlock' });
+      await place(16, [
+        brass({ type: 'block', center: P(43, 25), columns: 5, rows: 3, interval: '2.6 steps', mirror: true }, { name: 'Gridlock' }),
+        ww({ type: 'block', center: P(43.5, 31), columns: 6, rows: 2, interval: '2.8 steps', mirror: true }, { name: 'Gridlock front' }),
+        batLine(20, 3.5),
+        guard({ type: 'union', mirror: true, counts: [2, 2], parts: [line(P(20, 35), P(23, 38)), line(P(15, 30), P(17, 33))] }, { name: 'Horns' }),
+      ]);
+      await call('move_schedule', { session, set: 16, members: ['brass', 'woodwinds'], pattern: 'ripple', order: 'to-center', spread: 4 });
+      await notes(16, 'Accel (176 → 192): gridlock: the city jams into two tight blocks from the outside in; the guard honk at the corners.');
+    }],
+    [17, async () => {
+      await add({ arriveAt: { mark: 'Final' }, name: 'Night skyline' });
+      await place(17, [
+        ww(line(P(31, 34), P(69, 34)), { name: 'Front' }),
+        brass({ type: 'union', mirror: true, counts: [3, 4, 4, 4], parts: [line(P(33, 29.5), P(33, 26.5)), line(P(38, 29.5), P(38, 25)), line(P(43, 29.5), P(43, 23.5)), line(P(47.5, 29.5), P(47.5, 22))] }, { name: 'Skyline' }),
+        batLine(19.5),
+        guard(line(P(20, 36), P(26, 39), { mirror: true }), { name: 'Lights' }),
+      ]);
+      await face(17, 'all', { toward: 'box' });
+      await notes(17, 'Final (192): the skyline returns at night, its towers rising toward the 50; the woodwinds a company front of lights in front of it.');
+    }],
+    [18, async () => {
+      await add({ counts: 16, name: 'Lights out' });
+      await transform(18, ['brass', 'woodwinds', 'battery'], 'translate', { forward: 3 });
+      await call('move_schedule', { session, set: 18, members: ['brass', 'woodwinds', 'battery'], pattern: 'early', counts: 4 });
+      await place(18, [guard(line(P(20, 42), P(26, 42), { mirror: true }), { name: 'Lights' })]);
+      await call('visual_cue', { session, set: 18, members: 'Color guard', cue: 'flag-up', start: 8, end: 16 });
+      await notes(18, 'The city steps three steps at the audience, arrives four counts early and holds; flags up on the last chord.');
+    }],
   ]);
-  await notes(1, 'Skyline: six towers of winds (mirrored, tallest in the middle of each side), battery in the street behind, guard at the front edge. Lights come up on the downbeat.');
-
-  await add({ arriveAt: { mark: 'A' }, name: 'Lights on' });
-  await transform(2, `${WINDS}@side1`, 'rotate', { pivot: { x: 38.5, y: 33 }, degrees: -12 });
-  await transform(2, `${WINDS}@side2`, 'rotate', { pivot: { x: 61.5, y: 33 }, degrees: 12 });
-  await notes(2, 'm5 (A, 168): the towers lean outward, gate-turning about their bases.');
-
-  await add({ counts: 16, name: 'Windows' });
-  await place(3, [
-    { members: WINDS, shape: { type: 'box', center: { x: 38.5, y: 26 }, width: '14 steps', depth: '14 steps', mirror: true }, name: 'Windows' },
-    { members: 'battery', shape: { type: 'block', center: { x: 50, y: 24 }, columns: 4, interval: '2 steps' }, name: 'Battery' },
-  ]);
-  await notes(3, 'm9: two glass panes: hollow squares mirrored across the 50, battery between them.');
-
-  await add({ counts: 16, name: 'Turn' });
-  await transform(4, `${WINDS}@side1`, 'rotate', { pivot: { x: 38.5, y: 26 }, degrees: 45 });
-  await transform(4, `${WINDS}@side2`, 'rotate', { pivot: { x: 61.5, y: 26 }, degrees: -45 });
-  await place(4, [{ members: 'battery', shape: { type: 'line', center: { x: 50, y: 16 }, angle: 0, interval: '2.5 steps' }, name: 'Battery line' }]);
-  await notes(4, 'm13: the panes pinwheel 45° in opposite directions into diamonds.');
-
-  await add({ counts: 16, name: 'Grid' });
-  await place(5, [{ members: WINDS, shape: { type: 'block', center: { x: 50, y: 27 }, columns: 13, interval: '3 steps', rankInterval: '3 steps', stagger: true }, name: 'Grid' }]);
-  await call('move_schedule', { session, set: 5, members: WINDS, pattern: 'ripple', spread: 4, order: 'from-center' });
-  await notes(5, 'm17: the diamonds dissolve into a staggered window grid, rippling outward from the centre.');
-
-  await add({ arriveAt: { mark: 'B' }, name: 'Spire' });
-  await place(6, [
-    { members: WINDS, shape: { type: 'union', parts: [{ type: 'wedge', apex: { x: 50, y: 40 }, pointing: 'front', spread: 100, interval: '2 steps' }, { type: 'wedge', apex: { x: 50, y: 37.5 }, pointing: 'front', spread: 100, interval: '2 steps' }], counts: [27, 25] }, name: 'Spire' },
-    { members: 'battery', shape: { type: 'arc', center: { x: 50, y: 27 }, radius: 3.5, startAngle: 200, endAngle: 340 }, name: 'Battery' },
-    { members: 'Color guard', shape: { type: 'line', from: { x: 21, y: 44 }, to: { x: 29, y: 40 }, mirror: true }, name: 'Guard wings' },
-  ]);
-  await notes(6, 'm21 B (hit): the spire. A double wedge drives at the audience with the point between the hashes and the front edge; battery inside it.');
-
-  await add({ counts: 16, name: 'Beams' });
-  await transform(7, `${WINDS}@side1`, 'rotate', { pivot: { x: 50, y: 40 }, degrees: -18 });
-  await transform(7, `${WINDS}@side2`, 'rotate', { pivot: { x: 50, y: 40 }, degrees: 18 });
-  await notes(7, 'm25: the spire opens like searchlights: each arm gate-turns 18° outward about the point.');
-
-  await add({ counts: 24, name: 'Hold' });
-  await transform(8, WINDS, 'scale', { pivot: { x: 50, y: 40 }, factor: .9 });
-  await notes(8, 'm25 to the fermata: the beams draw in toward the point through the rit. and hold.');
-
-  // ===== II. Reflection =====
-  await add({ counts: 16, name: 'Reflection' });
-  await place(9, [
-    { members: { include: WINDS, exclude: ['Flutes', 'Clarinets'] }, shape: { type: 'curve', points: [{ x: 24, y: 24 }, { x: 33, y: 31 }, { x: 43, y: 29 }, { x: 48.5, y: 24 }], mirror: true }, name: 'Reflection' },
-    { members: ['Flutes', 'Clarinets'], shape: { type: 'arc', from: { x: 41, y: 40 }, to: { x: 59, y: 40 }, bulge: '4 steps', toward: 'back' }, name: 'Woodwind feature' },
-    { members: 'battery', shape: { type: 'line', center: { x: 50, y: 15 }, angle: 0, interval: '2 steps' }, name: 'Battery' },
-    { members: 'Color guard', shape: { type: 'line', from: { x: 15, y: 36 }, to: { x: 19, y: 24 }, mirror: true }, name: 'Guard sides' },
-  ]);
-  await notes(9, 'II. Reflection (66): brass and saxes in a curve mirrored on the water line; flutes and clarinets step forward in a small arc for the feature.');
-
-  await add({ counts: 16, name: 'Ripple' });
-  await transform(10, { include: WINDS, exclude: ['Flutes', 'Clarinets'] }, 'expand', { pivot: { x: 50, y: 28 }, factor: 1.12 });
-  await call('move_schedule', { session, set: 10, members: { include: WINDS, exclude: ['Flutes', 'Clarinets'] }, pattern: 'ripple', spread: 6, order: 'from-center' });
-  await notes(10, 'm9 of the ballad: the reflection widens like a ripple from the centre outward.');
-
-  await add({ counts: 16, name: 'Swell' });
-  await place(11, [
-    { members: { include: WINDS, exclude: ['Flutes', 'Clarinets'] }, shape: { type: 'arc', from: { x: 22, y: 33 }, to: { x: 78, y: 33 }, bulge: '9 steps', toward: 'back' }, name: 'Swell' },
-    { members: ['Flutes', 'Clarinets'], shape: { type: 'arc', from: { x: 40, y: 41 }, to: { x: 60, y: 41 }, bulge: '5 steps', toward: 'back' }, name: 'Woodwind feature' },
-  ]);
-  await notes(11, 'Ballad climax: one wide arc open to the audience; woodwinds stay featured in front.');
-
-  await add({ counts: 16, name: 'Glow' });
-  await transform(12, WINDS, 'translate', { forward: 2 });
-  await notes(12, 'The arc leans in two steps for the last phrase.');
-
-  await add({ counts: 8, name: 'Still' });
-  await transform(13, WINDS, 'expand', { pivot: { x: 50, y: 36 }, factor: .95 });
-  await notes(13, 'Rit. and fermata: the arc softens and holds.');
-
-  // ===== III. Rush Hour =====
-  await add({ counts: 16, name: 'Traffic' });
-  await place(14, [
-    { members: WINDS, shape: { type: 'union', parts: [{ type: 'line', from: { x: 22, y: 36 }, to: { x: 40, y: 22 } }, { type: 'line', from: { x: 28, y: 39 }, to: { x: 46, y: 25 } }], counts: [13, 13], mirror: true }, name: 'Lanes' },
-    { members: 'battery', shape: { type: 'block', center: { x: 50, y: 20 }, columns: 4, interval: '2 steps' }, name: 'Battery' },
-    { members: 'Color guard', shape: { type: 'line', from: { x: 14, y: 18 }, to: { x: 22, y: 15 }, mirror: true }, name: 'Guard' },
-  ]);
-  await notes(14, 'III. Rush Hour (176): four diagonal lanes of traffic, mirrored.');
-
-  await add({ counts: 16, name: 'Merge' });
-  await transform(15, `${WINDS}@side1`, 'translate', { forward: 4, side2: 4 });
-  await transform(15, `${WINDS}@side2`, 'translate', { forward: 4, side1: 4 });
-  await notes(15, 'm5: the lanes merge toward the centre, everyone gaining four steps forward.');
-
-  await add({ counts: 16, name: 'Intersection' });
-  await place(16, [{ members: WINDS, shape: { type: 'union', parts: [{ type: 'line', from: { x: 30, y: 18 }, to: { x: 46, y: 32 } }, { type: 'line', from: { x: 30, y: 38 }, to: { x: 46, y: 24 } }], counts: [13, 13], mirror: true }, name: 'Intersection' }]);
-  await notes(16, 'm9: two X intersections, one each side; battery holds the centre.');
-
-  await add({ counts: 16, name: 'Gridlock' });
-  await place(17, [{ members: WINDS, shape: { type: 'block', center: { x: 50, y: 29 }, columns: 13, interval: '2 steps', rankInterval: '2.5 steps' }, name: 'Gridlock' }]);
-  await notes(17, 'm13: gridlock. The lanes jam into one tight block for the accelerando.');
-
-  await add({ arriveAt: { mark: 'Final' }, name: 'Rush' });
-  await transform(18, WINDS, 'translate', { forward: 6 });
-  await call('move_schedule', { session, set: 18, members: WINDS, pattern: 'stabs', hits: [0, 4, 8, 12], burst: 2 });
-  await notes(18, 'Accelerando: the block surges forward in four pushes.');
-
-  await add({ counts: 16, name: 'Skyline at night' });
-  await place(19, [
-    { members: WINDS, shape: { type: 'line', from: 'S1 2 inside 25, 2 in front of FH', to: 'S2 2 inside 25, 2 in front of FH', ranks: 2, rankInterval: '2 steps', stagger: true }, name: 'Company front' },
-    { members: 'battery', shape: { type: 'arc', center: { x: 50, y: 28 }, radius: 4, startAngle: 200, endAngle: 340 }, name: 'Battery' },
-    { members: 'Color guard', shape: { type: 'union', parts: [{ type: 'line', from: { x: 30, y: 24 }, to: { x: 30, y: 16 } }, { type: 'line', from: { x: 38, y: 24 }, to: { x: 38, y: 13 } }], counts: [2, 2], mirror: true }, name: 'Guard towers' },
-  ]);
-  await notes(19, 'Final (192): company front at the front hash; the guard rebuild the skyline behind it.');
-  const check = await call('analysis_run', { session });
-  for (const set of [...new Set(check.data.findings.map(f => f.move.toSet))]) {
-    const r = await call('repair_suggest', { session, set, maxSuggestions: 3 });
-    if (r.data.suggestions.length) await call('repair_apply', { session, suggestion: r.data.suggestions[0].id });
-  }
-  return { session, review: { sets: [1, 3, 6, 9, 11, 14, 17, 19], moves: [4, 18] } };
-}, { profile: 'high-school', features: [{ sets: [9, 10, 11, 12], members: ['Flutes', 'Clarinets'] }] });
+  if (complete) await cleanUp(call, session);
+  return { session, review: { sets: [1, 3, 5, 6, 7, 9, 11, 13, 15, 17], moves: [4, 14], gifs: [16] } };
+}, { profile: 'high-school', features: [{ sets: [9, 10, 11], members: ['Flutes', 'Clarinets'] }] });

@@ -6,7 +6,7 @@ import { ToolError } from './server';
 import type { Performer, Point, Project, Section } from '../types';
 
 export type SectionKind = 'brass' | 'woodwind' | 'battery' | 'pit' | 'guard' | 'other';
-export interface SectionSpec { name: string; count: number; label?: string; singular?: string; color?: string; id?: string; kind?: SectionKind; fixed?: boolean; names?: string[] }
+export interface SectionSpec { equipment?: string; name: string; count: number; label?: string; singular?: string; color?: string; id?: string; kind?: SectionKind; fixed?: boolean; names?: string[] }
 export interface CastPreset { id: string; title: string; field: 'college' | 'high-school' | 'indoor'; tempo: number; sections: SectionSpec[]; roles?: Record<string, string> }
 
 const PIT_165 = ['Synthesizer', 'Marimba 1', 'Vibraphone 1', 'Marimba 2', 'Vibraphone 2', 'Marimba 3', 'Timpani', 'Marimba 4', 'Vibraphone 3', 'Xylophone & crotales', 'Drum kit', 'Electric bass', 'Electric guitar'];
@@ -81,6 +81,14 @@ export function sectionKind(section: Pick<Section, 'name'>, explicit?: SectionKi
 }
 
 /** Builds sections and performers. Labels are prefix + number and stay unique across the cast. */
+/** What a section carries, read from its name (flags, rifles, sabres, instruments), so guard cues and 3D models work out of the box. */
+export function equipmentFor(name: string, kind?: string): string | undefined {
+  const t = name.toLowerCase();
+  const table: [RegExp, string][] = [[/flag|color guard|colour guard/, 'flag'], [/rifle/, 'guard-rifle'], [/sab(re|er)/, 'guard-saber'], [/soprano|trumpet|cornet/, 'trumpet'], [/mello/, 'mellophone'], [/trombone/, 'trombone'],
+    [/baritone|euphonium/, 'euphonium'], [/tuba|sousaphone|contra/, 'tuba'], [/flute|piccolo/, 'flute'], [/clarinet/, 'clarinet'], [/sax/, 'saxophone'], [/snare/, 'snare'], [/tenor(?! sax)|quad/, 'tenors'], [/bass drum/, 'bass-drum']];
+  const hit = table.find(([re]) => re.test(t))?.[1];
+  return hit ?? (kind === 'guard' ? 'flag' : undefined);
+}
 export function buildCast(specs: SectionSpec[]): { sections: Section[]; performers: Performer[]; fixed: string[]; kinds: Record<string, SectionKind> } {
   if (!specs.length) throw new ToolError('Give at least one section.');
   const total = specs.reduce((n, s) => n + s.count, 0);
@@ -95,7 +103,8 @@ export function buildCast(specs: SectionSpec[]): { sections: Section[]; performe
     usedIds.add(id);
     const color = spec.color ?? PALETTE[si % PALETTE.length];
     if (!/^#[0-9a-f]{6}$/i.test(color)) throw new ToolError(`Section ${spec.name}: color must be #rrggbb.`);
-    sections.push({ id, name: spec.name.trim(), color: color.toLowerCase() });
+    const carried = spec.equipment ?? equipmentFor(spec.name, spec.kind);
+    sections.push({ id, name: spec.name.trim(), color: color.toLowerCase(), ...(carried ? { equipment: carried } : {}) });
     kinds[id] = sectionKind(spec, spec.kind);
     const prefix = (spec.label ?? spec.name.replace(/[^A-Za-z]/g, '').slice(0, 2)).toUpperCase().slice(0, 12) || `P${si + 1}`;
     const singular = spec.singular ?? spec.name.replace(/(e?s)$/i, '').trim();

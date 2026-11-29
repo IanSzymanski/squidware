@@ -22,9 +22,9 @@ const lengthS = { type: ['number', 'string'], description: 'Yards, or text with 
 const pointS = { description: 'Point: {x, y} yards (x from the Side 1 goal line, y from the back sideline toward the audience) or drill text "S1 4 outside 40, 8 behind front hash", "50, FH", "S2 2 in 35, on BH".' };
 export const shapeSchema = {
   type: 'object', additionalProperties: true, required: ['type'],
-  description: 'Shape. type: line | company-front | arc | circle | ellipse | block | box | diamond | triangle | wedge | polygon | curve | wave | spiral | scatter | cluster | route | points | union. Angles in degrees: 0 toward Side 2, 90 toward the front sideline. Intervals default to 2 steps. Ranks (line, arc, circle, curve): ranks, rankInterval, stagger; rank 1 is the shape as given, further ranks stack behind it (inside for circles).',
+  description: 'Shape. type: line | company-front | arc | circle | ellipse | block | box | diamond | triangle | wedge | polygon | curve | wave | spiral | scatter | cluster | route | text | points | union. Angles in degrees: 0 toward Side 2, 90 toward the front sideline. Intervals default to 2 steps. Ranks (line, arc, circle, curve): ranks, rankInterval, stagger; rank 1 is the shape as given, further ranks stack behind it (inside for circles).',
   properties: {
-    type: { type: 'string', enum: ['line', 'company-front', 'arc', 'circle', 'ellipse', 'block', 'rectangle', 'box', 'diamond', 'triangle', 'wedge', 'vee', 'chevron', 'polygon', 'curve', 'wave', 'spiral', 'scatter', 'cluster', 'route', 'points', 'union'] },
+    type: { type: 'string', enum: ['line', 'company-front', 'arc', 'circle', 'ellipse', 'block', 'rectangle', 'box', 'diamond', 'triangle', 'wedge', 'vee', 'chevron', 'polygon', 'curve', 'wave', 'spiral', 'scatter', 'cluster', 'route', 'text', 'points', 'union'] },
     route: { type: 'string', description: 'Shape type route: an existing shared route; members spaced along it from start (yards) at interval (closed routes default to even spacing).' }, start: { type: ['number', 'string'], description: 'Route shape: distance along the route of the first member.' },
     name: { type: 'string', description: 'Live formation name.' },
     from: pointS, to: pointS, center: pointS, apex: { ...pointS, description: 'Wedge apex.' }, points: { type: 'array', items: pointS, description: 'Curve/polygon/points vertices.' },
@@ -37,13 +37,14 @@ export const shapeSchema = {
     amplitude: lengthS, cycles: { type: 'number' }, startRadius: lengthS, endRadius: lengthS, turns: { type: 'number' }, closed: { type: 'boolean' }, tension: { type: 'number' },
     region: { type: 'object', description: 'Scatter region: {type: rectangle, from, to} | {type: ellipse, center, radiusX, radiusY} | {type: polygon, points}.' },
     spacing: { ...lengthS, description: 'Scatter minimum spacing (default 3 steps).' }, seed: { type: 'string' }, distribution: { type: 'string', enum: ['uniform', 'clustered'] }, clusterStrength: { type: 'number' },
+    text: { type: 'string', description: 'Shape type text: the word to spell in block letters (A–Z, digits, ! and &), reading from the audience; center and height (yards, front to back; default 12) place it; letterSpacing is the gap as a share of a letter’s width (default 0.45).' }, height: lengthS, letterSpacing: { type: 'number' },
     parts: { type: 'array', items: { type: 'object' }, description: 'Union parts (shapes).' }, counts: { type: 'array', items: { type: 'integer' }, description: 'Members per union part.' },
     reverse: { type: 'boolean', description: 'Reverse slot order along the shape.' }, mirror: { type: 'boolean', description: 'Describe the Side 1 half; the other half is mirrored across the 50 (perfect symmetry).' }, direction: { type: 'string', enum: ['clockwise', 'counterclockwise'] },
   },
 };
 const placementSchema = S.obj({
   members: memberSel, shape: shapeSchema,
-  assign: S.enum(['min-travel', 'section-runs', 'section-ranks', 'section-layers', 'section-columns', 'keep-order', 'by-label', 'reverse-label'], 'min-travel (default): joint minimum squared travel, no in-group crossings on straight paths. section-ranks: rankSections sets which sections stand in each rank (front first), symmetric about the centre by default (order). section-runs: each section contiguous along the shape, ordered by where they stand (or sectionOrder). section-layers: sections in bands from front to back (sectionOrder front first). section-columns: sections in bands from Side 1 to Side 2 (on mirrored shapes, from the sidelines in toward the 50 on both sides). keep-order: member list order along the shape. by-label / reverse-label: natural label order.'),
+  assign: S.enum(['min-travel', 'section-runs', 'section-ranks', 'section-layers', 'section-columns', 'keep-order', 'by-label', 'reverse-label'], 'min-travel (default): joint minimum squared travel, no in-group crossings on straight paths. section-ranks: rankSections sets which sections stand in each rank (front first), symmetric about the centre by default (order); on shapes without ranks (blocks, scatters, clusters, unions) the ranks are depth bands, front first. section-runs: each section contiguous along the shape, ordered by where they stand (or sectionOrder). section-layers: sections in bands from front to back (sectionOrder front first). section-columns: sections in bands from Side 1 to Side 2 (on shapes symmetric about the 50, from the sidelines in toward the 50 on both sides). keep-order: member list order along the shape. by-label / reverse-label: natural label order.'),
   sectionOrder: S.arr(S.str(), 'section-runs: sections in order along the shape; section-layers: front to back; section-columns: Side 1 to Side 2.'),
   rankSections: S.arr(S.arr(S.str()), 'section-ranks: the sections of each rank, front rank first, e.g. [["Sopranos","Mellophones"],["Baritones","Euphoniums","Tubas"]]. Rank sizes follow the sections.'),
   order: S.enum(['center-out', 'outside-in', 'runs'], 'section-ranks (default center-out) and section-runs: center-out puts the first section in the middle and the next ones symmetrically outward; outside-in starts at both ends; runs keeps contiguous runs ordered as listed.'),
@@ -78,7 +79,9 @@ function assign(project: Project, index: number, people: Performer[], shape: Sha
   const rankOf = new Map<number, number>();
   shape.parts.forEach(part => part.slots.forEach(slot => rankOf.set(slot, part.rank ?? 0)));
   const ranked = shape.parts.some(part => (part.rank ?? 0) > 0);
-  const xs = points.map(p => p.x), axis = mirrored ? project.field.width / 2 : (Math.min(...xs) + Math.max(...xs)) / 2;
+  // Shapes symmetric about the 50 band like mirrored ones (from the sidelines inward), whether or not they were built with mirror.
+  const half = project.field.width / 2, symmetric50 = mirrored || (points.length > 1 && points.every(p => points.some(o => Math.abs(o.x - (2 * half - p.x)) < .05 && Math.abs(o.y - p.y) < .05)));
+  const xs = points.map(p => p.x), axis = symmetric50 ? half : (Math.min(...xs) + Math.max(...xs)) / 2;
   const mean = (ids: number[], f: (p: Point) => number) => ids.reduce((sum, i) => sum + f(start[people[i].id]), 0) / Math.max(1, ids.length);
   // Sections take consecutive slots of `ordered`; each section is then assigned inside its slots by minimum travel.
   const fill = (sections: string[], ordered: number[], who: number[]) => {
@@ -89,7 +92,9 @@ function assign(project: Project, index: number, people: Performer[], shape: Sha
       group.forEach((i, k) => { result[i] = slots[pick[k]]; });
     }
   };
-  const symmetric = (slots: number[], how: string) => [...slots].sort((a, b) => (how === 'outside-in' ? -1 : 1) * (Math.abs(points[a].x - axis) - Math.abs(points[b].x - axis)) || points[b].y - points[a].y || points[a].x - points[b].x);
+  // Comparisons round to a micron so mirrored slots, which differ by floating-point noise, pair up exactly.
+  const q = (v: number) => Math.round(v * 1e6) / 1e6, ax = (k: number) => q(Math.abs(points[k].x - axis)), py = (k: number) => q(points[k].y), px = (k: number) => q(points[k].x);
+  const symmetric = (slots: number[], how: string) => [...slots].sort((a, b) => (how === 'outside-in' ? -1 : 1) * (ax(a) - ax(b)) || py(b) - py(a) || px(a) - px(b));
   const presentSections = (who: number[]) => [...new Set(who.map(i => people[i].sectionId))];
   const listed = (o.sectionOrder ?? []).map(name => sectionIdOf(project, name, 'sectionOrder'));
   // Listed sections first; the rest in the order that keeps travel short (by where they stand now).
@@ -105,8 +110,12 @@ function assign(project: Project, index: number, people: Performer[], shape: Sha
   }
   if (strategy === 'section-ranks') {
     const ranks = (o.rankSections ?? []).map(list => list.map(name => sectionIdOf(project, name, 'rankSections')));
+    // Unranked shapes (blocks, scatters, clusters, unions) band by depth: the front-most slots form rank 1, and so on.
+    const depthOrder = [...open].sort((a, b) => py(b) - py(a) || ax(a) - ax(b) || px(a) - px(b));
+    let taken = 0;
+    const bands = ranks.map(secs => { const n = free.filter(i => secs.includes(people[i].sectionId)).length, band = depthOrder.slice(taken, taken + n); taken += n; return band; });
     ranks.forEach((secs, r) => {
-      const who = free.filter(i => secs.includes(people[i].sectionId)), slots = open.filter(k => rankOf.get(k) === r);
+      const who = free.filter(i => secs.includes(people[i].sectionId)), slots = ranked ? open.filter(k => rankOf.get(k) === r) : bands[r];
       if (who.length !== slots.length) throw new ToolError(`Rank ${r + 1} has ${slots.length} dot(s) for ${who.length} performer(s) of ${secs.map(id => project.sections.find(x => x.id === id)!.name).join(', ')}.`);
       const order = o.order === 'runs' ? undefined : o.order ?? 'center-out';
       const sections = secs.filter(sec => who.some(i => people[i].sectionId === sec));
@@ -121,9 +130,9 @@ function assign(project: Project, index: number, people: Performer[], shape: Sha
   if (strategy === 'section-layers' || strategy === 'section-columns') {
     // Bands front to back (layers: by rank on ranked shapes, else by depth) or Side 1 to Side 2 (columns; mirrored shapes band from the sidelines toward the 50).
     const ordered = [...open].sort((a, b) => strategy === 'section-layers'
-      ? (ranked ? (rankOf.get(a) ?? 0) - (rankOf.get(b) ?? 0) : 0) || points[b].y - points[a].y || Math.abs(points[a].x - axis) - Math.abs(points[b].x - axis) || points[a].x - points[b].x
-      : mirrored ? Math.abs(points[b].x - axis) - Math.abs(points[a].x - axis) || points[b].y - points[a].y || points[a].x - points[b].x : points[a].x - points[b].x || points[b].y - points[a].y);
-    const sections = sectionsBy(free, ids => strategy === 'section-layers' ? -mean(ids, p => p.y) : mirrored ? -mean(ids, p => Math.abs(p.x - axis)) : mean(ids, p => p.x));
+      ? (ranked ? (rankOf.get(a) ?? 0) - (rankOf.get(b) ?? 0) : 0) || py(b) - py(a) || ax(a) - ax(b) || px(a) - px(b)
+      : symmetric50 ? ax(b) - ax(a) || py(b) - py(a) || px(a) - px(b) : px(a) - px(b) || py(b) - py(a));
+    const sections = sectionsBy(free, ids => strategy === 'section-layers' ? -mean(ids, p => p.y) : symmetric50 ? -mean(ids, p => Math.abs(p.x - axis)) : mean(ids, p => p.x));
     fill(sections, ordered, free);
     return result;
   }

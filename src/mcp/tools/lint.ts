@@ -160,7 +160,7 @@ export function lint(s: Session, profile: LintProfile, options: { sets?: number[
     }
     // Battery against the winds: front-to-back separation the ensemble can keep in time at this tempo.
     const battery = marching.filter(x => kinds.get(x.id) === 'battery'), winds = marching.filter(x => kinds.get(x.id) === 'brass' || kinds.get(x.id) === 'woodwind');
-    const tempoHere = tempoAt(p, setStartCount(p, i)), phaseLimit = (profile.phasing?.bands ?? [[120, 16], [160, 13], [400, 11]]).find(([max]) => tempoHere <= max)?.[1];
+    const tempoHere = tempoAt(p, setStartCount(p, i)) / pulseAt(p, setStartCount(p, i)), phaseLimit = (profile.phasing?.bands ?? [[120, 16], [160, 13], [400, 11]]).find(([max]) => tempoHere <= max)?.[1];
     if (battery.length >= 3 && winds.length >= 4 && phaseLimit) {
       // Front-to-back separation of the medians: what the audience hears as drums and horns arriving apart.
       const median = (v: number[]) => { const a = [...v].sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };
@@ -168,14 +168,17 @@ export function lint(s: Session, profile: LintProfile, options: { sets?: number[
       if (gap > phaseLimit) out.push({ rule: 'phasing', severity: 'warning', set: n, performers: [], rationale: `The battery stands ${Math.round(gap * 10) / 10} yd ${by < wy ? 'behind' : 'in front of'} the winds (front to back, median to median) at ${Math.round(tempoHere)} counts/min; past about ${phaseLimit} yd at this tempo drums and horns reach the audience apart and the winds hear the battery late. Bring the battery within ${phaseLimit} yd${by < wy ? ' behind the winds' : ''}, or thin the texture here.`, data: { yards: Math.round(gap * 10) / 10, limit: phaseLimit, tempo: Math.round(tempoHere) } });
     }
     // Sections mixed together: share of wind players whose nearest neighbour is from their own section.
-    const windSections = p.sections.filter(sec => winds.filter(x => x.sectionId === sec.id).length >= 4);
+    // At an impact every wind section counts; in a featured passage only the featured sections do.
+    const impactHere = isImpact(profile, `${set.name} ${set.notes}`), featureHere = options.features?.filter(f => f.sets.includes(n)) ?? [];
+    const featuredIds = new Set(featureHere.flatMap(f => f.members));
+    const windSections = p.sections.filter(sec => winds.filter(x => x.sectionId === sec.id).length >= 4 && (impactHere || !featureHere.length || winds.some(x => x.sectionId === sec.id && featuredIds.has(x.id))));
     if (windSections.length >= 2) {
       const pool = [...winds, ...battery], counted = winds.filter(x => windSections.some(sec => sec.id === x.sectionId));
       const same = counted.filter(x => { let best: Performer | undefined, bd = Infinity; for (const y of pool) { if (y.id === x.id) continue; const d = dist2(pos[x.id], pos[y.id]); if (d < bd) { bd = d; best = y; } } return best?.sectionId === x.sectionId; }).length;
       const cohesion = same / Math.max(1, counted.length), limits = profile.interleave ?? { impactCohesion: .5, noteCohesion: .35 };
       cohesionBySet.push({ set: n, cohesion });
-      const impact = isImpact(profile, `${set.name} ${set.notes}`) || !!options.features?.some(f => f.sets.includes(n));
-      if (impact && cohesion < limits.impactCohesion) out.push({ rule: 'interleaved-sections', severity: 'warning', set: n, performers: [], rationale: `At this impact only ${Math.round(cohesion * 100)}% of the wind players stand next to their own section; mixed sections blur the sound and the picture. Keep sections in runs or blocks (assign section-runs, section-ranks or section-columns).`, data: { cohesion: Math.round(cohesion * 100) / 100 } });
+      const impact = impactHere || featureHere.length > 0;
+      if (impact && cohesion < limits.impactCohesion) out.push({ rule: 'interleaved-sections', severity: 'warning', set: n, performers: [], rationale: `At this ${impactHere ? 'impact' : 'feature'} only ${Math.round(cohesion * 100)}% of the ${impactHere ? 'wind' : 'featured'} players stand next to their own section; mixed sections blur the sound and the picture. Keep sections in runs or blocks (assign section-runs, section-ranks or section-columns).`, data: { cohesion: Math.round(cohesion * 100) / 100 } });
       else if (cohesion < limits.noteCohesion) mixedSets.push(n);
     }
     // Arrivals off the downbeat.

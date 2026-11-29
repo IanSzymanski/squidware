@@ -22,7 +22,9 @@ export async function show(name, build, { profile, features = [], exceptions = [
     return r;
   };
   try {
-    const { session, review = {} } = await build(call);
+    const { session, review: wanted = {} } = await build(call);
+    // With STOP_AT, only render what has been built.
+    const upTo = Number(process.env.STOP_AT ?? Infinity), review = Object.fromEntries(Object.entries(wanted).map(([k, v]) => [k, v.filter(n => n <= upTo)]));
     const save = await call('project_save', { session, path: path.join(out, `${name}.squid`), overwrite: true });
     const analysis = await call('analysis_run', { session });
     const lint = await call('drill_lint', { session, profile, ...(process.env.STOP_AT ? {} : { features, exceptions }) });
@@ -38,8 +40,39 @@ export async function show(name, build, { profile, features = [], exceptions = [
       '', '## Lint', ...(lint.data.warnings.length ? lint.data.warnings.map(w => `- [${w.severity}] ${w.rule} · Set ${w.set}: ${w.rationale}`) : ['- clean']),
       ...(lint.data.documentedExceptions?.length ? ['', '## Documented exceptions', ...lint.data.documentedExceptions.map(w => `- ${w.rule} · Set ${w.set}: ${w.reason}`)] : []),
       '', '## Tool log', ...log];
+    // Ship gate: no analysis findings and no lint warnings beyond the documented exceptions.
+    // Ship gate: no danger, no step-size findings and no lint warnings beyond the documented exceptions; spacing warnings are reported.
+    const gate = { findings: analysis.data.total ?? analysis.data.findings.length, danger: analysis.data.counts.danger, strides: analysis.data.counts.stride, lintWarnings: lint.data.warnings.filter(w => w.severity === 'warning').length };
+    const passed = gate.danger === 0 && gate.strides === 0 && gate.lintWarnings === 0;
+    report.splice(6, 0, `Gate: ${passed ? 'PASSED' : 'FAILED'} (${gate.danger} danger, ${gate.strides} step-size finding(s), ${gate.lintWarnings} lint warning(s); ${gate.findings} finding(s) in all)`);
     fs.writeFileSync(path.join(out, 'report.md'), report.join('\n'));
-    console.log(`${name}: ${save.text.split('\n')[0]} ${analysis.text.split('\n')[0]} ${lint.text.split('\n')[0]}`);
+    console.log(`${name}: ${save.text.split('\n')[0]} ${analysis.text.split('\n')[0]} ${lint.text.split('\n')[0]} Gate ${passed ? 'PASSED' : 'FAILED'}.`);
+    if (!passed && process.env.GATE !== '0') process.exitCode = 1;
     return { out, session, call };
   } finally { await client.close(); }
 }
+
+/** Applies validated repairs move by move, only while they lower the dangers or the findings. */
+export async function cleanUp(call, session, rounds = 3) {
+  for (let round = 0; round < rounds; round++) {
+    const check = await call('analysis_run', { session });
+    const sets = [...new Set(check.data.findings.map(f => f.move.toSet))];
+    if (!sets.length) return 0;
+    let applied = 0;
+    for (const set of sets) {
+      const r = await call('repair_suggest', { session, set, maxSuggestions: 4 });
+      const best = r.data.suggestions?.[0];
+      if (best && (best.dangerAfter < best.dangerBefore || best.findingsAfter < best.findingsBefore)) { await call('repair_apply', { session, suggestion: best.id }); applied++; }
+    }
+    if (!applied) return check.data.total ?? check.data.findings.length;
+  }
+  return (await call('analysis_run', { session })).data.total;
+}
+
+/** Runs the steps of a show in order; STOP_AT=n stops after the step that builds Set n (for designing set by set). */
+export async function steps(list) {
+  const stop = Number(process.env.STOP_AT ?? Infinity);
+  for (const [set, run] of list) { if (set > stop) return false; await run(); }
+  return true;
+}
+

@@ -1,7 +1,14 @@
-// "Gridiron Classic": a 220-member college show band in the traditional high-step style: fanfare, march, swing feature, alma mater, fight-song closer.
-import { show } from './common.mjs';
+// "Gridiron Classic": a 220-member college show band in the traditional style: fanfare, march, swing feature, alma mater
+// with a letter form, fight-song closer. The winds keep one organisation throughout, mirrored columns from the sidelines
+// in (sousaphones outside, the saxophones at the centre), so blocks, fronts and arcs change shape without sections crossing;
+// the drumline stays close behind the winds, and the guard works the flanks and corners, moving every phrase.
+import { cleanUp, show, steps } from './common.mjs';
 
-const WINDS = 'winds';
+const COLUMNS = ['Sousaphones', 'Baritones', 'Trombones', 'Mellophones', 'Trumpets', 'Clarinets', 'Piccolos', 'Tenor saxes', 'Alto saxes'];
+const DRUMS = ['Snares', 'Tenors', 'Bass drums', 'Cymbals'];
+const P = (x, y) => ({ x, y });
+const line = (from, to, extra = {}) => ({ type: 'line', from, to, ...extra });
+
 await show('gridiron-classic', async call => {
   const { data: p } = await call('project_create', { title: 'Gridiron Classic', ensemble: 'College marching band · 220', preset: 'college-band-220' });
   const session = p.session;
@@ -9,6 +16,12 @@ await show('gridiron-classic', async call => {
   const add = args => call('set_add', { session, ...args });
   const notes = (set, text) => call('set_update', { session, set, notes: text });
   const transform = (set, members, op, args) => call('move_transform', { session, set, members, op, ...args });
+  const face = (set, members, how) => call('facings_set', { session, set, members, ...how });
+  const winds = (shape, extra = {}) => ({ members: 'winds', shape, assign: 'section-columns', sectionOrder: COLUMNS, name: 'Band', ...extra });
+  const drums = (shape, extra = {}) => ({ members: 'battery', shape, assign: 'section-layers', sectionOrder: DRUMS, name: 'Drumline', ...extra });
+  const guard = (shape, extra = {}) => ({ members: 'Color guard', shape, name: 'Guard', ...extra });
+  const drumBlock = (x, y) => drums({ type: 'block', center: P(x, y), columns: 7, rows: 4, interval: '2 steps' });
+
   await call('timing_import', { session, source: { kind: 'sections', sections: [
     { label: 'Fanfare', measures: 4, meter: '4/4', tempo: 112 },
     { label: 'March', measures: 32, meter: '2/4', tempo: 144 },
@@ -17,82 +30,148 @@ await show('gridiron-classic', async call => {
     { label: 'Fight', measures: 16, tempo: 160 },
     { label: 'Tag', measures: 2, tempo: 160 },
   ] } });
-  await call('rules_set', { session, defaults: { minimumSpacing: 1, maximumStride: '5 to 5' }, sections: [{ section: 'Color guard', minimumSpacing: 1.25, maximumStride: 1.6 }] });
-  const LAYERS = ['Trumpets', 'Mellophones', 'Trombones', 'Baritones', 'Alto saxes', 'Tenor saxes', 'Clarinets', 'Piccolos', 'Sousaphones'];
+  await call('rules_set', { session, profile: 'college-band' });
+  await call('equipment_set', { session, members: 'Color guard', equipment: 'flag', flagColor: 'gold' });
 
-  await place(1, [
-    { members: WINDS, shape: { type: 'block', center: '50, 4 behind FH', columns: 21, interval: '3 steps', rankInterval: '3 steps' }, assign: 'section-layers', sectionOrder: LAYERS, name: 'Block band' },
-    { members: 'battery', shape: { type: 'block', center: '50, on BH', columns: 7, interval: '2 steps' }, assign: 'section-layers', sectionOrder: ['Snares', 'Tenors', 'Bass drums', 'Cymbals'], name: 'Drumline' },
-    { members: 'Color guard', shape: { type: 'line', from: 'S1 on the 30, 17 in front of FH', to: 'S2 on the 30, 17 in front of FH' }, name: 'Guard front' },
+  const complete = await steps([
+    [1, async () => {
+      await place(1, [
+        winds({ type: 'block', center: P(40.6, 26), columns: 12, rows: 7, interval: '2.5 steps', mirror: true }, { name: 'Block band' }),
+        drumBlock(50, 17.5),
+        guard({ type: 'block', center: P(21, 26), columns: 4, rows: 3, interval: 2.2, mirror: true }, { name: 'Flags' }),
+      ]);
+      await face(1, 'all', { face: 'box' });
+      await notes(1, 'Fanfare (112): one block band across the 50, sousaphones on the outside files, brass then woodwinds toward the centre and the saxophones in the middle; drumline block right behind; two blocks of gold flags framing it.');
+    }],
+    [2, async () => {
+      await add({ arriveAt: { mark: 'March' }, name: 'Step off' });
+      await transform(2, ['winds', 'battery'], 'translate', { forward: 6 });
+      await transform(2, 'Color guard@side1', 'rotate', { degrees: 45, pivot: P(21, 26) });
+      await transform(2, 'Color guard@side2', 'rotate', { degrees: -45, pivot: P(79, 26) });
+      await notes(2, 'March (144, 2/4): the band steps off six steps toward the audience; the flag blocks pinwheel 45°.');
+    }],
+    [3, async () => {
+      await add({ counts: 16, name: 'Split' });
+      await transform(3, 'winds@side1', 'translate', { side1: 8 });
+      await transform(3, 'winds@side2', 'translate', { side2: 8 });
+      await transform(3, 'battery', 'translate', { forward: 6 });
+      await call('move_schedule', { session, set: 3, members: 'battery', pattern: 'late', counts: 6 });
+      await place(3, [guard(line(P(14, 22), P(14, 36), { mirror: true, ranks: 2, rankInterval: 2.2 }), { name: 'Flag lines' })]);
+      await notes(3, 'm9: the block splits into two, eight steps apart, and the drumline steps up into the gap; the flags form lines on the flanks.');
+    }],
+    [4, async () => {
+      await add({ counts: 16, name: 'Pinwheel' });
+      await transform(4, 'winds@side1', 'rotate', { degrees: -40, pivot: 'centroid' });
+      await transform(4, 'winds@side2', 'rotate', { degrees: 40, pivot: 'centroid' });
+      await place(4, [guard(line(P(12, 30), P(18, 40), { mirror: true, ranks: 2, rankInterval: 2.2 }), { name: 'Flag lines' })]);
+      await notes(4, 'm17: both blocks pinwheel 40° about their centres, opposite ways; the flags swing to the front corners.');
+    }],
+    [5, async () => {
+      await add({ counts: 16, name: 'Unwind' });
+      await transform(5, 'winds@side1', 'combined', { ops: [{ op: 'rotate', degrees: 40, pivot: 'centroid' }, { op: 'translate', forward: 3 }] });
+      await transform(5, 'winds@side2', 'combined', { ops: [{ op: 'rotate', degrees: -40, pivot: 'centroid' }, { op: 'translate', forward: 3 }] });
+      await transform(5, 'battery', 'translate', { forward: 2 });
+      await place(5, [guard(line(P(10, 26), P(10, 38), { mirror: true, ranks: 2, rankInterval: 2.2 }), { name: 'Flag lines' })]);
+      await notes(5, 'm25: the blocks wheel back square while they drive three steps forward.');
+    }],
+    [6, async () => {
+      await add({ arriveAt: { mark: 'Swing' }, name: 'Company front' });
+      await place(6, [
+        winds(line(P(23, 35), P(49.3, 35), { mirror: true, ranks: 4, rankInterval: '2.4 steps' }), { name: 'Company front' }),
+        drumBlock(50, 25.5),
+        guard({ type: 'block', center: P(13, 27), columns: 3, rows: 4, interval: 2.2, mirror: true }, { name: 'Flag blocks' }),
+      ]);
+      await face(6, 'all', { face: 'box' });
+      await notes(6, 'Swing (152): company front, four ranks deep from the 23 to the 23, every section in its own files; drumline behind the centre; flag blocks on the flanks.');
+    }],
+    [7, async () => {
+      await add({ counts: 16, name: 'Sax break' });
+      await transform(7, ['Alto saxes', 'Tenor saxes'], 'translate', { forward: 5 });
+      await transform(7, 'Color guard', 'translate', { forward: 4 });
+      await face(7, ['Alto saxes', 'Tenor saxes'], { toward: 'box' });
+      await notes(7, 'Swing m5: the saxophones, at the centre of the front, step five steps out for their break; the flags step up on the flanks.');
+    }],
+    [8, async () => {
+      await add({ counts: 16, name: 'Wedge' });
+      await place(8, [
+        winds({ type: 'wedge', apex: P(50, 41), pointing: 'front', spread: 150, interval: '2.4 steps', ranks: 4, rankInterval: '2.4 steps' }, { name: 'Wedge' }),
+        drumBlock(50, 26.5),
+        guard(line(P(8, 38), P(14, 46), { mirror: true, ranks: 2, rankInterval: 2.2 }), { name: 'Flag lines' }),
+      ]);
+      await face(8, 'all', { face: 'box' });
+      await notes(8, 'Swing m9: the front folds into a three-rank wedge aimed at the audience, the trumpets at its point; the drumline inside its arms.');
+    }],
+    [9, async () => {
+      await add({ counts: 16, name: 'Shout' });
+      await transform(9, ['winds', 'battery'], 'expand', { factor: 1.12, pivot: P(50, 41) });
+      await place(9, [guard(line(P(8, 34), P(12, 44), { mirror: true, ranks: 2, rankInterval: 2.2 }), { name: 'Flag lines' })]);
+      await call('visual_cue', { session, set: 9, members: 'Color guard', cue: 'flag-up', start: 12, end: 16 });
+      await notes(9, 'Swing m13, the shout chorus: the wedge opens wider; flags up on the last four counts.');
+    }],
+    [10, async () => {
+      await add({ arriveAt: { mark: 'Alma Mater' }, name: 'Dome' });
+      await place(10, [
+        winds({ type: 'arc', center: P(50, 0), radius: 40, startAngle: 46, endAngle: 134, ranks: 4, rankInterval: '2.4 steps' }, { name: 'Dome' }),
+        drumBlock(50, 26),
+        guard(line(P(9, 28), P(9, 40), { mirror: true, ranks: 2, rankInterval: 2.2 }), { name: 'Flag lines' }),
+      ]);
+      await face(10, 'all', { face: 'box' });
+      await notes(10, 'Alma Mater (76): the wedge rounds into a four-rank dome toward the audience; the drumline under it; flags on the flanks.');
+    }],
+    [11, async () => {
+      await add({ arriveAt: { mark: 'Alma Mater', measure: 5 }, name: 'Hymn' });
+      await place(11, [
+        winds(line(P(23, 36), P(49.3, 36), { mirror: true, ranks: 4, rankInterval: '2.4 steps' }), { name: 'Hymn' }),
+        drumBlock(50, 26.5),
+        guard(line(P(9, 30), P(9, 42), { mirror: true, ranks: 2, rankInterval: 2.2 }), { name: 'Flag lines' }),
+      ]);
+      await face(11, 'all', { face: 'box' });
+      await notes(11, 'Alma Mater m5 into the fermata: the dome settles into one long line of four ranks for the last phrase of the hymn.');
+    }],
+    [12, async () => {
+      await add({ arriveAt: { mark: 'Fight' }, name: 'Fight' });
+      await place(12, [
+        winds({ type: 'wedge', apex: P(50, 43.5), pointing: 'front', spread: 150, interval: '2.4 steps', ranks: 4, rankInterval: '2.4 steps' }, { name: 'Charge' }),
+        drumBlock(50, 28.5),
+        guard(line(P(6, 30), P(6, 42), { mirror: true, ranks: 2, rankInterval: 2.2 }), { name: 'Flag lines' }),
+      ]);
+      await notes(12, 'Fight (160): the line folds into the wedge again, two yards closer than in the swing.');
+    }],
+    [13, async () => {
+      await add({ counts: 16, name: 'Drive' });
+      await place(13, [
+        winds(line(P(23, 39), P(49.3, 39), { mirror: true, ranks: 4, rankInterval: '2.4 steps' }), { name: 'Drive' }),
+        drumBlock(50, 29.5),
+        guard({ type: 'block', center: P(9, 33), columns: 3, rows: 4, interval: 2.2, mirror: true }, { name: 'Flag blocks' }),
+      ]);
+      await call('move_schedule', { session, set: 13, members: 'winds', pattern: 'ripple', order: 'to-center', spread: 6 });
+      await notes(13, 'Fight m5: the wedge flattens from the ends in into a front three yards closer.');
+    }],
+    [14, async () => {
+      await add({ counts: 8, name: 'Gate' });
+      await transform(14, 'winds@side1', 'rotate', { degrees: -10, pivot: P(49.3, 40.9) });
+      await transform(14, 'winds@side2', 'rotate', { degrees: 10, pivot: P(50.7, 40.9) });
+      await place(14, [guard(line(P(5, 34), P(8, 44), { mirror: true, ranks: 2, rankInterval: 2.2 }), { name: 'Flag lines' })]);
+      await face(14, 'all', { toward: 'box' });
+      await notes(14, 'Fight m7: both halves gate back ten degrees about the 50, a shallow V aimed at the audience.');
+    }],
+    [15, async () => {
+      await add({ arriveAt: { mark: 'Tag' }, name: 'STATE' });
+      await place(15, [
+        { members: 'winds', shape: { type: 'text', text: 'STATE', center: P(50, 34), height: 19, letterSpacing: .3 }, name: 'STATE', assign: 'min-travel' },
+        drums({ type: 'block', center: P(50, 22.7), columns: 14, rows: 2, interval: '2 steps' }),
+        guard(line(P(3, 34), P(5, 46), { mirror: true, ranks: 2, rankInterval: 2.2 }), { name: 'Flag lines' }),
+      ]);
+      await face(15, 'all', { toward: 'box' });
+      await notes(15, 'Fight m9 to the tag: the band spells STATE across the field in nineteen-yard letters, the drumline in two ranks just behind them.');
+    }],
+    [16, async () => {
+      await add({ counts: 8, name: 'Tag' });
+      await place(16, [guard(line(P(3, 36), P(5, 47), { mirror: true, ranks: 2, rankInterval: 2.2 }), { name: 'Flag lines' })]);
+      await call('visual_cue', { session, set: 16, members: 'Color guard', cue: 'flag-up', start: 2, end: 8 });
+      await notes(16, 'Tag: the letters hold; the flags rise on the final chord.');
+    }],
   ]);
-  await notes(1, 'Fanfare: block band at the 50, trumpets in the front rank and sousaphones in the back; drumline block behind; guard across the front.');
-
-  await add({ arriveAt: { mark: 'March' }, name: 'Step off' });
-  await transform(2, [WINDS, 'battery'], 'translate', { back: 4 });
-  await notes(2, 'Step off in high step: everyone backfields four steps on the last fanfare bar.');
-
-  await add({ counts: 16, name: 'Split' });
-  await transform(3, `${WINDS}@side1`, 'translate', { side1: 8 });
-  await transform(3, `${WINDS}@side2`, 'translate', { side2: 8 });
-  await notes(3, 'm5 of the march: the block splits down the 50 into two blocks sliding eight steps apart.');
-
-  await add({ counts: 16, name: 'Pinwheel' });
-  await transform(4, `${WINDS}@side1`, 'rotate', { pivot: 'S1 2 outside 40, 4 behind FH', degrees: -20 });
-  await transform(4, `${WINDS}@side2`, 'rotate', { pivot: 'S2 2 outside 40, 4 behind FH', degrees: 20 });
-  await notes(4, 'm13: the two blocks pinwheel 20° about their inside front corners (the outside files take big steps, the inside files nearly mark time).');
-
-  await add({ counts: 16, name: 'Company front' });
-  await place(5, [
-    { members: WINDS, shape: { type: 'line', from: 'S1 on the 15, 4 behind FH', to: 'S2 on the 15, 4 behind FH', ranks: 3, rankInterval: '2 steps', stagger: true }, name: 'Front' },
-    { members: 'battery', shape: { type: 'line', from: 'S1 on the 40, 4 in front of BH', to: 'S2 on the 40, 4 in front of BH', ranks: 2, rankInterval: '2 steps' }, name: 'Drums' },
-  ]);
-  await notes(5, 'm21: the blocks unfold into a three-rank company front goal line to goal line style (15 to 15).');
-
-  await add({ counts: 16, name: 'Push' });
-  await transform(6, WINDS, 'translate', { forward: 6 });
-  await call('move_schedule', { session, set: 6, members: WINDS, pattern: 'ripple', spread: 6, order: 'from-center' });
-  await notes(6, 'm29: the front pushes forward six steps, rippling out from the 50.');
-
-  await add({ counts: 16, name: 'Swing wedge' });
-  await place(7, [{ members: 'Color guard', shape: { type: 'line', from: { x: 9, y: 44 }, to: { x: 25, y: 44 }, mirror: true }, name: 'Guard sides' }, { members: WINDS, shape: { type: 'union', parts: [{ type: 'wedge', apex: '50, 4 in front of FH', pointing: 'front', spread: 140, interval: '2 steps' }, { type: 'wedge', apex: '50, on FH', pointing: 'front', spread: 140, interval: '2 steps' }, { type: 'wedge', apex: '50, 2 behind FH', pointing: 'front', spread: 140, interval: '2 steps' }], counts: [61, 57, 50] }, name: 'Swing wedge' }]);
-  await notes(7, 'Swing (152), m5: a triple wedge points at the press box.');
-
-  await add({ counts: 16, name: 'Shuffle' });
-  await transform(8, WINDS, 'expand', { pivot: '50, 4 in front of FH', factor: 1.12 });
-  await notes(8, 'The wedge opens out, growing 12% from its point.');
-
-  await add({ counts: 32, name: 'Shout' });
-  await place(9, [{ members: WINDS, shape: { type: 'block', center: '50, 4 behind FH', columns: 22, interval: '3 steps', rankInterval: '2.5 steps', stagger: true }, name: 'Shout block' }]);
-  await notes(9, 'The shout chorus: a staggered block with trumpets in front.');
-
-  await add({ counts: 16, name: 'Concert arc' });
-  await place(10, [
-    { members: WINDS, shape: { type: 'arc', from: 'S1 on the 22, 6 behind FH', to: 'S2 on the 22, 6 behind FH', bulge: '12 steps', toward: 'front', ranks: 4, rankInterval: '2 steps' }, name: 'Concert arc' },
-    { members: 'battery', shape: { type: 'arc', center: '50, 4 in front of BH', radius: '10 steps', startAngle: 205, endAngle: 335, ranks: 2, rankInterval: '2 steps' }, name: 'Drum arc' },
-    { members: 'Color guard', shape: { type: 'line', from: { x: 2, y: 40 }, to: { x: 16, y: 47 }, mirror: true }, name: 'Guard corners' },
-  ]);
-  await notes(10, 'Alma Mater (76), m5: the concert arc faces the stands in four ranks; drums arc behind; guard to the front corners.');
-
-  await add({ counts: 16, name: 'Alma Mater hold' });
-  await transform(11, WINDS, 'translate', { forward: 2 });
-  await notes(11, 'The arc leans in two steps over the last phrase and holds through the fermata.');
-
-  await add({ counts: 16, name: 'Block again' });
-  await place(12, [{ members: WINDS, shape: { type: 'block', center: '50, 4 behind FH', columns: 21, interval: '3 steps', rankInterval: '3 steps' }, name: 'Fight block' }]);
-  await notes(12, 'Fight (160), m5: back to block band for the fight song.');
-
-  await add({ counts: 32, name: 'Target' });
-  await place(13, [{ members: WINDS, shape: { type: 'union', parts: [{ type: 'circle', center: '50, on FH', radius: 14 }, { type: 'circle', center: '50, on FH', radius: 11.5 }, { type: 'circle', center: '50, on FH', radius: 9 }], counts: [68, 56, 44] }, name: 'Target' }, { members: 'battery', shape: { type: 'arc', center: '50, 10 behind BH', radius: '10 steps', startAngle: 205, endAngle: 335, ranks: 2, rankInterval: '2 steps' }, name: 'Drum arc' }]);
-  await notes(13, 'm9 of the fight song: the target, three concentric rings centred on the 50 at the front hash; drums arc behind.');
-
-  await add({ counts: 16, name: 'Final front' });
-  await place(14, [
-    { members: WINDS, shape: { type: 'line', from: 'S1 on the 18, 2 in front of FH', to: 'S2 on the 18, 2 in front of FH', ranks: 4, rankInterval: '2 steps', stagger: true }, name: 'Final front' },
-  ]);
-  await notes(14, 'Final chorus: four-rank company front from the 18 to the 18 at the front hash; guard flags at the front corners.');
-
-  await add({ counts: 8, name: 'Tag' });
-  await transform(15, WINDS, 'translate', { forward: 4 });
-  await notes(15, 'Tag: four steps forward on the button.');
-  return { session, review: { sets: [1, 5, 7, 10, 13, 14], moves: [4] } };
-}, { profile: 'college-band' });
+  if (complete) await cleanUp(call, session);
+  return { session, review: { sets: [1, 3, 4, 6, 7, 8, 10, 12, 14, 15], moves: [5, 15] } };
+}, { profile: 'college-band', features: [{ sets: [7], members: ['Alto saxes', 'Tenor saxes'] }] });

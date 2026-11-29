@@ -8,6 +8,7 @@ import { CHOREOGRAPHY_LIMITS, incompatibleFlagPerformers } from '../../choreogra
 import { equipmentKey, guardCatalog, instrumentCatalog } from '../../equipment';
 import { frontEnsembleCatalog, isFrontEnsembleModel, type FrontEnsembleModel } from '../../frontEnsemble';
 import { STAGING_LIMITS, type StagingPose } from '../../staging';
+import { isCustomSurface } from '../../surfaces';
 import { effectiveMove } from '../../groupMotion';
 import { sampleProject, setStartCount } from '../../domain';
 import { centroid } from '../../authoring/geometry';
@@ -314,10 +315,11 @@ export const visualTools: Tool<Context>[] = [
   {
     name: 'pit_layout', title: 'Front ensemble layout',
     description: `Lays out the front ensemble along the front sideline: one instrument prop per player (${Object.keys(frontEnsembleCatalog).join(', ')}) with its real footprint, each player standing behind their instrument facing the audience, in every set. instruments lists models in order from Side 1 (default: marimbas and vibraphones in the middle, keyboards, timpani and racks at the ends); gap is the space between instruments (default 0.75 yd); center defaults to the 50.`,
-    inputSchema: S.obj({ session, members: memberSel, instruments: S.arr(S.enum(Object.keys(frontEnsembleCatalog))), gap: lengthS, center: pointS, depthFromSideline: lengthS }, ['session']),
+    inputSchema: S.obj({ session, members: memberSel, instruments: S.arr(S.enum(Object.keys(frontEnsembleCatalog))), gap: lengthS, center: pointS, depthFromSideline: lengthS, rows: S.int('1 (default) or 2: keyboards in front, timpani, synths and racks in a second row behind them.') }, ['session']),
     run(args, ctx) {
       const s = sessionOf(ctx, args), p = s.project;
-      const people = sortedLabels(args.members === undefined ? p.performers.filter(x => s.fixed.has(x.id)) : members(s, args.members, 'members'));
+      // A list of members keeps its order from Side 1; any other selector runs in label order.
+      const people = args.members === undefined ? sortedLabels(p.performers.filter(x => s.fixed.has(x.id))) : Array.isArray(args.members) ? (args.members as unknown[]).flatMap(m => members(s, m, 'members')) : sortedLabels(members(s, args.members, 'members'));
       if (!people.length) throw new ToolError('No front ensemble: give members (for example "pit").');
       const n = people.length, defaults: FrontEnsembleModel[] = [];
       // Keyboards in the middle, voices and percussion outward.
@@ -325,13 +327,22 @@ export const visualTools: Tool<Context>[] = [
       for (let k = 0; k < n; k++) defaults.push(k < n - ends.length || n <= 4 ? middle[k % middle.length] : ends[k - (n - ends.length)]);
       const models = ((args.instruments as FrontEnsembleModel[] | undefined) ?? defaults).slice(0, n);
       if (models.length < n) throw new ToolError(`instruments lists ${models.length} for ${n} players; give one per player.`);
-      const gap = args.gap === undefined ? .75 : length(args.gap as never, 'yards', 'gap');
-      const widths = models.map(m => frontEnsembleCatalog[m].width), total = widths.reduce((a, b) => a + b, 0) + gap * (n - 1);
+      const gap = args.gap === undefined ? (isCustomSurface(p.field) ? .3 : .75) : length(args.gap as never, 'yards', 'gap');
       const c = args.center === undefined ? { x: p.field.width / 2, y: p.field.height } : point(p, args.center as PointInput, 'center');
       const sideline = args.depthFromSideline === undefined ? .25 : length(args.depthFromSideline as never, 'yards', 'depthFromSideline');
-      if (total > p.field.width) throw new ToolError(`The instruments need ${Math.round(total)} yd side to side; the field is ${p.field.width} yd. Narrow the gap or list fewer.`);
-      let x = Math.max(0, Math.min(p.field.width - total, c.x - total / 2));
-      const placed = models.map((model, k) => { const d = frontEnsembleCatalog[model], at = { x: x + d.width / 2, y: Math.min(p.field.height, c.y) - sideline - d.depth / 2 }; x += d.width + gap; return { model, at, d, player: people[k] }; });
+      // Two rows put keyboards in front and timpani, keyboards and racks behind their players.
+      const keyboard = (m: FrontEnsembleModel) => m === 'marimba' || m === 'vibraphone' || m === 'xylophone';
+      const rows = Number(args.rows ?? 1) === 2 ? [models.map((_, k) => k).filter(k => keyboard(models[k])), models.map((_, k) => k).filter(k => !keyboard(models[k]))] : [models.map((_, k) => k)];
+      const placed: { model: FrontEnsembleModel; at: Point; d: typeof frontEnsembleCatalog[FrontEnsembleModel]; player: Performer }[] = [];
+      let front = Math.min(p.field.height, c.y) - sideline, total = 0;
+      for (const row of rows.filter(r => r.length)) {
+        const width = row.reduce((a, k) => a + frontEnsembleCatalog[models[k]].width, 0) + gap * (row.length - 1), depth = Math.max(...row.map(k => frontEnsembleCatalog[models[k]].depth));
+        if (width > p.field.width) throw new ToolError(`The instruments need ${Math.round(width * 10) / 10} yd side to side; the floor is ${Math.round(p.field.width * 10) / 10} yd. Use rows: 2, narrow the gap or list fewer.`);
+        total = Math.max(total, width);
+        let x = Math.max(0, Math.min(p.field.width - width, c.x - width / 2));
+        for (const k of row) { const d = frontEnsembleCatalog[models[k]]; placed.push({ model: models[k], at: { x: x + d.width / 2, y: front - depth / 2 }, d, player: people[k] }); x += d.width + gap; }
+        front -= depth + 1.6;
+      }
       const used = new Set([...p.performers.map(q => q.id), ...(p.stagingObjects ?? []).map(o => o.id)]);
       const counts = new Map<string, number>();
       edit(s, `Front ensemble layout (${n})`, draft => {
