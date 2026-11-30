@@ -7,7 +7,7 @@ import { centroid, dist, dist2 } from '../authoring/geometry';
 import { minTravelAssignment, naturalCompare } from '../authoring/assignment';
 import { compileScore, scoreSpanAt } from '../score';
 import { setStartCount } from '../domain';
-import { earlyPath, latePath } from '../authoring/paths';
+import { earlyPath, latePath, windowPath } from '../authoring/paths';
 import type { Performer, Point, Project } from '../types';
 
 /** A performer's travel through a move: positions at increasing local counts, straight between them. */
@@ -340,7 +340,7 @@ export function lanesOf(points: Point[], parts: { slots: number[]; rank?: number
 export interface SeqMember { id: string; from: Point; to: Point; spacing: number; limit?: number }
 export interface SeqGroup { name: string; members: SeqMember[] }
 export interface SeqStep { group: string; mode: 'late' | 'early'; counts: number }
-export interface SeqPlan { steps: SeqStep[]; before: Tally; after: Tally; tried: number }
+export interface SeqPlan { steps: SeqStep[]; before: Tally; after: Tally; tried: number; /** Single members re-timed after the section plan: [start, end] of their travel. */ members?: Record<string, [number, number]> }
 
 /** Picks, for each group, a late start or early arrival (or neither) that leaves the fewest close passes, within each member's stride limit. */
 export function planSequence(counts: number, groups: SeqGroup[], others: Mover[], delays: number[], options: { early?: boolean; maxGroups?: number } = {}): SeqPlan {
@@ -438,9 +438,10 @@ export function sequenceGroups(project: Project, index: number, ids: Iterable<st
   return [...out.values()];
 }
 /** Writes a sequence as hold-then-go or arrive-early paths (what move_schedule late and early write). */
-export function applySequence(draft: Project, index: number, groups: SeqGroup[], steps: SeqStep[]) {
+export function applySequence(draft: Project, index: number, groups: SeqGroup[], steps: SeqStep[], members: Record<string, [number, number]> = {}) {
   const move = draft.moves[index - 1], C = move.counts;
   for (const step of steps) for (const m of groups.find(g => g.name === step.group)?.members ?? []) move.paths[m.id] = step.mode === 'late' ? latePath(step.counts, C) : earlyPath(step.counts, C);
+  for (const [id, [a, b]] of Object.entries(members)) move.paths[id] = windowPath(a, b, C);
 }
 
 /** Close passes of the groups (timed as `steps` say) with each other and everyone else. */
@@ -477,4 +478,29 @@ export function planInvolved(counts: number, groups: SeqGroup[], others: Mover[]
     if (weight(p2.after) < weight(plan.after)) { plan = p2; pick = next; } else break;
   }
   return { plan, groups: pick.groups };
+}
+
+/** After a section plan: members still in close passes hold a little longer or arrive a little sooner, one at a time,
+ * within their stride limits, while that lowers the close passes. */
+export function refineMembers(counts: number, groups: SeqGroup[], plan: SeqPlan, others: Mover[], rounds = 8): SeqPlan {
+  const member = new Map(groups.flatMap(g => g.members.map(m => [m.id, m] as const)));
+  const window = new Map<string, [number, number]>();
+  for (const g of groups) { const st = plan.steps.find(x => x.group === g.name); for (const m of g.members) window.set(m.id, [st?.mode === 'late' ? st.counts : 0, st?.mode === 'early' ? counts - st.counts : counts]); }
+  const movers = () => [...window].map(([id, [a, b]]) => { const m = member.get(id)!; return { id, spacing: m.spacing, track: timedTrack(m.from, m.to, counts, a, b) }; });
+  let best = tally(movers(), others, true), changed: Record<string, [number, number]> = {};
+  for (let round = 0; round < rounds && best.danger + best.close > 0; round++) {
+    const ids = [...new Set((best.pairs ?? []).flatMap(x => [x.a, x.b]))].filter(id => member.has(id));
+    let pick: { id: string; w: [number, number]; t: Tally } | undefined;
+    for (const id of ids) {
+      const m = member.get(id)!, [a, b] = window.get(id)!;
+      for (const d of [1, 2, 3, 4]) for (const w of [[a + d, b], [a, b - d]] as [number, number][]) {
+        if (w[1] - w[0] < 1 || (m.limit !== undefined && dist(m.from, m.to) / (w[1] - w[0]) > m.limit * 1.02)) continue;
+        window.set(id, w); const t = tally(movers(), others, true); window.set(id, [a, b]);
+        if (weight(t) < weight(pick?.t ?? best)) pick = { id, w, t };
+      }
+    }
+    if (!pick) break;
+    window.set(pick.id, pick.w); changed = { ...changed, [pick.id]: pick.w }; best = pick.t;
+  }
+  return Object.keys(changed).length ? { ...plan, after: best, members: changed } : plan;
 }

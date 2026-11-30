@@ -7,6 +7,7 @@ import { PROJECT_LIMITS } from '../../projectValidation';
 import { compileScore, countForScore } from '../../score';
 import { tempoAt } from '../../tempo';
 import { rescaleGroupMotions } from '../../groupMotion';
+import { sampleMovement } from '../../movementPaths';
 import { copyStaging } from '../../staging';
 import { sampleProject } from '../../domain';
 import { S } from '../schema';
@@ -252,7 +253,7 @@ export const projectTools: Tool<Context>[] = [
     name: 'set_add', title: 'Add a set',
     description: 'Adds a set after the last set (or after `after`). The new set holds the previous picture (or copies `copyFrom`); then shape it with form_place, move_transform or group_motion. Give the incoming move’s length as counts, or arriveAt a music position ({measure, beat}, {mark: "B"}, or {count}). With imported music, the move’s tempo follows the music.',
     inputSchema: S.obj({ session, counts: S.int('Counts in the incoming move.', { minimum: 1, maximum: 1024 }), arriveAt: S.obj({ count: S.num(), measure: S.int('Measure number; with mark, the measure counted inside that mark (1 = its first bar).'), beat: S.num(), mark: S.str('Rehearsal mark label (or its start, e.g. "B").') }, [], 'Arrival position in the music instead of counts.'),
-      name: S.str('Set name (defaults to its number).'), notes: S.str('Design notes for the staff (shown on charts).'), after: setRef('Insert after this set (shifts later sets).'), copyFrom: setRef('Start from this set’s picture instead of holding the previous one.'), tempo: S.num('Tempo of the incoming move (counts/min) when no music is imported.'), transition: S.enum(['linear', 'ease'], 'Easing of straight travel (default linear).') }, ['session']),
+      name: S.str('Set name (defaults to its number).'), notes: S.str('Design notes for the staff (shown on charts).'), after: setRef('Insert after this set. With arriveAt (or split: true and counts) inside the following move, the move is split: the new set holds the picture at that count and later sets keep their arrival; otherwise later sets shift.'), split: S.bool('With after and counts: split the following move instead of shifting later sets.'), copyFrom: setRef('Start from this set’s picture instead of holding the previous one.'), tempo: S.num('Tempo of the incoming move (counts/min) when no music is imported.'), transition: S.enum(['linear', 'ease'], 'Easing of straight travel (default linear).') }, ['session']),
     run(args, ctx) {
       const s = sessionOf(ctx, args), p = s.project;
       const after = args.after === undefined ? p.sets.length - 1 : setIndex(p, args.after, 'after');
@@ -282,6 +283,25 @@ export const projectTools: Tool<Context>[] = [
       }
       if (!counts || !Number.isInteger(counts)) throw new ToolError('Give counts (a whole number) or arriveAt.');
       if (p.sets.length >= PROJECT_LIMITS.sets) throw new ToolError(`A production holds at most ${PROJECT_LIMITS.sets} sets.`);
+      // A set inserted inside an existing move splits it: the sets after it keep their arrival, and the new set holds the
+      // picture as it stands at that count of the move (the halfway picture to reshape).
+      const following = p.moves[after];
+      if (args.after !== undefined && following && (args.arriveAt || args.split) && counts < following.counts) {
+        const at = counts, rest = following.counts - at, mid = Object.fromEntries(p.performers.map(x => [x.id, sampleMovement(p.sets[after].positions[x.id], p.sets[after + 1].positions[x.id], following.paths[x.id], at, following.counts, following.transition)]));
+        const dropped = Object.keys(following.paths).length + (following.groupMotions?.length ?? 0);
+        let newIndex = 0;
+        const { project } = edit(s, `Split the move into Set ${after + 2} at count ${at}`, draft => {
+          const id = uniqueSetId(draft), set = { id, name: String(args.name ?? ''), notes: String(args.notes ?? ''), positions: mid };
+          newIndex = after + 1;
+          draft.sets.splice(newIndex, 0, set);
+          const old = draft.moves[after];
+          draft.moves.splice(after, 1, { id: `move-${id}`, fromSetId: draft.sets[after].id, toSetId: id, counts: at, tempo: old.tempo, transition: old.transition, paths: {} }, { ...old, fromSetId: id, counts: rest, paths: {}, groupMotions: undefined });
+          delete draft.moves[after + 1].groupMotions;
+          if (!set.name) set.name = String(newIndex + 1);
+          renumber(draft);
+        });
+        return { summary: `Added ${setLabel(project, newIndex)} inside the move: it arrives at count ${setStartCount(project, newIndex)} with the picture as it stood then, and ${setLabel(project, newIndex + 1)} keeps its arrival (${rest} counts later).${dropped ? ` The move's ${dropped} path(s) and group movement were drawn for the whole move and were cleared: both halves travel straight.` : ''}`, data: { set: setFacts(project, newIndex), split: { counts: at, rest } } };
+      }
       const source = args.copyFrom === undefined ? after : setIndex(p, args.copyFrom, 'copyFrom');
       let newIndex = 0;
       const { project } = edit(s, `Add set after ${after + 1}`, draft => {

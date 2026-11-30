@@ -686,4 +686,84 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     await call('repair_apply', { session, suggestion: best.id });
     expect((await call('analysis_run', { session, set: 2 })).total).toBe(0);
   }, 60000);
+  const drumCorps = async (counts: number) => {
+    const session = await corps();
+    await call('form_place', { session, set: 1, placements: [
+      { members: 'battery', shape: { type: 'block', center: { x: 50, y: 20 }, columns: 6, interval: '2 steps' }, assign: 'battery' },
+      { members: 'brass', shape: { type: 'block', center: { x: 50, y: 6 }, columns: 21, interval: '2 steps' } },
+      { members: 'Guard', shape: { type: 'line', from: { x: 10, y: 50 }, to: { x: 90, y: 50 } } }] });
+    await call('set_add', { session, counts });
+    return session;
+  };
+  const drumArc = { type: 'arc', from: { x: 44, y: 26 }, to: { x: 56, y: 26 }, bulge: 1.5, toward: 'front', ranks: 2, rankInterval: 2 };
+  it('stages a feature its own placement would spoil by finding a way through, and says which', async () => {
+    const session = await drumCorps(12);
+    const r = await call('feature_stage', { session, set: 2, members: ['Snares', 'Tenors', 'Bass drums'], shape: drumArc, assign: 'section-ranks', rankSections: [['Snares'], ['Bass drums', 'Tenors']] });
+    expect(r.after.danger).toBe(0);
+    expect(r.sequence).toBeTruthy();
+    const a = await call('analysis_run', { session, set: 2 });
+    expect(a.counts.danger).toBe(0);
+    // The sections that hold or arrive early carry the timing; snares stay in the front rank.
+    const p = sessionProject(session), snares = p.performers.filter(x => x.label.startsWith('SD')).map(x => p.sets[1].positions[x.id].y);
+    const back = p.performers.filter(x => /^(TD|BD)/.test(x.label)).map(x => p.sets[1].positions[x.id].y);
+    expect(Math.min(...snares)).toBeGreaterThan(Math.max(...back) - 1e-6);
+  }, 60000);
+  it('refuses with checked options, each with its call, and names the cause in the picture it comes from', async () => {
+    const session = await drumCorps(8);
+    const before = JSON.stringify(sessionProject(session).sets[1].positions);
+    const r = await server.call('feature_stage', { session, set: 2, members: ['Snares', 'Tenors', 'Bass drums'], shape: drumArc, assign: 'section-ranks', rankSections: [['Snares'], ['Bass drums', 'Tenors']] }) as { content: { text: string }[]; structuredContent: Out };
+    const text = r.content[0].text, data = r.structuredContent;
+    expect(text).toMatch(/^Nothing changed/);
+    expect(text).toMatch(/stand mixed in the same rows/);
+    expect(data.options.length).toBeGreaterThan(0);
+    expect(data.options[0].call.tool).toBe('feature_stage');
+    expect(data.options[0].after.danger).toBeLessThan(data.after.danger);
+    expect(JSON.stringify(sessionProject(session).sets[1].positions)).toBe(before);
+    // Following the first option's call with force keeps what it promised.
+    const follow = await call('feature_stage', { session, ...data.options[0].call.args, force: true });
+    expect(follow.after.danger).toBe(data.options[0].after.danger);
+  }, 60000);
+  it('offers the counts a move needs and a halfway picture when fit cannot reach a form', async () => {
+    const session = await corps();
+    await call('form_place', { session, set: 1, placements: [{ members: 'Sopranos', shape: { type: 'line', from: { x: 35, y: 4 }, to: { x: 65, y: 4 } } },
+      { members: { include: 'everyone', exclude: 'Sopranos' }, shape: { type: 'block', center: { x: 15, y: 25 }, columns: 14, interval: '2 steps' } }] });
+    await call('set_add', { session, counts: 8 });
+    await call('set_add', { session, counts: 32 });
+    const far = { members: 'Sopranos', shape: { type: 'arc', from: { x: 35, y: 40 }, to: { x: 65, y: 40 }, bulge: 3 }, fit: true };
+    const r = await call('form_preview', { session, set: 2, placements: [far] });
+    const opts = r.placements[0].fitOptions;
+    expect(r.placements[0].fit).toMatch(/left where asked/);
+    const counts = opts.find((o: Out) => /^lengthen the move/.test(o.change));
+    expect(counts.calls[0]).toMatchObject({ tool: 'set_update', args: { set: 2 } });
+    expect(counts.calls[0].args.counts).toBeGreaterThan(8);
+    // Borrowing the counts from the next move keeps later sets where they are.
+    const borrow = opts.find((o: Out) => /^take \d+ counts from the move into Set 3/.test(o.change));
+    expect(borrow.calls[1].args.set).toBe(3);
+    const half = opts.find((o: Out) => /each member as far toward their dot/.test(o.change));
+    expect(half.calls[0].args.placements[0].fit).toBe('halfway');
+    // Halfway: one fraction for everyone, within the stride limit, and the form lands in the next set.
+    const h = await call('form_place', { session, set: 2, placements: [{ ...far, fit: 'halfway' }] });
+    expect(h.placements[0].fit).toMatch(/^halfway: everyone \d+% of the way/);
+    expect((await call('analysis_run', { session, set: 2 })).counts.stride).toBe(0);
+    const p = sessionProject(session), s1 = p.sets[0].positions, s2 = p.sets[1].positions, ys = p.performers.filter(x => x.label.startsWith('S') && !x.label.startsWith('SD')).map(x => (s2[x.id].y - s1[x.id].y));
+    expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(36);
+    await call('form_place', { session, set: 3, placements: [{ ...far, fit: false }] });
+    expect((await call('analysis_run', { session, set: 3 })).counts.stride).toBe(0);
+  }, 60000);
+  it('splits a move when a set is added inside it, so later sets keep their arrival', async () => {
+    const session = await corps();
+    await call('form_place', { session, set: 1, placements: [{ members: 'brass', shape: { type: 'line', from: { x: 20, y: 10 }, to: { x: 80, y: 10 }, ranks: 2 } }] });
+    await call('set_add', { session, counts: 16 });
+    await call('move_transform', { session, set: 2, members: 'brass', op: 'translate', forward: 16 });
+    await call('set_add', { session, counts: 8 });
+    const before = sessionProject(session), arrive3 = 24;
+    const r = await call('set_add', { session, after: 1, arriveAt: { count: 8 }, name: 'Halfway' });
+    expect(r.split).toEqual({ counts: 8, rest: 8 });
+    const p = sessionProject(session);
+    expect(p.sets.length).toBe(before.sets.length + 1);
+    expect(p.moves.slice(0, 3).map(m => m.counts)).toEqual([8, 8, 8]);
+    expect(p.moves.slice(0, 3).reduce((a, m) => a + m.counts, 0)).toBe(arrive3);
+    const id = p.performers.find(x => x.label === 'S1')!.id;
+    expect(p.sets[1].positions[id].y).toBeCloseTo((p.sets[0].positions[id].y + p.sets[2].positions[id].y) / 2, 5);
+  }, 60000);
 });

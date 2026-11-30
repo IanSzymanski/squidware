@@ -13,8 +13,8 @@ import { sectionStrides, moveConflicts, stepText, trackStats, pulseAt } from '..
 import { setStartCount } from '../../domain';
 import { renderSetImage } from './render';
 import { judged, stepLimitFor, travelDirection } from '../strides';
-import { applySequence, lanesOf, moversOf, planInvolved, sequenceDelays, sequenceGroups, sequenceText, straightTrack, voicedAssign, weight, type Layout, type Mover, type VoicedResult } from '../transit';
-import { moveLintWarnings } from './lint';
+import { applySequence, lanesOf, moversOf, planInvolved, refineMembers, tally, sequenceDelays, sequenceGroups, sequenceText, straightTrack, voicedAssign, weight, type Layout, type Mover, type VoicedResult } from '../transit';
+import { crampedPairs, moveLintWarnings } from './lint';
 import { analyzeMove } from './analysis';
 import type { Session } from '../session';
 import type { DrillSet, LiveFormation, Performer, Point, Project } from '../../types';
@@ -55,10 +55,10 @@ const placementSchema = S.obj({
   pins: { type: 'object', additionalProperties: { type: ['integer', 'object', 'string'] }, description: 'Pin performers: {"S1": 12} (slot number along the shape, 1-based) or {"S1": point} (nearest slot).' },
   voiceOrder: { type: ['boolean', 'array'], items: { type: 'string' }, description: 'Sections whose members take their dots in label order along the line they form (default: bass drum sections, so BD1 to BD5 run Side 1 to Side 2, or back to front; with voiced, in whichever direction crosses least); true: every section (voiced); false turns it off.' },
   name: S.str('Live formation name.'), live: S.bool('Store as live formation(s) (default true).'),
-  fit: { type: ['boolean', 'string', 'number'], description: 'Slide the shape toward where the group stands now, only as far as needed, so nobody steps larger than the limit: true (each member’s analysis stride rule), "6 to 5" or 6 (steps per 5 yards). Mirrored shapes slide front to back only. The report says how far it moved.' },
+  fit: { type: ['boolean', 'string', 'number'], description: 'Slide the shape toward where the group stands now, only as far as needed (at most about 3 yd), so nobody steps larger than the limit: true (each member’s analysis stride rule), "6 to 5" or 6 (steps per 5 yards). Mirrored shapes slide front to back only. When no short slide works the shape stays where asked and fitOptions gives calls that would: the counts the move needs (or borrowed from the next move), a halfway picture slid toward the group, or fit: "halfway" (each member goes as far toward their dot as their stride allows, and the form lands in the next set).' },
 }, ['members', 'shape']);
 
-interface Planned { name: string; people: Performer[]; points: Point[]; slotOf: number[]; description: string; forms: LiveFormation[]; noLive: string[]; strategy: string; fit?: string; voicing?: string; parts: { slots: number[]; rank: number }[] }
+interface Planned { name: string; people: Performer[]; points: Point[]; slotOf: number[]; description: string; forms: LiveFormation[]; noLive: string[]; strategy: string; fit?: string; fitOptions?: FitOption[]; voicing?: string; halfway?: { from: Point[]; to: Point[]; fMax: number; type: string }; parts: { slots: number[]; rank: number }[] }
 
 function fromPositions(project: Project, index: number): Record<string, Point> { return project.sets[Math.max(0, index - 1)].positions; }
 
@@ -297,37 +297,54 @@ function voiceSetup(project: Project, people: Performer[], start: Record<string,
   return out;
 }
 
-/** Slides a shape toward the group's current centre by the least fraction that keeps every straight-line step within the limit. */
-function fitShape(s: Session, project: Project, index: number, people: Performer[], shape: ShapeResult, fit: boolean | string | number, assignTo: (sh: ShapeResult) => number[]): { shape: ShapeResult; note?: string } {
+interface FitOption { change: string; calls: { tool: string; args: Record<string, unknown> }[]; note?: string }
+/** What would make an unreachable form work, as calls: the counts it needs (also borrowed from the next move, so later sets
+ * keep their arrival), a halfway picture slid toward the group, or each member as far along as their stride allows. */
+function fitOptionsFor(project: Project, index: number, pl: Record<string, unknown>, spec: ShapeSpec, r: FitResult): FitOption[] {
+  const set = index + 1, C = project.moves[index - 1].counts, extra = r.need! - C, next = project.moves[index];
+  const { fit: _f, ...plain } = pl;
+  const out: FitOption[] = [{ change: `lengthen the move to ${r.need} counts`, calls: [{ tool: 'set_update', args: { set, counts: r.need } }], note: `every later set arrives ${extra} counts later` }];
+  if (next && next.counts - extra >= Math.min(4, next.counts / 2)) out.push({ change: `take ${extra} counts from the move into Set ${set + 1}`, calls: [{ tool: 'set_update', args: { set, counts: r.need } }, { tool: 'set_update', args: { set: set + 1, counts: next.counts - extra } }], note: `Set ${set} arrives ${extra} counts later; Set ${set + 1} and later keep their arrival, and the move into Set ${set + 1} has ${next.counts - extra} counts` });
+  if (r.slide) out.push({ change: `a halfway picture: the ${spec.type} ${Math.round(Math.hypot(r.slide.x, r.slide.y) * 10) / 10} yd toward where the group stands, which this move reaches; the form as asked lands in the next set`, calls: [{ tool: 'form_place', args: { set, placements: [{ ...plain, shape: shiftSpec(project, spec, r.slide) }] } }, ...(project.sets[set] ? [] : [{ tool: 'set_add', args: { counts: Math.max(4, extra) } }]), { tool: 'form_place', args: { set: set + 1, placements: [plain] } }] });
+  out.push({ change: 'a halfway picture: each member as far toward their dot as their stride allows; the form lands in the next set', calls: [{ tool: 'form_place', args: { set, placements: [{ ...plain, fit: 'halfway' }] } }, ...(project.sets[set] ? [] : [{ tool: 'set_add', args: { counts: Math.max(4, extra) } }]), { tool: 'form_place', args: { set: set + 1, placements: [plain] } }] });
+  return out;
+}
+/** Slides a shape toward the group's current centre by the least fraction that keeps every straight-line step within the
+ * limit, at most about 3 yd so the picture stays where it was drawn. When that cannot be done it leaves the shape where it
+ * was asked and returns what would work: the counts the move needs, and the slide that would fit (a halfway picture). */
+interface FitResult { shape: ShapeResult; note?: string; need?: number; slide?: Point; limitOf?: (p: Performer, to: Point) => number }
+function fitShape(s: Session, project: Project, index: number, people: Performer[], shape: ShapeResult, fit: boolean | string | number, assignTo: (sh: ShapeResult) => number[]): FitResult {
   const move = project.moves[index - 1], start = project.sets[index - 1].positions, pulse = pulseAt(project, setStartCount(project, index - 1) + move.counts / 2);
   let perCount: (p: Performer, to: Point) => number, label: string;
   // fit: true aims under the same limits analysis and lint judge by (the stride profile at this move's tempo, by direction of travel).
-  if (fit === true) { perCount = (p, to) => stepLimitFor(s, project, index - 1, p, start[p.id], to) ?? resolveAnalysisRules(project, index - 1, p).maximumStride; label = s.strideProfile ? `${s.strideProfile} at this move's tempo` : 'the stride rules'; }
+  if (fit === true || fit === 'halfway') { perCount = (p, to) => stepLimitFor(s, project, index - 1, p, start[p.id], to) ?? resolveAnalysisRules(project, index - 1, p).maximumStride; label = s.strideProfile ? `${s.strideProfile} at this move's tempo` : 'the stride rules'; }
   else {
     const m = typeof fit === 'number' ? [String(fit), String(fit)] : /^\s*(\d+(?:\.\d+)?)\s*(?:to|-|:)\s*5\s*$/i.exec(String(fit));
     const n = m ? Number(m[1]) : NaN;
-    if (!(n > 0)) throw new ToolError('fit must be true, a step size such as "6 to 5", or steps per 5 yards (6).');
+    if (!(n > 0)) throw new ToolError('fit must be true, "halfway", a step size such as "6 to 5", or steps per 5 yards (6).');
     perCount = () => 5 / n / pulse; label = `${n}-to-5`;
   }
   const worst = (sh: ShapeResult) => { const slot = assignTo(sh); return Math.max(...people.map((p, i) => { const to = sh.points[slot[i]]; return dist(start[p.id], to) / move.counts / perCount(p, to); })); };
-  if (worst(shape) <= 1 + 1e-9) return { shape };
+  const w0 = worst(shape);
+  if (w0 <= 1 + 1e-9) return { shape };
+  const need = Math.ceil(move.counts * w0 - 1e-9);
+  if (fit === 'halfway') return { shape, need, limitOf: perCount };
   const from = centroid(shape.points), to = centroid(people.map(p => start[p.id]));
-  const d = { x: shape.mirrored ? 0 : to.x - from.x, y: to.y - from.y };
+  const d = { x: shape.mirrored ? 0 : to.x - from.x, y: to.y - from.y }, far = Math.hypot(d.x, d.y);
   const at = (t: number) => translateShape(shape, { x: d.x * t, y: d.y * t });
+  const yd = (v: number) => Math.round(v * 10) / 10;
   if (worst(at(1)) > 1 + 1e-9) {
-    const need = Math.ceil(move.counts * worst(shape) - 1e-9), needCentred = Math.ceil(move.counts * worst(at(1)) - 1e-9), far = Math.hypot(d.x, d.y);
+    const needCentred = Math.ceil(move.counts * worst(at(1)) - 1e-9);
     // A short slide still helps without changing the picture; a long one would move the form away from where it belongs.
-    if (far <= 3) return { shape: at(1), note: `centred on the group's current position (moved ${Math.round(far * 10) / 10} yd) and still over ${label}: the move needs about ${needCentred} counts` };
-    // Sliding cannot fix it: leave the shape where it was asked for and say what would.
-    return { shape, note: `left where asked: no slide toward the group's current position keeps every step within ${label} (even centred on it, ${Math.round(Math.hypot(d.x, d.y) * 10) / 10} yd away, the move would need about ${needCentred} counts). Here it needs about ${need} counts: lengthen the move, add a set halfway (set_add arriveAt), or choose a nearer or smaller shape` };
+    if (far <= 3) return { shape: at(1), need: needCentred, note: `centred on the group's current position (moved ${yd(far)} yd) and still over ${label}: the move needs about ${needCentred} counts` };
+    return { shape, need, note: `left where asked: no slide toward the group's current position keeps every step within ${label} (even centred on it, ${yd(far)} yd away, the move would need about ${needCentred} counts). Here it needs about ${need} counts` };
   }
   let lo = 0, hi = 1;
   for (let k = 0; k < 14; k++) { const mid = (lo + hi) / 2; if (worst(at(mid)) <= 1 + 1e-9) hi = mid; else lo = mid; }
-  const moved = Math.hypot(d.x, d.y) * hi;
-  return { shape: at(hi), note: `moved ${Math.round(moved * 10) / 10} yd (${Math.round(moved / STEP)} steps) toward the group's current position to stay within ${label}` };
+  const moved = far * hi, slide = { x: d.x * hi, y: d.y * hi };
+  if (moved > 3) return { shape, need, slide, note: `left where asked: this move reaches the form only ${yd(moved)} yd toward where the group stands, which would change the picture; as asked it needs about ${need} counts` };
+  return { shape: at(hi), note: `moved ${yd(moved)} yd (${Math.round(moved / STEP)} steps) toward the group's current position to stay within ${label}` };
 }
-
-
 
 /** Live formations after members trade dots inside them: slots follow the dots; members who left a form's dots leave it. */
 export function remapLive(set: DrillSet, before: Record<string, Point>, sectionOf: (id: string) => string | undefined): DrillSet {
@@ -425,7 +442,8 @@ function voicedPlanner(s: Session, index: number, people: Performer[], spec: Sha
     try {
       // On a picture symmetric about the 50, sections may also split into mirrored halves (Side 1 and Side 2 trumpets):
       // both are tried unless order or a drumline pattern decides.
-      const mirrorable = !symmetric && !o.order && !setup.patterns && layout.kind === 'lanes' && sh.points.length > 3 && sh.points.every(p => sh.points.some(q => Math.abs(q.x - (2 * axis - p.x)) < .05 && Math.abs(q.y - p.y) < .05));
+      // Voice sections (a bass line) never split across the 50.
+      const mirrorable = !symmetric && !o.order && !setup.patterns && ![...voice].some(id => people.some(p => p.sectionId === id)) && layout.kind === 'lanes' && sh.points.length > 3 && sh.points.every(p => sh.points.some(q => Math.abs(q.x - (2 * axis - p.x)) < .05 && Math.abs(q.y - p.y) < .05));
       const one = run(symmetric);
       if (!mirrorable) return one;
       const halves = run('center-out');
@@ -453,6 +471,24 @@ function voicingText(project: Project, points: Point[], r: VoicedResult): string
   return `${lanes}: ${here} in the move${r.nextBest ? `; the next best of ${r.tried} voicings: ${passes(r.nextBest.passes, r.nextBest.danger)}${r.nextBest.overs ? `, ${r.nextBest.overs} over the stride limit` : ''}` : ''}`;
 }
 
+/** Halfway placements of one call share one fraction of the way to their forms: the largest the stride allows at which the
+ * picture (with everyone else where this call leaves them) keeps people 1.75 steps apart, so ranks do not pass each other. */
+function halfwayPlans(s: Session, index: number, plans: Planned[]) {
+  const half = plans.filter(p => p.halfway);
+  if (!half.length) return;
+  const project = s.project, fMax = Math.min(...half.map(p => p.halfway!.fMax)), inCall = new Set(plans.flatMap(p => p.people.map(x => x.id)));
+  const fixedDots = [...project.performers.filter(p => !inCall.has(p.id) && !s.fixed.has(p.id)).map(p => project.sets[index].positions[p.id]), ...plans.filter(p => !p.halfway).flatMap(p => p.people.map((_, i) => p.points[p.slotOf[i]]))].filter(Boolean);
+  const at = (f: number) => half.flatMap(p => p.halfway!.from.map((a, i) => { const b = p.halfway!.to[i]; return P(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f); }));
+  const rule = 1.75 * STEP - 1e-6;
+  const tightAt = (pts: Point[]) => { let n = 0; for (let i = 0; i < pts.length; i++) { for (let j = i + 1; j < pts.length; j++) if (dist(pts[i], pts[j]) < rule) n++; for (const o of fixedDots) if (dist(pts[i], o) < rule) n++; } return n; };
+  let f = fMax, pts = at(f), tight = tightAt(pts);
+  for (let k = 1; k <= 16 && tight; k++) { const g = fMax * (1 - .05 * k), q = at(g), t2 = tightAt(q); if (t2 < tight) { f = g; pts = q; tight = t2; } }
+  let k = 0;
+  for (const p of half) {
+    p.points = pts.slice(k, k + p.people.length); k += p.people.length;
+    p.fit = `halfway: everyone ${Math.round(100 * f)}% of the way to the ${p.halfway!.type}${f < fMax - 1e-9 ? ` (the stride allows ${Math.round(100 * fMax)}%, where the picture bunches up)` : ', as far as the longest travel allows'}${half.length > 1 ? ` (one fraction for ${half.map(h => h.name).join(' and ')})` : ''}${tight ? `; ${tight} pair(s) still closer than 1.75 steps` : ''}; place the form as asked in the next set`;
+  }
+}
 /** Builds every placement for one set against the current project, without writing. */
 export function planPlacements(s: Session, index: number, placements: Record<string, unknown>[]): Planned[] {
   const project = s.project, used = new Set<string>(), plans: Planned[] = [];
@@ -489,11 +525,27 @@ export function planPlacements(s: Session, index: number, placements: Record<str
       if (!voiced) return assign(project, index, people, sh, strategy, options, sel => members(s, sel));
       const r = voiced(sh, quick); if (!quick) voicedResult = r; return r.slotOf;
     };
-    let fitNote: string | undefined;
-    if (pl.fit !== undefined && pl.fit !== false && index > 0) ({ shape, note: fitNote } = fitShape(s, project, index, people, shape, pl.fit as boolean | string | number, sh => assignTo(sh, true)));
+    let fitNote: string | undefined, fitOptions: FitOption[] | undefined, halfway: ((slotOf: number[]) => void) | undefined, halfwayOf: Planned['halfway'];
+    if (pl.fit !== undefined && pl.fit !== false && index > 0) {
+      const r = fitShape(s, project, index, people, shape, pl.fit as boolean | string | number, sh => assignTo(sh, true));
+      shape = r.shape; fitNote = r.note;
+      if (pl.fit === 'halfway' && r.limitOf) {
+        // Each member goes as far toward their dot as their stride allows: a halfway picture the form can land from.
+        const start = project.sets[index - 1].positions, C = project.moves[index - 1].counts;
+        // One fraction for the whole group: the picture partway between where they stand and the form, so it still reads.
+        // Decided after every placement is planned, with one fraction for all halfway placements (see halfwayPlans).
+        halfway = slot => {
+          const fMax = Math.min(1, ...people.map((p, i) => { const a = start[p.id], b = shape.points[slot[i]], d = dist(a, b); return d > 1e-9 ? r.limitOf!(p, b) * C * .98 / d : 1; }));
+          halfwayOf = { from: people.map(p => start[p.id]), to: people.map((_, i) => shape.points[slot[i]]), fMax, type: spec.type };
+          shape = { ...shape, points: halfwayOf.to, parts: [{ name: 'Halfway', slots: people.map((_, i) => i), reason: 'halfway dots' }] }; slot.forEach((_, i) => { slot[i] = i; });
+        };
+      } else if (r.need) fitOptions = fitOptionsFor(s.project, index, pl, spec, r);
+      if (r.need && pl.fit === 'halfway' && !r.limitOf) fitNote = 'halfway: the form fits this move as asked';
+    }
     const problems = shapeProblems(project, shape.points);
     if (problems.length) throw new ToolError(`placements[${n}] (${spec.type}): ${problems.join(' ')}`);
     const slotOf = assignTo(shape);
+    if (halfway) halfway(slotOf);
     const baseName = String(pl.name ?? spec.name ?? `${spec.type[0].toUpperCase()}${spec.type.slice(1)}`);
     const forms: LiveFormation[] = [], noLive: string[] = [];
     const taken = [...existing.filter(f => !f.members.some(m => used.has(m.performerId))), ...plans.flatMap(p => p.forms)];
@@ -521,8 +573,9 @@ export function planPlacements(s: Session, index: number, placements: Record<str
       try { validateLiveFormations([live], { ...project.sets[index].positions, ...positions }, project.field, project.performers, project.sections.map(x => x.id)); forms.push(live); }
       catch (e) { noLive.push(`${part.name}: ${(e as Error).message}`); }
     });
-    plans.push({ name: baseName, people, points: shape.points, slotOf, description: shape.description, forms, noLive, strategy, ...(fitNote ? { fit: fitNote } : {}), ...(voicedResult ? { voicing: voicingText(project, shape.points, voicedResult) } : {}), parts: shape.parts.map(part => ({ slots: part.slots, rank: part.rank ?? 0 })) });
+    plans.push({ name: baseName, people, points: shape.points, slotOf, description: halfway ? `halfway toward ${shape.description}` : shape.description, forms, noLive, strategy, ...(fitNote ? { fit: fitNote } : {}), ...(fitOptions ? { fitOptions } : {}), ...(halfwayOf ? { halfway: halfwayOf } : {}), ...(voicedResult ? { voicing: voicingText(project, shape.points, voicedResult) } : {}), parts: shape.parts.map(part => ({ slots: part.slots, rank: part.rank ?? 0 })) });
   });
+  halfwayPlans(s, index, plans);
   return plans;
 }
 
@@ -591,7 +644,7 @@ function report(project: Project, index: number, plans: Planned[]) {
       name: plan.name, members: plan.people.length, shape: plan.description, assign: plan.strategy,
       intervalSteps: { min: steps(st.min), mean: steps(st.mean), max: steps(st.max) }, ...(spacing.along ? { alongFormSteps: spacing.along } : {}), ...(spacing.ranks ? { rankSpacingSteps: spacing.ranks } : {}),
       ...(gap.distance < rule - 1e-6 && pts.length > 1 ? { tooClose: `${plan.people[gap.pair[0]].label}/${plan.people[gap.pair[1]].label} ${Math.round(gap.distance * 100) / 100} yd apart (rule ${rule} yd)` } : {}),
-      liveFormations: plan.forms.map(f => f.name), ...(plan.noLive.length ? { notLive: plan.noLive } : {}), ...(plan.fit ? { fit: plan.fit } : {}), ...(plan.voicing ? { voicing: plan.voicing } : {}),
+      liveFormations: plan.forms.map(f => f.name), ...(plan.noLive.length ? { notLive: plan.noLive } : {}), ...(plan.fit ? { fit: plan.fit } : {}), ...(plan.fitOptions ? { fitOptions: plan.fitOptions } : {}), ...(plan.voicing ? { voicing: plan.voicing } : {}),
       endpoints: plan.people.length > 1 ? { first: `${plan.people[plan.slotOf.indexOf(Math.min(...plan.slotOf))].label} at ${describe(project, plan.points[Math.min(...plan.slotOf)])}`, last: `${plan.people[plan.slotOf.indexOf(Math.max(...plan.slotOf))].label} at ${describe(project, plan.points[Math.max(...plan.slotOf)])}` } : undefined,
     };
   });
@@ -606,12 +659,16 @@ export function sequencePlaced(s: Session, draft: Project, index: number, ids: s
   // Only the sections in close passes are staggered (and any the stagger brings into new ones); the rest travel as written.
   const found = planInvolved(draft.moves[mi].counts, groups, moversOf(jp, index, new Set(groups.flatMap(g => g.members.map(m => m.id)))), sequenceDelays(draft, index));
   if (!found) return { applied: false, text: 'no close passes to clear', closePassesBefore: 0, closePassesAfter: 0 };
-  const { plan } = found, all = { groups: found.groups };
+  // Members still in close passes after the section plan are re-timed one by one.
+  const others = moversOf(jp, index, new Set(found.groups.flatMap(g => g.members.map(m => m.id))));
+  const plan = refineMembers(draft.moves[mi].counts, found.groups, found.plan, others), all = { groups: found.groups };
   const before = plan.before.danger + plan.before.close, after = plan.after.danger + plan.after.close;
-  const applied = weight(plan.after) < weight(plan.before) && plan.steps.length > 0;
-  if (applied) applySequence(draft, index, all.groups, plan.steps);
-  const text = applied ? sequenceText(plan.steps, all.groups.map(g => g.name)) : before ? 'no stagger of these sections lowers the close passes' : 'no close passes to clear';
-  return { applied, text, closePassesBefore: before, closePassesAfter: applied ? after : before, ...(applied ? { calls: plan.steps.map(st => ({ tool: 'move_schedule', args: { set: index + 1, members: all.groups.find(g => g.name === st.group)!.members.map(m => label.get(m.id)!.label), pattern: st.mode, counts: st.counts } })) } : {}) };
+  const applied = weight(plan.after) < weight(plan.before) && (plan.steps.length > 0 || !!plan.members);
+  if (process.env.SQUIDWARE_DEBUG_SEQ) process.stderr.write(`sequence ${index + 1}: groups ${found.groups.map(g => `${g.name}(${g.members.length})`).join(' ')} steps ${JSON.stringify(plan.steps)} members ${JSON.stringify(plan.members ?? {})} before ${JSON.stringify(plan.before)} after ${JSON.stringify({ ...plan.after, pairs: plan.after.pairs?.slice(0, 6) })}\n`);
+  if (applied) applySequence(draft, index, all.groups, plan.steps, plan.members);
+  const extra = plan.members ? Object.entries(plan.members).map(([id, [a, b]]) => `${label.get(id)!.label} travels counts ${a} to ${b}`) : [];
+  const text = applied ? [plan.steps.length ? sequenceText(plan.steps, all.groups.map(g => g.name)) : '', ...extra].filter(Boolean).join('; ') : before ? 'no stagger of these sections lowers the close passes' : 'no close passes to clear';
+  return { applied, text, closePassesBefore: before, closePassesAfter: applied ? after : before, ...(applied ? { calls: [...plan.steps.map(st => ({ tool: 'move_schedule', args: { set: index + 1, members: all.groups.find(g => g.name === st.group)!.members.map(m => label.get(m.id)!.label), pattern: st.mode, counts: st.counts } })), ...Object.entries(plan.members ?? {}).map(([id, [a, b]]) => ({ tool: 'move_schedule', args: { set: index + 1, members: label.get(id)!.label, pattern: 'window', start: a, end: b } }))] } : {}) };
 }
 
 async function place(args: Record<string, unknown>, ctx: Context, preview: boolean): Promise<ToolOutput> {
@@ -642,7 +699,108 @@ async function place(args: Record<string, unknown>, ctx: Context, preview: boole
   const worst = data.incomingMove?.largestSteps[0];
   const tight = data.placements.filter(x => 'tooClose' in x).map(x => `${x.name}: ${(x as { tooClose: string }).tooClose}`);
   const voicings = data.placements.filter(x => 'voicing' in x && x.voicing).map(x => `${x.name}: ${(x as { voicing: string }).voicing}`);
-  return { summary: `${preview ? 'Preview' : 'Placed'} ${data.placements.map(x => `${x.name} (${x.members}${x.members > 1 ? `, ${'alongFormSteps' in x && x.alongFormSteps ? `${x.alongFormSteps.mean} steps along` : `${x.intervalSteps.mean} steps`}${'rankSpacingSteps' in x && x.rankSpacingSteps ? `, ranks ${x.rankSpacingSteps.mean} steps apart` : ''}` : ''}${'fit' in x && x.fit ? `; ${x.fit}` : ''})`).join(', ')} in ${setLabel(project, index)}${worst ? `; largest step ${worst.stepSize} (${worst.performer})` : ''}${data.incomingMove?.closeCallCount ? `; ${data.incomingMove.closeCallCount} close call(s) in the move` : ''}${data.incomingMove?.lint?.length ? `; lint: ${data.incomingMove.lint.length} warning(s) in the move (${data.incomingMove.lint.map(l => l.split(':')[0]).join(', ')})` : ''}${tight.length ? `. TOO TIGHT: ${tight.join('; ')}` : ''}.${voicings.length ? ` Voicing: ${voicings.join(' | ')}.` : ''}${sequence ? ` Sequence: ${sequence.text}${sequence.applied ? ` (close passes ${sequence.closePassesBefore} → ${sequence.closePassesAfter})` : ''}.` : ''}`, data, images };
+  return { summary: `${preview ? 'Preview' : 'Placed'} ${data.placements.map(x => `${x.name} (${x.members}${x.members > 1 ? `, ${'alongFormSteps' in x && x.alongFormSteps ? `${x.alongFormSteps.mean} steps along` : `${x.intervalSteps.mean} steps`}${'rankSpacingSteps' in x && x.rankSpacingSteps ? `, ranks ${x.rankSpacingSteps.mean} steps apart` : ''}` : ''}${'fit' in x && x.fit ? `; ${x.fit}` : ''}${'fitOptions' in x && x.fitOptions ? `; what would work (calls in fitOptions): ${(x.fitOptions as FitOption[]).map(o => o.change).join(' | ')}` : ''})`).join(', ')} in ${setLabel(project, index)}${worst ? `; largest step ${worst.stepSize} (${worst.performer})` : ''}${data.incomingMove?.closeCallCount ? `; ${data.incomingMove.closeCallCount} close call(s) in the move` : ''}${data.incomingMove?.lint?.length ? `; lint: ${data.incomingMove.lint.length} warning(s) in the move (${data.incomingMove.lint.map(l => l.split(':')[0]).join(', ')})` : ''}${tight.length ? `. TOO TIGHT: ${tight.join('; ')}` : ''}.${voicings.length ? ` Voicing: ${voicings.join(' | ')}.` : ''}${sequence ? ` Sequence: ${sequence.text}${sequence.applied ? ` (close passes ${sequence.closePassesBefore} → ${sequence.closePassesAfter})` : ''}.` : ''}`, data, images };
+}
+
+
+/** Pairs of the group's sections that stand interleaved in a set (their spans overlap both ways, members alternating along their rows). */
+function mixedSections(project: Project, setIndexFrom: number, people: Performer[]): [string, string][] {
+  const pos = project.sets[setIndexFrom].positions, name = (id: string) => project.sections.find(x => x.id === id)?.name ?? id;
+  const bySec = new Map<string, Point[]>(); for (const p of people) { const q = pos[p.id]; if (q) bySec.set(p.sectionId, [...(bySec.get(p.sectionId) ?? []), q]); }
+  const ids = [...bySec.keys()], out: [string, string][] = [];
+  const span = (v: number[]) => [Math.min(...v), Math.max(...v)];
+  for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
+    const A = bySec.get(ids[i])!, B = bySec.get(ids[j])!; if (A.length < 2 || B.length < 2) continue;
+    const [ax0, ax1] = span(A.map(q => q.x)), [bx0, bx1] = span(B.map(q => q.x)), [ay0, ay1] = span(A.map(q => q.y)), [by0, by1] = span(B.map(q => q.y));
+    const ox = Math.min(ax1, bx1) - Math.max(ax0, bx0), oy = Math.min(ay1, by1) - Math.max(ay0, by0);
+    // Overlapping side to side by most of the narrower span and sharing a row front to back.
+    if (ox > .6 * Math.min(ax1 - ax0, bx1 - bx0) && oy > -.3 && ox > 0) out.push([name(ids[i]), name(ids[j])]);
+  }
+  return out;
+}
+interface FeatureOption { assign?: string; offset?: Point; sequence?: boolean }
+interface Measure { danger: number; stride: number; lint: number; rules?: string[] }
+interface Staged { project: Project; featured: Performer[]; plans?: Planned[]; voicing?: string; sequence?: ReturnType<typeof sequencePlaced>; lane: ReturnType<typeof openLane> }
+/** How far an option strays from what was asked: assignment, then stagger, then offset. */
+const cost = (o: FeatureOption) => (o.assign && !['voiced', 'battery'].includes(o.assign) ? 0 : o.assign ? 1 : 0) + (o.sequence ? 2 : 0) + (o.offset ? Math.hypot(o.offset.x, o.offset.y) : 0);
+/** A shape spec moved by d yards: every point it names (centre, ends, apex, vertices, region). */
+export function shiftSpec(project: Project, spec: ShapeSpec, d: Point): ShapeSpec {
+  const mv = (q: unknown, k: string) => { const p = point(project, q as never, k); return { x: Math.round((p.x + d.x) * 1000) / 1000, y: Math.round((p.y + d.y) * 1000) / 1000 }; };
+  const out: ShapeSpec = { ...spec };
+  for (const k of ['center', 'from', 'to', 'apex', 'through'] as const) if (spec[k] !== undefined) (out as unknown as Record<string, unknown>)[k] = mv(spec[k], k);
+  if (spec.points) out.points = spec.points.map((q, i) => mv(q, `points[${i}]`));
+  if (spec.region) out.region = { ...spec.region, ...(spec.region.center ? { center: mv(spec.region.center, 'region.center') } : {}), ...(spec.region.from ? { from: mv(spec.region.from, 'region.from') } : {}), ...(spec.region.to ? { to: mv(spec.region.to, 'region.to') } : {}), ...(spec.region.points ? { points: spec.region.points.map((q, i) => mv(q, `region.points[${i}]`)) } : {}) };
+  if (spec.parts) out.parts = spec.parts.map(part => shiftSpec(project, part, d));
+  return out;
+}
+/** Close passes and steps over the limit in the moves into and out of a set, from the fast model (for screening options). */
+function quickScore(s: Session, project: Project, index: number): number {
+  let total = 2 * crampedPairs(s, project, index).length;
+  for (const k of [index, index + 1]) {
+    if (k < 1 || k >= project.sets.length) continue;
+    const jp = judged(s, k - 1, project), movers = moversOf(jp, k, new Set()), C = project.moves[k - 1].counts;
+    total += weight(tally(movers, []));
+    for (const p of project.performers) {
+      if (s.fixed.has(p.id)) continue;
+      const a = project.sets[k - 1].positions[p.id], b = project.sets[k].positions[p.id]; if (!a || !b || project.moves[k - 1].paths[p.id]) continue;
+      const lim = stepLimitFor(s, project, k - 1, p, a, b) ?? resolveAnalysisRules(jp, k - 1, p).maximumStride;
+      if (dist(a, b) / C > lim * 1.02) total += 2;
+    }
+  }
+  return total;
+}
+/** Opens the lane in front of the featured members in a staged project: who slides where, and what that costs. */
+function openLane(s: Session, staged: Project, index: number, featured: Performer[], margin: number) {
+  const pos = staged.sets[index].positions, ids = new Set(featured.map(p => p.id)), gap = 2 * STEP;
+  const fx = featured.map(p => pos[p.id].x), x0 = Math.min(...fx) - margin, x1 = Math.max(...fx) + margin, front = Math.min(...featured.map(p => pos[p.id].y)), cx = (x0 + x1) / 2;
+  const others = staged.performers.filter(p => !ids.has(p.id) && !s.fixed.has(p.id));
+  const ahead = others.filter(p => pos[p.id].y > front + .5), blockers = ahead.filter(p => pos[p.id].x > x0 && pos[p.id].x < x1);
+  const text = `between ${describe(staged, P(x0, front))} and ${describe(staged, P(x1, front))}`;
+  // The blockers on each side of the lane's centre slide out together, and anyone they would run into at that depth
+  // slides with them (a cascade), so forms in front stay whole and people far from the lane stay put.
+  const updates: Record<string, Point> = {};
+  const slide = (side: -1 | 1) => {
+    const mine = blockers.filter(p => side < 0 ? pos[p.id].x < cx : pos[p.id].x >= cx); if (!mine.length) return { count: 0, shift: 0 };
+    const shift = Math.max(...mine.map(p => side < 0 ? pos[p.id].x - x0 : x1 - pos[p.id].x)) + gap / 2, group = new Set(mine.map(p => p.id));
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const p of ahead) {
+        if (group.has(p.id) || (side < 0 ? pos[p.id].x >= cx : pos[p.id].x < cx)) continue;
+        if ([...group].some(id => Math.abs(pos[id].y - pos[p.id].y) < gap && Math.abs(pos[id].x + side * shift - pos[p.id].x) < gap)) { group.add(p.id); grew = true; }
+      }
+    }
+    for (const id of group) updates[id] = P(pos[id].x + side * shift, pos[id].y);
+    return { count: group.size, shift };
+  };
+  const l = slide(-1), r = slide(1);
+  const off = Object.entries(updates).filter(([, q]) => q.x < .5 || q.x > staged.field.width - .5).map(([id]) => staged.performers.find(p => p.id === id)!.label);
+  const still = staged.performers.filter(p => !updates[p.id] && !s.fixed.has(p.id)).map(p => pos[p.id]);
+  const crowd = Object.entries(updates).filter(([, q]) => still.some(t => dist(t, q) < gap * .8)).map(([id]) => staged.performers.find(p => p.id === id)!.label);
+  const moved = Object.entries(updates).map(([id, q]) => ({ id, text: `${staged.performers.find(p => p.id === id)!.label} ${Math.round(Math.abs(q.x - pos[id].x) * 10) / 10} yd to ${q.x < pos[id].x ? 'Side 1' : 'Side 2'}` }));
+  const shift = `${l.count ? `${l.count} slide ${Math.round(l.shift * 10) / 10} yd toward Side 1` : ''}${l.count && r.count ? ' and ' : ''}${r.count ? `${r.count} slide ${Math.round(r.shift * 10) / 10} yd toward Side 2` : ''}`;
+  return { updates, off, crowd, moved, shift, text, box: { fromX: x0, toX: x1, frontOf: front } };
+}
+/** One way of staging the feature on a copy: its placement (assignment, offset), the lane, and an optional staggered entrance. */
+function stageFeature(s: Session, index: number, args: Record<string, unknown>, margin: number, opt: FeatureOption): Staged {
+  const original = s.project;
+  let plans: Planned[] | undefined, staged = original;
+  if (args.shape) {
+    const shape = opt.offset && (opt.offset.x || opt.offset.y) ? shiftSpec(original, args.shape as ShapeSpec, opt.offset) : args.shape;
+    const placement: Record<string, unknown> = { members: args.members, shape, name: 'Feature' };
+    for (const k of ['rankSections', 'sectionOrder', 'order', 'pins'] as const) if (args[k] !== undefined) placement[k] = args[k];
+    if (opt.assign) placement.assign = opt.assign;
+    // rankSections and order belong to section assignments; drop what the alternative cannot take.
+    if (!['section-ranks', 'voiced', 'battery'].includes(String(placement.assign))) delete placement.rankSections;
+    if (placement.assign === 'battery') { delete placement.rankSections; delete placement.order; }
+    plans = planPlacements(s, index, [placement]);
+    staged = structuredClone(original); applyPlans(staged, index, plans, false);
+  }
+  const featured = members(s, args.members, 'members', staged.sets[index].positions);
+  const lane = openLane(s, staged, index, featured, margin);
+  if (lane.off.length && !args.shape) throw new ToolError(`Opening the lane would push ${labels(lane.off.map(l2 => ({ label: l2 }) as Performer), 6)} off the field. Narrow the margin, move the feature toward the centre, or clear the lane in an earlier set.`);
+  const project = structuredClone(staged); if (lane.moved.length) placeDots(project, index, lane.updates);
+  const sequence = opt.sequence && index > 0 ? sequencePlaced(s, project, index, featured.map(p => p.id)) : undefined;
+  return { project, featured, plans, lane, ...(plans?.[0]?.voicing ? { voicing: plans[0].voicing } : {}), ...(sequence ? { sequence } : {}) };
 }
 
 export const formTools: Tool<Context>[] = [
@@ -691,62 +849,65 @@ export const formTools: Tool<Context>[] = [
   },
   {
     name: 'feature_stage', title: 'Stage a feature',
-    description: 'Gives a featured group a clear view to the audience in a set: optionally places the featured members first (shape and assignment, as form_place), then opens the picture in front of them like a curtain: everyone standing in front of the feature slides out to Side 1 or Side 2 together, just far enough to clear the lane (the feature’s width plus margin each side), so forms in front stay intact and keep their intervals. The feature’s own placement and the lane are checked together before anything is kept: if they add a danger, a step-size finding or a lint warning to the move into or out of the set, nothing changes and the report says what would get worse (force: true keeps it anyway). Only the people a blocker would run into slide with it. The fixed front ensemble is ignored.',
-    inputSchema: S.obj({ session, set: setRef, members: { ...memberSel, description: 'The featured performers.' }, shape: shapeSchema, assign: S.str('Assignment for shape (default min-travel).'), rankSections: { description: 'With assign "section-ranks": section names per rank, front first (as form_place).' }, sectionOrder: S.arr(S.str(), 'With section assignments: section order (as form_place).'), order: S.str('With section-runs: order along the shape (as form_place).'), margin: { ...lengthS, description: 'Clear space beside the feature, each side (default 2 yd).' }, pins: { description: 'With shape: pin performers to slots or points (as form_place).' }, image: S.bool('Return a render of the set after the change.'), imageWidth: S.int('Image width in pixels.'), preview: S.bool('Report without changing the show.'), force: S.bool('Keep the change even if it makes a move worse.') }, ['session', 'set', 'members']),
+    description: 'Gives a featured group a clear view to the audience in a set: optionally places the featured members first (shape and assignment, as form_place), then opens the picture in front of them like a curtain: everyone standing in front of the feature slides out to Side 1 or Side 2 together, just far enough to clear the lane (the feature’s width plus margin each side), so forms in front stay intact and keep their intervals. The feature’s own placement and the lane are checked together before anything is kept. If they would add a danger, a step-size finding or a lint warning to the move into or out of the set, it looks for a way through: the other section-keeping assignments (voiced, battery for drums), a staggered entrance (the featured sections leave in turn) and small offsets of the shape; the best option that adds nothing is applied and named, and if none does, nothing changes and the report lists the closest options with their numbers and the exact call for each (force: true keeps the feature as asked anyway). Only the people a blocker would run into slide with it. The fixed front ensemble is ignored.',
+    inputSchema: S.obj({ session, set: setRef, members: { ...memberSel, description: 'The featured performers.' }, shape: shapeSchema, assign: S.str('Assignment for shape (default min-travel).'), rankSections: { description: 'With assign "section-ranks" or "voiced": section names per rank, front first (as form_place).' }, sectionOrder: S.arr(S.str(), 'With section assignments: section order (as form_place).'), order: S.str('With section-runs: order along the shape (as form_place).'), margin: { ...lengthS, description: 'Clear space beside the feature, each side (default 2 yd).' }, pins: { description: 'With shape: pin performers to slots or points (as form_place).' }, sequence: S.bool('Stagger the featured sections’ entrance (as form_place sequence).'), search: S.bool('When the feature as given would make the moves worse, look for a way through (default true).'), image: S.bool('Return a render of the set after the change.'), imageWidth: S.int('Image width in pixels.'), preview: S.bool('Report without changing the show.'), force: S.bool('Keep the change even if it makes a move worse.') }, ['session', 'set', 'members']),
     async run(args, ctx) {
       const s = sessionOf(ctx, args), index = setIndex(s.project, args.set), original = s.project;
-      // The feature's own placement is staged on a copy and checked together with the lane, so nothing half-done is kept.
-      let plans: Planned[] | undefined, staged = original;
-      if (args.shape) {
-        const placement: Record<string, unknown> = { members: args.members, shape: args.shape, name: 'Feature' };
-        for (const k of ['assign', 'rankSections', 'sectionOrder', 'order', 'pins'] as const) if (args[k] !== undefined) placement[k] = args[k];
-        plans = planPlacements(s, index, [placement]);
-        staged = structuredClone(original); applyPlans(staged, index, plans, false);
-      }
-      const pos = staged.sets[index].positions, featured = members(s, args.members, 'members', pos), ids = new Set(featured.map(p => p.id));
-      const margin = args.margin === undefined ? 2 : length(args.margin as never, 'yards', 'margin'), gap = 2 * STEP;
-      const fx = featured.map(p => pos[p.id].x), x0 = Math.min(...fx) - margin, x1 = Math.max(...fx) + margin, front = Math.min(...featured.map(p => pos[p.id].y)), cx = (x0 + x1) / 2;
-      const others = staged.performers.filter(p => !ids.has(p.id) && !s.fixed.has(p.id));
-      const ahead = others.filter(p => pos[p.id].y > front + .5), blockers = ahead.filter(p => pos[p.id].x > x0 && pos[p.id].x < x1);
-      const lane = `between ${describe(staged, P(x0, front))} and ${describe(staged, P(x1, front))}`;
-      // Open the curtain: the blockers on each side of the lane's centre slide out together, and anyone they would run into
-      // at that depth slides with them (a cascade), so forms in front stay whole and people far from the lane stay put.
-      const updates: Record<string, Point> = {};
-      const slide = (side: -1 | 1) => {
-        const mine = blockers.filter(p => side < 0 ? pos[p.id].x < cx : pos[p.id].x >= cx); if (!mine.length) return { count: 0, shift: 0 };
-        const shift = Math.max(...mine.map(p => side < 0 ? pos[p.id].x - x0 : x1 - pos[p.id].x)) + gap / 2, group = new Set(mine.map(p => p.id));
-        for (let grew = true; grew;) {
-          grew = false;
-          for (const p of ahead) {
-            if (group.has(p.id) || (side < 0 ? pos[p.id].x >= cx : pos[p.id].x < cx)) continue;
-            if ([...group].some(id => Math.abs(pos[id].y - pos[p.id].y) < gap && Math.abs(pos[id].x + side * shift - pos[p.id].x) < gap)) { group.add(p.id); grew = true; }
-          }
-        }
-        for (const id of group) updates[id] = P(pos[id].x + side * shift, pos[id].y);
-        return { count: group.size, shift };
-      };
-      const l = slide(-1), r = slide(1);
-      const off = Object.entries(updates).filter(([, q]) => q.x < .5 || q.x > staged.field.width - .5).map(([id]) => staged.performers.find(p => p.id === id)!.label);
-      if (off.length) throw new ToolError(`Opening the lane would push ${labels(off.map(l2 => ({ label: l2 }) as Performer), 6)} off the field. Narrow the margin, move the feature toward the centre, or clear the lane in an earlier set.`);
-      const still = staged.performers.filter(p => !updates[p.id] && !s.fixed.has(p.id)).map(p => pos[p.id]);
-      const crowd = Object.entries(updates).filter(([, q]) => still.some(t => dist(t, q) < gap * .8)).map(([id]) => staged.performers.find(p => p.id === id)!.label);
-      const moved = Object.entries(updates).map(([id, q]) => `${staged.performers.find(p => p.id === id)!.label} ${Math.round(Math.abs(q.x - pos[id].x) * 10) / 10} yd to ${q.x < pos[id].x ? 'Side 1' : 'Side 2'}`);
-      const shift = `${l.count ? `${l.count} slide ${Math.round(l.shift * 10) / 10} yd toward Side 1` : ''}${l.count && r.count ? ' and ' : ''}${r.count ? `${r.count} slide ${Math.round(r.shift * 10) / 10} yd toward Side 2` : ''}`;
-      // Check the moves into and out of the set against the show as it was, placement and lane together.
-      const candidate = structuredClone(staged); if (moved.length) placeDots(candidate, index, updates);
+      const margin = args.margin === undefined ? 2 : length(args.margin as never, 'yards', 'margin');
       const moves = [index, index + 1].filter(k => k >= 1 && k < original.sets.length);
-      const measure = async (pr: Project) => { let danger = 0, stride = 0, lint = 0; for (const k of moves) { const r2 = await analyzeMove(pr, k, undefined, undefined, s); danger += r2.issues.filter(i => i.severity === 'danger').length; stride += r2.issues.filter(i => i.type === 'stride').length; lint += moveLintWarnings(s, pr, k).length; } return { danger, stride, lint }; };
-      const before = await measure(original), after = await measure(candidate);
-      const worse = [after.danger > before.danger ? `dangers ${before.danger} → ${after.danger}` : '', after.stride > before.stride ? `step-size findings ${before.stride} → ${after.stride}` : '', after.lint > before.lint ? `lint warnings ${before.lint} → ${after.lint}` : '', crowd.length ? `${crowd.length} would stand within 2 steps of someone (${crowd.slice(0, 6).join(', ')})` : ''].filter(Boolean);
-      const what = plans ? (moved.length ? 'placing the feature and opening the lane' : 'placing the feature') : 'opening the lane';
-      const facts = { lane: { fromX: x0, toX: x1, frontOf: front }, moved, before, after, ...(worse.length ? { worse } : {}) };
-      if (!plans && !moved.length) return { summary: `Nobody stands in front of the feature (${labels(featured, 8)}) ${lane}.`, data: facts };
-      if (args.preview) return { summary: `Would ${what.replace('placing', 'place').replace('opening', 'open')} in front of ${labels(featured, 8)} ${lane}${moved.length ? `: ${shift}` : ''}.${worse.length ? ` It would make the moves worse: ${worse.join('; ')}.` : ' The moves into and out of the set stay as clean as they are.'}`, data: facts };
-      if (worse.length && !args.force) return { summary: `Nothing changed: ${what}${moved.length ? ` (${shift})` : ''} would make the moves worse (${worse.join('; ')}). Give the moves more counts, move the feature, narrow the margin, or pass force: true.`, data: facts };
-      if (plans) edit(s, `Place the feature in ${setLabel(original, index)}`, draft => applyPlans(draft, index, plans!, false));
-      const done = moved.length ? edit(s, `Clear the lane for ${featured.length} featured in ${setLabel(original, index)}`, draft => placeDots(draft, index, updates)).project : s.project;
-      const images = args.image ? [await renderSetImage(done, index, { paths: index > 0 ? 'incoming' : 'none', width: Number(args.imageWidth ?? 1100) })] : undefined;
-      return { summary: `${plans ? `Placed the feature (${labels(featured, 8)})${moved.length ? ' and opened' : ''}` : 'Opened'}${moved.length ? ` the lane in front of it: ${shift}` : ''}. Moves into and out of the set: dangers ${before.danger} → ${after.danger}, step-size findings ${before.stride} → ${after.stride}, lint warnings ${before.lint} → ${after.lint}${worse.length ? ` (kept with force: ${worse.join('; ')})` : ''}.`, data: { ...facts, incomingMove: moveReport(done, index, new Set([...Object.keys(updates), ...ids]), s) }, images };
+      const measure = async (pr: Project): Promise<Measure> => { let danger = 0, stride = 0, lint = 0; const rules: string[] = []; for (const k of moves) { const r2 = await analyzeMove(pr, k, undefined, undefined, s); danger += r2.issues.filter(i => i.severity === 'danger').length; stride += r2.issues.filter(i => i.type === 'stride').length; const w = moveLintWarnings(s, pr, k); lint += w.length; rules.push(...w.map(x => `${x.rule} into Set ${k + 1}`)); }
+        // The picture itself: people standing too close in the set (drill_lint cramped and guard spacing).
+        const tight = crampedPairs(s, pr, index); if (tight.length) { lint++; rules.push(`cramped in Set ${index + 1} (${tight.slice(0, 3).join(', ')})`); }
+        return { danger, stride, lint, rules }; };
+      const tryIt = (opt: FeatureOption) => stageFeature(s, index, args, margin, opt);
+      // Lint warnings name the rules that are new, so the next call can aim at them.
+      const newRules = (b: Measure, a: Measure) => { const left = [...(b.rules ?? [])]; return (a.rules ?? []).filter(r => { const k = left.indexOf(r); if (k >= 0) { left.splice(k, 1); return false; } return true; }); };
+      const worseOf = (before: Measure, after: Measure, crowd: string[]) => [after.danger > before.danger ? `dangers ${before.danger} → ${after.danger}` : '', after.stride > before.stride ? `step-size findings ${before.stride} → ${after.stride}` : '', after.lint > before.lint ? `lint warnings ${before.lint} → ${after.lint} (${newRules(before, after).join(', ')})` : '', crowd.length ? `${crowd.length} would stand within 2 steps of someone (${crowd.slice(0, 6).join(', ')})` : ''].filter(Boolean);
+      const asked: FeatureOption = { assign: args.assign as string | undefined, sequence: !!args.sequence };
+      const first = tryIt(asked);
+      const featured = first.featured;
+      if (!args.shape && !first.lane.moved.length) return { summary: `Nobody stands in front of the feature (${labels(featured, 8)}) ${first.lane.text}.`, data: { lane: first.lane.box, moved: [] } };
+      const before = await measure(original), after = await measure(first.project);
+      const worse = worseOf(before, after, first.lane.crowd);
+      const facts = (st: Staged, a: Measure, w: string[]) => ({ lane: st.lane.box, moved: st.lane.moved, before, after: a, ...(st.sequence?.applied ? { sequence: st.sequence.text } : {}), ...(st.voicing ? { voicing: st.voicing } : {}), ...(w.length ? { worse: w } : {}) });
+      const what = (st: Staged) => args.shape ? (st.lane.moved.length ? 'placing the feature and opening the lane' : 'placing the feature') : 'opening the lane';
+      const commit = async (st: Staged, a: Measure, w: string[], note = '') => {
+        const done = edit(s, `Stage the feature (${labels(featured, 4)}) in ${setLabel(original, index)}`, draft => { draft.sets = st.project.sets; draft.moves = st.project.moves; }).project;
+        const images = args.image ? [await renderSetImage(done, index, { paths: index > 0 ? 'incoming' : 'none', width: Number(args.imageWidth ?? 1100) })] : undefined;
+        return { summary: `${note}${args.shape ? `Placed the feature (${labels(featured, 8)})${st.lane.moved.length ? ' and opened' : ''}` : 'Opened'}${st.lane.moved.length ? ` the lane in front of it: ${st.lane.shift}` : ''}${st.sequence?.applied ? `; staggered entrance: ${st.sequence.text}` : ''}. Moves into and out of the set: dangers ${before.danger} → ${a.danger}, step-size findings ${before.stride} → ${a.stride}, lint warnings ${before.lint} → ${a.lint}${w.length ? ` (kept with force: ${w.join('; ')})` : ''}.`, data: { ...facts(st, a, w), incomingMove: moveReport(done, index, new Set([...st.lane.moved.map(m => m.id), ...featured.map(p => p.id)]), s) }, images };
+      };
+      if (args.preview && !worse.length) return { summary: `Would ${what(first).replace('placing', 'place').replace('opening', 'open')} in front of ${labels(featured, 8)} ${first.lane.text}${first.lane.moved.length ? `: ${first.lane.shift}` : ''}. The moves into and out of the set stay as clean as they are.`, data: facts(first, after, worse) };
+      if (!worse.length || args.force) return commit(first, after, worse);
+      // A way through: other section-keeping assignments, a staggered entrance and small offsets, screened by close passes
+      // and stride, then the closest few confirmed by the analysis and lint.
+      const options: { opt: FeatureOption; st: Staged; quick: number; m?: Measure; w?: string[] }[] = [];
+      if (args.shape && args.search !== false) {
+        const drums = featured.every(p => /bass|snare|tenor|quad|cymbal/i.test(original.sections.find(x => x.id === p.sectionId)?.name ?? ''));
+        const assigns = [...new Set([asked.assign ?? 'min-travel', 'voiced', ...(drums ? ['battery'] : [])])];
+        const offsets = [{ x: 0, y: 0 }, { x: 0, y: -1.5 }, { x: 0, y: 1.5 }, { x: -1.5, y: 0 }, { x: 1.5, y: 0 }, { x: 0, y: -3 }];
+        const base = quickScore(s, original, index);
+        for (const assign of assigns) for (const offset of offsets) for (const sequence of [false, true]) {
+          const opt = { assign, offset, sequence };
+          if (assign === (asked.assign ?? 'min-travel') && !offset.x && !offset.y && sequence === asked.sequence) continue;
+          let st: Staged; try { st = tryIt(opt); } catch { continue; }
+          if (st.lane.off.length) continue;
+          options.push({ opt, st, quick: quickScore(s, st.project, index) - base });
+        }
+        options.sort((a, b) => a.quick - b.quick || cost(a.opt) - cost(b.opt));
+        for (const o of options.slice(0, 5)) { o.m = await measure(o.st.project); o.w = worseOf(before, o.m, o.st.lane.crowd); }
+      }
+      const checked = options.filter(o => o.m).sort((a, b) => a.w!.length - b.w!.length || (a.m!.danger - b.m!.danger) || (a.m!.stride - b.m!.stride) || (a.m!.lint - b.m!.lint) || cost(a.opt) - cost(b.opt));
+      const clean = checked.find(o => !o.w!.length);
+      const describeOpt = (o: FeatureOption) => [o.assign && o.assign !== (asked.assign ?? 'min-travel') ? `assign ${o.assign}` : '', o.sequence && !asked.sequence ? 'a staggered entrance' : '', o.offset && (o.offset.x || o.offset.y) ? `the shape ${[o.offset.y ? `${Math.abs(o.offset.y)} yd ${o.offset.y < 0 ? 'toward the back' : 'toward the front'}` : '', o.offset.x ? `${Math.abs(o.offset.x)} yd toward ${o.offset.x < 0 ? 'Side 1' : 'Side 2'}` : ''].filter(Boolean).join(' and ')}` : ''].filter(Boolean).join(', ') || 'as given';
+      const callFor = (o: FeatureOption) => ({ tool: 'feature_stage', args: { set: index + 1, members: args.members, shape: o.offset && (o.offset.x || o.offset.y) ? shiftSpec(original, args.shape as ShapeSpec, o.offset) : args.shape, ...(o.assign ? { assign: o.assign } : {}), ...(o.sequence ? { sequence: true } : {}), ...(['rankSections', 'sectionOrder', 'order', 'pins', 'margin'] as const).reduce((acc, k) => args[k] !== undefined ? { ...acc, [k]: args[k] } : acc, {}) } });
+      if (clean && !args.preview) return commit(clean.st, clean.m!, [], `The feature as given would make the moves worse (${worse.join('; ')}); applied the closest option that adds nothing: ${describeOpt(clean.opt)}. `);
+      const offered = (clean ? [clean, ...checked.filter(o => o !== clean)] : checked).slice(0, 3).map(o => ({ change: describeOpt(o.opt), ...(o.st.voicing ? { voicing: o.st.voicing } : {}), ...(o.st.sequence?.applied ? { sequence: o.st.sequence.text } : {}), after: o.m, worse: o.w, call: callFor(o.opt) }));
+      const head = `Nothing changed: ${what(first)}${first.lane.moved.length ? ` (${first.lane.shift})` : ''} would make the moves worse (${worse.join('; ')}).`;
+      // When no option is clean, the cause is often the picture they come from: sections standing mixed must cross to stay voiced.
+      const mixed = index > 0 && !clean ? mixedSections(original, index - 1, featured) : [];
+      const cause = mixed.length ? ` In ${setLabel(original, index - 1)} ${mixed.map(([a, b]) => `${a} and ${b}`).join(', ')} stand mixed in the same rows, so a voiced feature makes one cross the other: voice the form they come from first (form_place in ${setLabel(original, index - 1)}, or in the set it was first placed, with assign: "battery" or "voiced", and on a block enough files that sections stop sharing rows), then stage the feature again; or give the feature an extra set.` : '';
+      const tail = clean ? ` This adds nothing: ${describeOpt(clean.opt)} (run it, or feature_stage without preview).` : offered.length ? ` The closest options: ${offered.map(o => `${o.change} (${o.worse!.length ? o.worse!.join('; ') : 'adds nothing'})`).join('; ')}. Each option's call is in options[]; otherwise give the moves more counts, move the feature, narrow the margin, or pass force: true.` : ' Give the moves more counts, move the feature, narrow the margin, or pass force: true.';
+      return { summary: `${head}${tail}${cause}`, data: { ...facts(first, after, worse), options: offered, ...(mixed.length ? { mixedIn: { set: index, sections: mixed } } : {}) } };
     },
   },
 ];

@@ -154,13 +154,27 @@ export function closePassWarnings(s: Judge, profile: LintProfile, p: Project, i:
   const close = moveConflicts(p, i - 1, 8, Math.max(lim.winds, lim.battery, lim.guard)).filter(c => needs(c.a) && needs(c.b) && c.distance < Math.max(needs(c.a), needs(c.b)) - 1e-6);
   if (!close.length) return [];
   const worst = close[0];
-  return [{ rule: 'close-pass', severity: 'warning', set: i + 1, performers: [...new Set(close.flatMap(c => [label.get(c.a)!, label.get(c.b)!]))].slice(0, 20), rationale: `${close.length} pair(s) pass closer than they can march by (winds ${lim.winds} yd, drums ${lim.battery} yd, equipment ${lim.guard} yd): closest ${label.get(worst.a)}/${label.get(worst.b)} at ${Math.round(worst.distance * 100) / 100} yd near count ${Math.round(worst.at * 4) / 4}. Stagger one of each pair (move_schedule or repair_suggest), bow a path, or reassign.`, data: { pairs: close.slice(0, 12).map(c => ({ pair: `${label.get(c.a)}/${label.get(c.b)}`, yards: Math.round(c.distance * 100) / 100, atCount: Math.round(c.at * 4) / 4 })) } }];
+  // Someone standing still cannot be timed out of the way: the mover's path has to go round them.
+  const still = (id: string) => { const a = p.sets[i - 1].positions[id], b = p.sets[i].positions[id]; return !!a && !!b && a.x === b.x && a.y === b.y && !p.moves[i - 1].paths[id] && !p.moves[i - 1].groupMotions?.some(g => g.members.includes(id)); };
+  const parked = close.filter(c => still(c.a) !== still(c.b)).map(c => still(c.a) ? [c.b, c.a] : [c.a, c.b]);
+  const advice = parked.length === close.length ? `${parked.slice(0, 3).map(([m, st]) => `${label.get(m)} walks past ${label.get(st)}, who stands still`).join('; ')}: bow the walker's path round them (path_curve with bulge or through a point beside them, or repair_suggest detour), or move the ones standing still out of the way.` : `Stagger one of each pair (move_schedule or repair_suggest), bow a path, or reassign.${parked.length ? ` ${parked.slice(0, 2).map(([m, st]) => `${label.get(m)} walks past ${label.get(st)}, who stands still: bow ${label.get(m)}'s path round.`).join(' ')}` : ''}`;
+  return [{ rule: 'close-pass', severity: 'warning', set: i + 1, performers: [...new Set(close.flatMap(c => [label.get(c.a)!, label.get(c.b)!]))].slice(0, 20), rationale: `${close.length} pair(s) pass closer than they can march by (winds ${lim.winds} yd, drums ${lim.battery} yd, equipment ${lim.guard} yd): closest ${label.get(worst.a)}/${label.get(worst.b)} at ${Math.round(worst.distance * 100) / 100} yd near count ${Math.round(worst.at * 4) / 4}. ${advice}`, data: { pairs: close.slice(0, 12).map(c => ({ pair: `${label.get(c.a)}/${label.get(c.b)}`, yards: Math.round(c.distance * 100) / 100, atCount: Math.round(c.at * 4) / 4 })) } }];
 }
 /** Step-size and close-pass warnings for one move of a candidate project (repairs must not add any). */
 export function moveLintWarnings(s: Pick<Session, 'fixed' | 'strideProfile' | 'project'>, project: Project, index: number): LintWarning[] {
   if (index < 1) return [];
   const profile = profileFor(s, project), j = { ...s, project };
   return [...stepSizeWarnings(j, profile, project, index), ...closePassWarnings(j, profile, project, index)].filter(w => w.severity === 'warning');
+}
+/** Pairs standing closer than the profile's cramped spacing (or guard set room) at a set, as drill_lint counts them. */
+export function crampedPairs(s: Pick<Session, 'fixed' | 'strideProfile' | 'project'>, project: Project, index: number): string[] {
+  const profile = profileFor(s, project), pos = project.sets[index].positions, label = new Map(project.performers.map(x => [x.id, x.label]));
+  const kind = new Map(project.performers.map(x => [x.id, kindOfPerformer(project, s, x)])), ids = Object.keys(pos).filter(id => kind.get(id) !== 'pit'), out: string[] = [];
+  for (let a = 0; a < ids.length; a++) for (let b = a + 1; b < ids.length; b++) {
+    const d = dist(pos[ids[a]], pos[ids[b]]), guard = kind.get(ids[a]) === 'guard' || kind.get(ids[b]) === 'guard';
+    if (d < profile.interval.crampedSteps * .625 - 1e-6 || (guard && d < profile.guard.setMinimumYards - 1e-6)) out.push(`${label.get(ids[a])}/${label.get(ids[b])}`);
+  }
+  return out;
 }
 /** The profile a session lints with by default: its stride profile, else the one for its field. */
 export function profileFor(s: Pick<Session, 'strideProfile'>, project: Project): LintProfile {

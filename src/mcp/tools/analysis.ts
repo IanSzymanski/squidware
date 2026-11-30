@@ -252,7 +252,9 @@ export const analysisTools: Tool<Context>[] = [
             if (helps(id, late)) variant('stagger', `${label(id)} holds ${d} count(s), then goes`, p => { p.moves[mi].paths[id] = late; });
             if (helps(id, early)) variant('stagger', `${label(id)} arrives ${d} count(s) early`, p => { p.moves[mi].paths[id] = early; });
           }
-          if (strategies.has('detour')) for (const off of [1, -1, 2, -2]) {
+          // Passing someone who stands still: timing cannot help, so wider bows go round them.
+          const other = id === a ? b : a, still = dist(base.sets[mi].positions[other], base.sets[index].positions[other]) < 1e-6 && !base.moves[mi].paths[other];
+          if (strategies.has('detour')) for (const off of still ? [1, -1, 2, -2, 3, -3, 4, -4] : [1, -1, 2, -2]) {
             const path = detourPath(base.sets[mi].positions[id], base.sets[index].positions[id], off, counts, base.field);
             if (path && helps(id, path)) variant('detour', `${label(id)} bows ${Math.abs(off)} yd to the ${off > 0 ? 'left' : 'right'} of travel`, p => { p.moves[mi].paths[id] = path; });
           }

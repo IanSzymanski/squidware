@@ -6,10 +6,12 @@ as props. Over 280 counts it runs through 4/4 at 66 and 144, a section in 7/8, a
 fermata, and a close from 168 to 176. It is the hardest case the tools have been tested on, and the best test of
 shortcomings 2 and 3 in [../README.md](../README.md).
 
-`build.mjs` is the reviewer's last build (v7), unchanged. `lib.mjs` was rewritten to run from the repository and write to
-`node_modules/.cache/mcp-review/the-keeper` (set `KEEPER_OUT` to change that).
+`build.mjs` is the reviewer's last build (v7), unchanged. `build-advised.mjs` is the same segment rebuilt in round 5 by
+following the tools' advice; each change is marked `Advice:` with the message that called for it. `lib.mjs` was rewritten
+to run from the repository and write to `node_modules/.cache/mcp-review/the-keeper` (set `KEEPER_OUT` to change that).
 
 ```
+REPAIR=3 node docs/mcp-review/the-keeper/build-advised.mjs   # the round 5 rebuild: ship-clean
 node docs/mcp-review/the-keeper/build.mjs            # build, save, contact sheet, analysis and lint
 REPAIR=2 node docs/mcp-review/the-keeper/build.mjs   # plus two rounds of repair_suggest / repair_apply
 STOP_AT=7 node docs/mcp-review/the-keeper/build.mjs  # stop after Set 7
@@ -22,6 +24,7 @@ A run takes about 20 to 40 s.
 | 702c1f6, the reviewer's final run | 2 rounds | 2 | 7 | 2 |
 | adb353e | none | 5 | 31 | 11 |
 | adb353e | 2 rounds | 4 | 31 | 11 |
+| round 5, `build-advised.mjs` | 3 rounds | 0 | 0 | 0 |
 
 The script is the same; the tools now refuse what they used to accept.
 
@@ -37,3 +40,25 @@ The script is the same; the tools now refuse what they used to accept.
 
 Both refusals are correct, and neither offers a way through. An agent following the tools' advice should be able to make
 this segment ship-clean with the drum feature in place, in a few iterations.
+
+## Round 5: rebuilt by following the tools' advice
+
+`build-advised.mjs` reaches 0 dangers, 0 step-size findings and 0 lint warnings with the drum feature in place. Every
+change answers a message from the tools:
+
+1. `form_place {fit}` on the Set 6 bay: "left where asked ... needs about 38 counts; what would work: lengthen the move to
+   38 counts | a halfway picture: each member as far toward their dot as their stride allows; the form lands in the next
+   set". Set 6 lands on the Drums downbeat, so the bay forms over two sets: `fit: "halfway"` in Set 6 (everyone 47% of the
+   way, where the picture still keeps its spacing), and the bay as drawn in Set 7.
+2. `feature_stage` on the Set 7 drum arc, first run: "Nothing changed ... In Set 6 “Rip” Snares and Tenors, Tenors and
+   Bass drums stand mixed in the same rows, so a voiced feature makes one cross the other: voice the form they come from
+   first (... assign: "battery" or "voiced", and on a block enough files that sections stop sharing rows)". The battery
+   block is placed with `assign: "battery"` on six files from Set 1 on.
+3. `feature_stage` again: "The feature as given would make the moves worse (dangers 0 → 3; lint warnings 0 → 2 (close-pass
+   into Set 7, cramped in Set 7 (MP6/TD4))); applied the closest option that adds nothing: assign voiced, a staggered
+   entrance, the shape 1.5 yd toward the front".
+4. `analysis_run`: five step-size findings, all sabres at the margin; the advice "bring the destination closer (form_place
+   fit)" puts `fit: true` on every sabre line.
+5. `repair_suggest` on Set 11: "place it again with assign: "voiced" ... and sequence: true" for the battery block.
+
+The script's own repair loop (`REPAIR=3`) applies the sequences and staggers `repair_suggest` ranks first.
