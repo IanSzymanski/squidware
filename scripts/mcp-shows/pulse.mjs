@@ -118,12 +118,11 @@ await show('pulse', async call => {
   // 8. Flatline: three flat lines upstage, everyone turned to the monitor through the fermata.
   await add({ arriveAt: { mark: 'Flatline' }, name: 'Flatline' });
   await place(8, [
-    { members: 'Tenors', shape: { type: 'line', from: ft(36, 7), to: ft(60, 7) }, name: 'Flat III' },
+    { members: 'Tenors', shape: { type: 'line', from: ft(44, 7), to: ft(66, 7) }, name: 'Flat III' },
     { members: 'Snares', shape: { type: 'line', from: ft(20, 13), to: ft(64, 13) }, name: 'Flat II' },
-    basses(line(28, 19, 56, 19, 5), 'Flat I'),
+    basses(line(20, 19, 48, 19, 5), 'Flat I'),
     { members: 'Cymbals', shape: { type: 'points', points: [ft(12, 15), ft(72, 15)] }, name: 'Flat ends' },
   ]);
-  await call('move_schedule', { session, set: 8, members: 'Bass drums', pattern: 'late', counts: 8 });
   await face(8, 'battery', { face: 'back' });
   await cue(8, 'battery', 'contract', { start: 24, end: 28 });
   await notes(8, 'Flatline (60, fermata): three flat lines upstage, everyone turned to the monitor and folded over. Silence.');

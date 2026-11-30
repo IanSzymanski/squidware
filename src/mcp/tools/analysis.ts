@@ -209,8 +209,12 @@ export const analysisTools: Tool<Context>[] = [
       // They are validated when offered, so the many that rank poorly cost almost nothing.
       const light = (p: Project): Project => ({ ...p, sets: p.sets.map((st, k) => k === index ? { ...st, positions: { ...st.positions } } : st), moves: p.moves.map((m, k) => k === mi ? { ...m, paths: { ...m.paths } } : m) });
       const variant = (strategy: string, description: string, change: (d: Project) => void, full = false) => { const d = full ? structuredClone(base) : light(base); try { change(d); candidates.push({ strategy, description, project: d, focus: focusNow }); } catch { /* invalid candidates are never offered */ } };
-      // One pass per crossing pair, worst first: findings that repeat a pair add nothing new to try.
-      const pairs = before.issues.filter(i => i.type === 'collision').filter((i, k, all) => all.findIndex(j => [...j.performerIds].sort().join() === [...i.performerIds].sort().join()) === k).slice(0, 6);
+      // One pass per crossing pair: the lint's close passes first (the ship gate counts them), then the worst findings;
+      // findings that repeat a pair add nothing new to try.
+      const byLabelId = new Map(base.performers.map(x => [x.label, x.id]));
+      const passPairs = moveLintWarnings(s, base, index).filter(w => w.rule === 'close-pass').flatMap(w => (w.data?.pairs as { pair: string }[] | undefined) ?? [])
+        .map(x => x.pair.split('/').map(l => byLabelId.get(l)!)).filter(ids => ids.every(Boolean)).map(ids => ({ performerIds: ids, type: 'collision' } as unknown as TransitionIssue));
+      const pairs = [...passPairs, ...before.issues.filter(i => i.type === 'collision')].filter((i, k, all) => all.findIndex(j => [...j.performerIds].sort().join() === [...i.performerIds].sort().join()) === k).slice(0, 8);
       const transition = base.moves[mi].transition, fromP = base.sets[mi].positions, toP = base.sets[index].positions;
       // Closest approach of a pair over the move: a cheap screen so only paths that separate the pair are analysed.
       const separation = (a: string, b: string, pathA = base.moves[mi].paths[a], pathB = base.moves[mi].paths[b]) => {
@@ -318,7 +322,7 @@ export const analysisTools: Tool<Context>[] = [
       scored.sort((x, y) => x.local - y.local);
       tick.local = performance.now() - t0 - tick.generate;
       const dangers = (issues: TransitionIssue[]) => issues.filter(i => i.severity === 'danger').length;
-      const out: { id: string; strategy: string; description: string; findingsBefore: number; findingsAfter: number; dangerBefore: number; dangerAfter: number; remaining: unknown[]; diff: string }[] = [];
+      const out: { id: string; strategy: string; description: string; findingsBefore: number; findingsAfter: number; dangerBefore: number; dangerAfter: number; closePassesBefore: number; closePassesAfter: number; remaining: unknown[]; diff: string }[] = [];
       s.suggestions.clear();
       // A repair is offered only if it lowers the findings and makes no lint rule worse, rule by rule (a fixed close pass
       // never pays for a new step-size warning): step-size warnings and the performers in them, and close-pass pairs.
@@ -338,8 +342,10 @@ export const analysisTools: Tool<Context>[] = [
         if (worseLint(lintBefore, lintParts(c.project, index))) return;
         const movesDots = index + 1 < base.sets.length && Object.keys(base.sets[index].positions).some(id => dist(base.sets[index].positions[id], c.project.sets[index].positions[id]) > 1e-9);
         if (movesDots && worseLint(nextLintBefore, lintParts(c.project, index + 1))) return;
-        const full = await analyzeMove(c.project, index, undefined, undefined, s);
-        if (full.error || score(full.issues) >= score(before.issues)) return;
+        const full = await analyzeMove(c.project, index, undefined, undefined, s), lintAfter = lintParts(c.project, index);
+        // Better means fewer findings, or as many with fewer close passes (the gate counts those).
+        const passBetter = lintAfter.passes < lintBefore.passes || (lintAfter.passes === lintBefore.passes && lintAfter.closest > lintBefore.closest + .05);
+        if (full.error || score(full.issues) > score(before.issues) || (score(full.issues) === score(before.issues) && !passBetter)) return;
         // Fewer findings overall is not enough: a repair may not add a step-size finding or a danger.
         if (full.issues.filter(i => i.type === 'stride').length > before.issues.filter(i => i.type === 'stride').length || dangers(full.issues) > dangers(before.issues)) return;
         if (movesDots) {
@@ -349,7 +355,7 @@ export const analysisTools: Tool<Context>[] = [
         const id = `R${index}.${out.length + 1}`;
         const d = diffProjects(base, c.project);
         s.suggestions.set(id, { id, label: c.description, project: c.project, moveIndex: mi, summary: {} });
-        out.push({ id, strategy: c.strategy, description: c.description, findingsBefore: before.issues.length, findingsAfter: full.issues.length, dangerBefore: dangers(before.issues), dangerAfter: dangers(full.issues), remaining: full.issues.slice(0, 5).map((i, k) => findingRecord(judged(s, mi, c.project), mi, i, k + 1).data), diff: diffMarkdown(d) });
+        out.push({ id, strategy: c.strategy, description: c.description, findingsBefore: before.issues.length, findingsAfter: full.issues.length, dangerBefore: dangers(before.issues), dangerAfter: dangers(full.issues), closePassesBefore: lintBefore.passes, closePassesAfter: lintAfter.passes, remaining: full.issues.slice(0, 5).map((i, k) => findingRecord(judged(s, mi, c.project), mi, i, k + 1).data), diff: diffMarkdown(d) });
       };
       const seen = new Set<string>();
       for (const c of scored) { if (out.length >= Number(args.maxSuggestions ?? 8) - (strategies.has('combined') ? 1 : 0)) break; if (seen.has(c.description)) continue; seen.add(c.description); await offer(c); }
@@ -378,7 +384,7 @@ export const analysisTools: Tool<Context>[] = [
       }
       tick.combined = performance.now() - t0 - tick.generate - tick.local - tick.offers;
       if (process.env.SQUIDWARE_DEBUG_REPAIR) process.stderr.write(`repair ${index + 1}: ${candidates.length} candidates, ${scored.length} improve locally; ms ${JSON.stringify(Object.fromEntries(Object.entries(tick).map(([k, v]) => [k, Math.round(v)])))}\n`);
-      out.sort((a, b) => a.dangerAfter - b.dangerAfter || a.findingsAfter - b.findingsAfter);
+      out.sort((a, b) => a.dangerAfter - b.dangerAfter || a.closePassesAfter - b.closePassesAfter || a.findingsAfter - b.findingsAfter);
       const stored = out.map(x => s.suggestions.get(x.id)!);
       s.suggestions.clear();
       out.forEach((x, k) => { x.id = `R${index}.${k + 1}`; s.suggestions.set(x.id, { ...stored[k], id: x.id }); });

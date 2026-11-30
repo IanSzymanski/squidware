@@ -144,12 +144,13 @@ await show('gridiron-classic', async call => {
       await add({ arriveAt: { mark: 'Alma Mater', measure: 5 }, name: 'Hymn' });
       await place(11, [
         winds(line(P(23, 36), P(49.3, 36), { mirror: true, ranks: 4, rankInterval: '2.4 steps' }), { name: 'Hymn' }),
-        guard({ type: 'arc', center: P(50, 22), radius: 24.5, startAngle: 57, endAngle: 123, ranks: 2, rankInterval: 2.5 }, { name: 'Flag arc' }),
+        guard({ type: 'arc', center: P(50, 22), radius: 26, startAngle: 57, endAngle: 123, ranks: 2, rankInterval: 2.5 }, { name: 'Flag arc' }),
       ]);
+      await call('dots_shift', { session, set: 11, members: ['Piccolos', 'Clarinets', 'Tenor saxes', 'Alto saxes'], forward: 4.5, unit: 'yards' });
       await face(11, 'all', { face: 'box' });
       await call('visual_cue', { session, set: 11, members: 'Color guard', cue: 'flag-up', start: 8, end: 16 });
       await call('visual_cue', { session, set: 11, members: 'winds', cue: 'horns-up', start: 12, end: 16, angle: 20 });
-      await notes(11, 'Alma Mater m5 into the fermata: the dome settles into one long line of four ranks; the flags rise from their knees, white silks up through the fermata.');
+      await notes(11, 'Alma Mater m5 into the fermata: the dome settles into one long line of four ranks, the woodwinds stepping four and a half yards out in front of the brass as a choir for the verse; the flags rise from their knees, white silks up through the fermata.');
     }],
     [12, async () => {
       await add({ arriveAt: { mark: 'Fight' }, name: 'Fight' });
@@ -201,4 +202,6 @@ await show('gridiron-classic', async call => {
   ]);
   if (complete) await cleanUp(call, session);
   return { session, review: { sets: [1, 3, 4, 6, 7, 8, 10, 12, 14, 15], moves: [5, 15] } };
-}, { profile: 'college-band', features: [{ sets: [7], members: ['Alto saxes', 'Tenor saxes'] }] });
+}, { profile: 'college-band', features: [{ sets: [7], members: ['Alto saxes', 'Tenor saxes'] }], exceptions: [
+  { rule: 'section-static', sets: [14], performers: ['PC1', 'CL1', 'TS1'], reason: 'A traditional show band keeps its woodwinds in the centre files of every form, so from the swing through the fight song the forms change around them (wedge, dome, hymn, wedge, front, gate) while they hold the middle; they step out as a choir for the hymn verse and feature in the sax break.' },
+] });

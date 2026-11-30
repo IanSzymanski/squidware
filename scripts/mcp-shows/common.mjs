@@ -73,7 +73,7 @@ export async function cleanUp(call, session, rounds = 3, { all = false } = {}) {
     for (const set of sets) {
       const r = await call('repair_suggest', { session, set, maxSuggestions: 4 });
       const best = r.data.suggestions?.[0];
-      if (best && (best.dangerAfter < best.dangerBefore || best.findingsAfter < best.findingsBefore)) { await call('repair_apply', { session, suggestion: best.id }); applied++; }
+      if (best && (best.dangerAfter < best.dangerBefore || best.closePassesAfter < best.closePassesBefore || best.findingsAfter < best.findingsBefore)) { await call('repair_apply', { session, suggestion: best.id }); applied++; }
     }
     if (!applied) return check.data.total ?? check.data.findings.length;
   }

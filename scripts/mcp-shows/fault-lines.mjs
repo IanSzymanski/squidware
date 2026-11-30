@@ -117,7 +117,7 @@ await show('fault-lines', async call => {
       await transform(6, RANKS[1], 'translate', { forward: 3 });
       await call('move_schedule', { session, set: 6, members: 'brass', pattern: 'stabs', hits: [0, 4, 8, 12], burst: 2 });
       await transform(6, 'battery', 'translate', { side2: 10, back: 1.5 });
-      await place(6, [rifles(line(P(23, 43), P(32, 47.5), { mirror: true }), { name: 'Rifles' }),
+      await place(6, [rifles(line(P(25, 43), P(33, 47.5), { mirror: true }), { name: 'Rifles' }),
         flags({ type: 'union', mirror: true, counts: [6, 6], parts: [{ type: 'arc', center: P(50, 27), radiusX: 30, radiusY: 16.5, startAngle: 112, endAngle: 160 }, { type: 'arc', center: P(50, 27), radiusX: 30, radiusY: 16.5, startAngle: 204, endAngle: 250 }] }, { name: 'Fractured crust' })]);
       await notes(6, 'A to Tremor: the collided plates shudder forward in four two-count stabs; the high brass lift seven steps clear of the low brass; the crust cracks open at the front and back into four plates; the battery slides six yards toward Side 2, off the centre line.');
     }],
@@ -131,16 +131,16 @@ await show('fault-lines', async call => {
       await transform(7, 'battery', 'translate', { side2: 1, forward: 1 });
       await cue(7, 'Guard · rifles', 'toss', { toss: 'triple', start: 14, end: 21 });
       await cue(7, 'Guard · flags', 'spin', { start: 7, end: 14 });
-      await call('move_schedule', { session, set: 7, members: RANKS[0], pattern: 'stabs', hits: [0, 7, 14, 21], burst: 4 });
+      await call('move_schedule', { session, set: 7, members: RANKS[0], pattern: 'stabs', hits: [0, 7, 14, 21], burst: 5 });
       await notes(7, 'Tremor (7/8, 2+2+3): the plates fracture into rubble, still layered, the high brass moving only on the downbeats of each bar over the low brass flowing beneath, while the battery holds its place off the centre on Side 2; the rifles come through the open front of the crust for their feature, front and centre, a triple toss on the 2+2+3.');
     }],
     [8, async () => {
       await add({ arriveAt: { mark: 'Impact' }, name: 'Impact' });
       await place(8, [
-        brass({ type: 'arc', center: P(50, 110), radius: 78, startAngle: 251, endAngle: 289, ranks: 2, rankInterval: '2.6 steps' }, { name: 'Impact' }),
-        drumBlock(50, 23),
-        rifles(line(P(20, 44.5), P(30, 48), { mirror: true }), { name: 'Rifles' }),
-        sabres(line(P(60, 4), P(72, 10)), { name: 'Fissure' }),
+        brass({ type: 'arc', center: P(50, 110), radius: 78, startAngle: 253, endAngle: 287, ranks: 2, rankInterval: '2.6 steps' }, { name: 'Impact' }),
+        drumBlock(51, 22),
+        rifles(line(P(36, 46), P(44, 48.5), { mirror: true }), { name: 'Rifles' }),
+        sabres(line(P(52, 3), P(63, 8)), { name: 'Fissure' }),
       ]);
       await transform(8, 'Guard · flags', 'expand', { pivot: P(50, 27), factor: 1.12 });
       await cue(8, 'brass', 'horns-up', { start: 24, end: 28, angle: 30 });

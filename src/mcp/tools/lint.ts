@@ -303,8 +303,10 @@ export function lint(s: Session, profile: LintProfile, options: { sets?: number[
       // Compare with the first set of the run, so slow drift adds up instead of resetting every move.
       const anchor = from >= 0 ? from : m, a = people.map(x => p.sets[anchor].positions[x.id]), b = people.map(x => p.sets[m + 1].positions[x.id]);
       const kept = !still && dist(centroid(a), centroid(b)) < region && chamfer(centred(a), centred(b)) < Math.min(shapeYards, Math.max(.35, .2 * spread(a)));
-      // Riding round a ring that stays put still leaves the same picture: it counts as parked, at two thirds of the time.
-      const riding = kept && travelsFar(p, m, people.map(x => x.id), region), same = kept && !riding;
+      // Riding round a ring that stays put still leaves the same picture: members trade places along the shape (most end far
+      // from where they started), so it counts as parked, at two thirds of the time. Travelling out and back is not riding.
+      const away = people.filter(x => dist(p.sets[m].positions[x.id], p.sets[m + 1].positions[x.id]) > Math.max(1, .5 * spread(a))).length >= people.length / 2;
+      const far = kept && travelsFar(p, m, people.map(x => x.id), region), riding = far && away, same = kept && !far;
       if (still || same || riding) {
         if (from < 0) from = m; counts += p.moves[m].counts * (riding ? 2 / 3 : 1); raw += p.moves[m].counts;
         if (riding) how = 'ride the same shape in the same place (travel along it does not change the picture)'; else if (same && !how) how = 'keep the same shape in the same place (dots traded or nudged)';
