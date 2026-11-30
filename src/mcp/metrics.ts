@@ -15,6 +15,16 @@ export function pulseAt(project: Project, count: number): number {
     return 1;
   } catch { return 1; }
 }
+/** Counts in the longest marching step at a count: 3 in 2+2+3 or 3+3 (eighths), 1 in simple meters. Steps in uneven
+ * meters are not all the same length, and a steady pace makes its biggest step on the longest group. */
+export function longestGroupAt(project: Project, count: number): number {
+  try {
+    const meter = scoreSpanAt(compileScore(project), count).meter, longest = Math.max(...meter.grouping);
+    if (meter.denominator === 8 && meter.numerator > 3) return longest;
+    if (meter.denominator === 16 && meter.numerator > 3) return longest / 2;
+    return 1;
+  } catch { return 1; }
+}
 /** Step size of a stride (yards per count) as drill writers say it, per marching step. */
 export const stepText = (ydPerCount: number, pulse = 1) => strideText(ydPerCount * pulse);
 

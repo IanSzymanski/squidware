@@ -16,7 +16,7 @@ export { PROFILES, limitFor, type LintProfile };
 import { labels, measureOf, members, sessionOf, type Context } from '../context';
 import { setIndex, steps } from '../resolve';
 import { moveConflicts, moveFrames, strideText, trackStats, pulseAt } from '../metrics';
-import { judgedDirection, moveTempo } from '../strides';
+import { judgedDirection, moveTempo, moveTempos } from '../strides';
 import { PROFILES, limitFor, type LintProfile } from '../profiles';
 import type { Session } from '../session';
 import type { Performer, Project } from '../../types';
@@ -62,15 +62,24 @@ function travelsFar(p: Project, m: number, ids: string[], yards: number): boolea
 }
 export const median = (v: number[]) => { const a = [...v].sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };
 /** Where the guard stands against the band in one set: featured (in front of it centrally, or inside it), framing (beside or behind it), or neither. */
-export function guardRole(pos: Record<string, { x: number; y: number }>, guard: string[], body: string[], axis: number, sectionOf?: (id: string) => string): 'feature' | 'frame' | 'other' {
+export function guardRole(pos: Record<string, { x: number; y: number }>, guard: string[], body: string[], _axis: number, sectionOf?: (id: string) => string): 'feature' | 'frame' | 'other' {
   const bx = body.map(id => pos[id].x), by = body.map(id => pos[id].y), x0 = Math.min(...bx), x1 = Math.max(...bx), y0 = Math.min(...by), y1 = Math.max(...by);
-  const gs = guard.map(id => pos[id]), mid = median(by);
-  const featured = (q: { x: number; y: number }) => (q.y > mid && Math.abs(q.x - axis) < Math.max(12, (x1 - x0) / 2) && q.x > x0 - 2 && q.x < x1 + 2) || (q.x > x0 + 2 && q.x < x1 - 2 && q.y > y0 + 2 && q.y < y1 - 2);
-  // A feature: half the guard, or half of any guard section of four or more (a rifle or sabre feature on its own counts).
-  if (gs.filter(featured).length >= gs.length / 2) return 'feature';
+  const gs = guard.map(id => pos[id]), width = Math.max(1, x1 - x0), cx = (x0 + x1) / 2;
+  // In front of the band means in front of the nearest members of the band, not merely forward of its middle.
+  const frontAt = (x: number) => { const near = body.filter(id => Math.abs(pos[id].x - x) < 3).map(id => pos[id].y); return near.length ? Math.max(...near) : -Infinity; };
+  const ahead = (q: { x: number; y: number }) => q.y > frontAt(q.x) + .5 && Math.abs(q.x - cx) <= .3 * width + 4;
+  const inside = (q: { x: number; y: number }) => q.x > x0 + 2 && q.x < x1 - 2 && q.y > y0 + 2 && q.y < y1 - 2 && q.y <= frontAt(q.x) + .5;
+  // A group features when most of it stands inside an opening of the form, or in front of the band near the middle of the
+  // picture without spanning most of it (a line across the whole front, or two flanking groups, is a frame).
+  const features = (ids: string[]) => {
+    const qs = ids.map(id => pos[id]), span = Math.max(...qs.map(q => q.x)) - Math.min(...qs.map(q => q.x));
+    return qs.filter(inside).length >= qs.length / 2 || (qs.filter(ahead).length >= qs.length / 2 && span <= .6 * width);
+  };
+  // A feature: the guard as a whole, or any guard section of four or more (a rifle or sabre feature on its own counts).
+  if (features(guard)) return 'feature';
   if (sectionOf) {
     const bySection = new Map<string, string[]>(); for (const id of guard) bySection.set(sectionOf(id), [...(bySection.get(sectionOf(id)) ?? []), id]);
-    if ([...bySection.values()].some(ids => ids.length >= 4 && ids.filter(id => featured(pos[id])).length >= ids.length / 2)) return 'feature';
+    if ([...bySection.values()].some(ids => ids.length >= 4 && features(ids))) return 'feature';
   }
   const out = gs.filter(q => q.x < x0 - 1 || q.x > x1 + 1 || q.y < y0 - 1).length;
   return out >= .7 * gs.length ? 'frame' : 'other';
@@ -98,14 +107,33 @@ type Judge = Pick<Session, 'project' | 'fixed' | 'strideProfile'>;
 /** Step-size notes for the move into set index i, judged by the shared stride model (declared or authored direction, else travel). */
 export function stepSizeWarnings(s: Judge, profile: LintProfile, p: Project, i: number, stats = trackStats(p, i - 1)): LintWarning[] {
   const move = p.moves[i - 1], tempo = moveTempo(p, i - 1), pulse = tempo.pulse, n = i + 1, out: LintWarning[] = [];
-  const over: Record<string, { who: string[]; worst: number; limit: number; direction: string }> = {}, inferred = new Set<string>();
+  const over: Record<string, { who: string[]; worst: number; limit: number; direction: string; at?: number }> = {}, inferred = new Set<string>();
+  // A move that changes pulse or tempo is judged count by count, each count against its own limit.
+  const tempos = moveTempos(p, i - 1), frames = tempos ? moveFrames(p, i - 1, 2) : undefined;
   for (const t of stats) {
     const person = p.performers.find(x => x.id === t.id)!, kind = kindOfPerformer(p, s, person);
     if (kind === 'pit' || t.distance < .25) continue;
     const j = judgedDirection(p, i - 1, person, kind, t.direction);
     if (j.inferred) inferred.add(`${person.sectionId}:${j.direction}`);
+    if (tempos && frames) {
+      // Worst count: this count's travel against this count's limit (steps on its longest beat group, at its tempo).
+      let worst: { ratio: number; stepsPer5: number; limit: number; at: number } | undefined;
+      tempos.forEach((tc, c) => {
+        const lim = limitFor(profile, kind, j.direction, tc.stepsPerMinute); if (!lim) return;
+        const k0 = Math.min(frames.frames.length - 1, c * 2), k1 = Math.min(frames.frames.length - 1, c * 2 + 2);
+        const speed = dist(frames.frames[k0][t.id], frames.frames[Math.min(k0 + 1, k1)][t.id]) + dist(frames.frames[Math.min(k0 + 1, k1)][t.id], frames.frames[k1][t.id]);
+        if (speed < 1e-6) return;
+        const stepsPer5 = 5 / (speed * tc.group), ratio = lim / stepsPer5;
+        if (!worst || ratio > worst.ratio) worst = { ratio, stepsPer5, limit: lim, at: c };
+      });
+      if (worst && worst.stepsPer5 + 1e-6 < worst.limit) {
+        const key = `${person.sectionId}:${j.direction}`, e = over[key] ??= { who: [], worst: Infinity, limit: worst.limit, direction: j.direction };
+        e.who.push(person.label); if (worst.stepsPer5 / worst.limit < e.worst / e.limit) { e.worst = worst.stepsPer5; e.limit = worst.limit; e.at = worst.at; }
+      }
+      continue;
+    }
     const limit = limitFor(profile, kind, j.direction, tempo.stepsPerMinute); if (!limit) continue;
-    const stepsPer5 = 5 / (t.peakStride * pulse);
+    const stepsPer5 = 5 / (t.peakStride * tempo.group);
     if (stepsPer5 + 1e-6 < limit) {
       const key = `${person.sectionId}:${j.direction}`, e = over[key] ??= { who: [], worst: Infinity, limit, direction: j.direction };
       e.who.push(person.label); e.worst = Math.min(e.worst, stepsPer5);
@@ -113,7 +141,7 @@ export function stepSizeWarnings(s: Judge, profile: LintProfile, p: Project, i: 
   }
   for (const [key, e] of Object.entries(over)) {
     const section = p.sections.find(x => x.id === key.split(':')[0])!.name;
-    out.push({ rule: 'step-size', severity: e.worst < e.limit * .9 ? 'warning' : 'info', set: n, performers: e.who, rationale: `${section} ${e.direction === 'any' ? '' : `marching ${e.direction}${inferred.has(key) ? ' (inferred from travel; declare with directions_set)' : ''} `}take up to ${Math.round(e.worst * 10) / 10}-to-5 at ${Math.round(tempo.stepsPerMinute)} steps/min${pulse !== 1 ? ` (${Math.round(tempo.countsPerMinute)} counts/min, ${Math.round(pulse * 100) / 100} counts per step)` : ''}; this profile allows ${e.limit}-to-5 or smaller. About ${Math.ceil(move.counts * e.limit / e.worst - 1e-9)} counts would fit this travel (the move has ${move.counts}); or cut the longest travel by ${Math.ceil((1 - e.worst / e.limit) * 100)}%, reassign, or declare a slide.`, data: { tempo: Math.round(tempo.stepsPerMinute), worstStepsPer5: Math.round(e.worst * 10) / 10, limitStepsPer5: e.limit, countsNeeded: Math.ceil(move.counts * e.limit / e.worst - 1e-9), travelCutPercent: Math.ceil((1 - e.worst / e.limit) * 100) } });
+    out.push({ rule: 'step-size', severity: e.worst < e.limit * .9 ? 'warning' : 'info', set: n, performers: e.who, rationale: `${section} ${e.direction === 'any' ? '' : `marching ${e.direction}${inferred.has(key) ? ' (inferred from travel; declare with directions_set)' : ''} `}take up to ${Math.round(e.worst * 10) / 10}-to-5 ${e.at !== undefined && tempos ? `at count ${e.at + 1} of the move (it changes pulse or tempo, so each count is judged on its own: ${Math.round(tempos[e.at].stepsPerMinute)} steps/min${tempos[e.at].group !== 1 ? `, ${tempos[e.at].group}-count steps` : ''})` : `at ${Math.round(tempo.stepsPerMinute)} steps/min${pulse !== 1 ? ` (${Math.round(tempo.countsPerMinute)} counts/min; judged on the longest step, ${tempo.group} counts${Math.abs(tempo.group - pulse) > 1e-6 ? `, of an uneven ${Math.round(pulse * 100) / 100}-count average` : ''})` : ''}`}; this profile allows ${e.limit}-to-5 or smaller. About ${Math.ceil(move.counts * e.limit / e.worst - 1e-9)} counts would fit this travel (the move has ${move.counts}); or cut the longest travel by ${Math.ceil((1 - e.worst / e.limit) * 100)}%, reassign, or declare a slide.`, data: { tempo: Math.round(tempo.stepsPerMinute), worstStepsPer5: Math.round(e.worst * 10) / 10, limitStepsPer5: e.limit, countsNeeded: Math.ceil(move.counts * e.limit / e.worst - 1e-9), travelCutPercent: Math.ceil((1 - e.worst / e.limit) * 100) } });
   }
   return out;
 }
@@ -188,7 +216,9 @@ export function lint(s: Session, profile: LintProfile, options: { sets?: number[
     if (pit.length) {
       // Clearance from the front ensemble's back edge: a second row of instruments sits further upstage than the sideline.
       const edge = Math.min(p.field.height, ...pit.map(x => pos[x.id].y)), deep = edge < p.field.height - .5;
-      const front = marching.filter(x => pos[x.id].y > edge - profile.frontSideline.marchingClearanceYards);
+      // Only in front of the pit itself (its width plus its instruments and a few yards): nobody needs room from it elsewhere.
+      const px = pit.map(x => pos[x.id].x), left = Math.min(...px) - 4, right = Math.max(...px) + 4;
+      const front = marching.filter(x => pos[x.id].y > edge - profile.frontSideline.marchingClearanceYards && pos[x.id].x > left && pos[x.id].x < right);
       if (front.length) out.push({ rule: 'front-sideline', severity: 'warning', set: n, performers: front.map(x => x.label).slice(0, 20), rationale: `${front.length} marching member(s) within ${profile.frontSideline.marchingClearanceYards} yd of ${deep ? `the front ensemble's back row (${Math.round((p.field.height - edge) * 10) / 10} yd from the front sideline)` : 'the front sideline'} crowd the front ensemble and block its sightline.` });
     }
     // Edges of the field.
@@ -262,18 +292,23 @@ export function lint(s: Session, profile: LintProfile, options: { sets?: number[
   for (const sec of p.sections) {
     const people = marching.filter(x => x.sectionId === sec.id); if (people.length < 2 || !p.moves.length) continue;
     const guard = kinds.get(people[0].id) === 'guard', limit = staticLimit * (guard ? 1.5 : 1);
-    let from = -1, counts = 0, how = '';
+    let from = -1, counts = 0, raw = 0, how = '';
     const flush = (endMove: number) => {
       const lastSet = endMove + 1;
-      if (from >= 0 && counts > limit && which.some(k => k >= from && k <= lastSet)) out.push({ rule: 'section-static', severity: 'warning', set: lastSet + 1, performers: people.map(x => x.label).slice(0, 12), rationale: `${sec.name} ${how || 'hold their dots'} from Set ${from + 1} to Set ${lastSet + 1} (${counts} counts)${guard ? ', equipment work or not' : ''}. A section parked that long drops out of the picture; re-stage it every phrase or two: a new shape, a new place on the field, or a feature.`, data: { fromSet: from + 1, toSet: lastSet + 1, counts } });
-      from = -1; counts = 0; how = '';
+      if (from >= 0 && counts > limit && which.some(k => k >= from && k <= lastSet)) out.push({ rule: 'section-static', severity: 'warning', set: lastSet + 1, performers: people.map(x => x.label).slice(0, 12), rationale: `${sec.name} ${how || 'hold their dots'} from Set ${from + 1} to Set ${lastSet + 1} (${Math.round(raw)} counts)${guard ? ', equipment work or not' : ''}. A section parked that long drops out of the picture; re-stage it every phrase or two: a new shape, a new place on the field, or a feature.`, data: { fromSet: from + 1, toSet: lastSet + 1, counts: Math.round(raw) } });
+      from = -1; counts = 0; raw = 0; how = '';
     };
     for (let m = 0; m < p.moves.length; m++) {
       const still = people.filter(x => !travels(p, m, x.id)).length >= .8 * people.length;
       // Compare with the first set of the run, so slow drift adds up instead of resetting every move.
       const anchor = from >= 0 ? from : m, a = people.map(x => p.sets[anchor].positions[x.id]), b = people.map(x => p.sets[m + 1].positions[x.id]);
-      const same = !still && dist(centroid(a), centroid(b)) < region && chamfer(centred(a), centred(b)) < Math.min(shapeYards, Math.max(.35, .2 * spread(a))) && !travelsFar(p, m, people.map(x => x.id), region);
-      if (still || same) { if (from < 0) from = m; counts += p.moves[m].counts; if (same) how = 'keep the same shape in the same place (dots traded or nudged)'; } else flush(m - 1);
+      const kept = !still && dist(centroid(a), centroid(b)) < region && chamfer(centred(a), centred(b)) < Math.min(shapeYards, Math.max(.35, .2 * spread(a)));
+      // Riding round a ring that stays put still leaves the same picture: it counts as parked, at two thirds of the time.
+      const riding = kept && travelsFar(p, m, people.map(x => x.id), region), same = kept && !riding;
+      if (still || same || riding) {
+        if (from < 0) from = m; counts += p.moves[m].counts * (riding ? 2 / 3 : 1); raw += p.moves[m].counts;
+        if (riding) how = 'ride the same shape in the same place (travel along it does not change the picture)'; else if (same && !how) how = 'keep the same shape in the same place (dots traded or nudged)';
+      } else flush(m - 1);
     }
     flush(p.moves.length - 1);
   }
@@ -286,6 +321,13 @@ export function lint(s: Session, profile: LintProfile, options: { sets?: number[
     const featured = roles.filter(r => r === 'feature').length, framing = roles.filter(r => r === 'frame').length;
     const share = profile.staging?.guardFrameShare ?? .7;
     if (!featured && framing >= share * p.sets.length) out.push({ rule: 'guard-frame', severity: 'warning', set: p.sets.length, performers: [], rationale: `The guard frames the band (flanks, corners or behind it) in ${framing} of ${p.sets.length} sets and is never featured in front of the band or inside it. Give the guard (or one of its sections) staged features phrased to the music: front and centre with the band behind it, or inside an opening in the form.`, data: { framing, featured, sets: p.sets.length } });
+    // Each guard section of four or more needs its own feature: rifles featured once do not make the flags more than a frame.
+    const sections = [...new Set(guardPeople.map(x => x.sectionId))].map(id => ({ id, ids: guardPeople.filter(x => x.sectionId === id).map(x => x.id) })).filter(x => x.ids.length >= 4);
+    if (featured && sections.length > 1) for (const sec of sections) {
+      const r = p.sets.map(set => guardRole(set.positions, sec.ids, body.map(x => x.id), p.field.width / 2));
+      const f = r.filter(x => x === 'feature').length, fr = r.filter(x => x === 'frame').length, name = p.sections.find(x => x.id === sec.id)?.name ?? 'A guard section';
+      if (!f && fr >= share * p.sets.length) out.push({ rule: 'guard-frame', severity: 'warning', set: p.sets.length, performers: p.performers.filter(x => x.sectionId === sec.id).map(x => x.label).slice(0, 12), rationale: `${name} frame the band in ${fr} of ${p.sets.length} sets and are never featured: not in front of the band near the middle of the picture, nor inside an opening of the form. Give them a moment: front and centre with the band opened behind them (feature_stage), or inside the form.` });
+    }
   }
   // A battery parked at the 50 all show.
   if (batteryAll.length >= 3 && windsAll.length >= 4 && p.sets.length >= 6) {

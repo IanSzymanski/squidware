@@ -4,18 +4,27 @@ import { tempoAt } from '../tempo';
 import { DEFAULT_ANALYSIS_RULES, marchingDirection } from '../analysis/rules';
 import { PROJECT_LIMITS } from '../projectValidation';
 import { sectionKind, type SectionKind } from './cast';
-import { pulseAt, trackStats, type TrackStats } from './metrics';
+import { longestGroupAt, pulseAt, trackStats, type TrackStats } from './metrics';
 import { PROFILES, limitFor, type LintProfile } from './profiles';
 import type { Performer, Project, ProjectAnalysisRules, SectionAnalysisRules, MarchingDirection } from '../types';
 
 export type JudgedDirection = MarchingDirection | 'any';
-export interface MoveTempo { countsPerMinute: number; pulse: number; stepsPerMinute: number }
+export interface MoveTempo { countsPerMinute: number; pulse: number; stepsPerMinute: number; group: number }
 interface Judging { strideProfile?: string; fixed: ReadonlySet<string> }
 
 /** Tempo of a move at its midpoint, in counts and in marching steps per minute (compound meters step on the beat group). */
-export function moveTempo(project: Project, moveIndex: number): MoveTempo {
-  const mid = setStartCount(project, moveIndex) + project.moves[moveIndex].counts / 2, pulse = pulseAt(project, mid), countsPerMinute = tempoAt(project, mid);
-  return { countsPerMinute, pulse, stepsPerMinute: countsPerMinute / pulse };
+export function moveTempo(project: Project, moveIndex: number): MoveTempo { return tempoAtCount(project, setStartCount(project, moveIndex) + project.moves[moveIndex].counts / 2); }
+/** Tempo at one count: counts and steps per minute, average counts per step, and the counts in the longest step. */
+export function tempoAtCount(project: Project, count: number): MoveTempo {
+  const pulse = pulseAt(project, count), countsPerMinute = tempoAt(project, count);
+  return { countsPerMinute, pulse, stepsPerMinute: countsPerMinute / pulse, group: longestGroupAt(project, count) };
+}
+/** Tempo count by count through a move, or undefined when the pulse and tempo hold steady (one judgement fits it all). */
+export function moveTempos(project: Project, moveIndex: number): MoveTempo[] | undefined {
+  const start = setStartCount(project, moveIndex), counts = project.moves[moveIndex].counts;
+  const each = Array.from({ length: Math.max(1, Math.ceil(counts)) }, (_, k) => tempoAtCount(project, start + Math.min(counts, k + .5)));
+  const same = each.every(t => t.group === each[0].group && Math.abs(t.pulse - each[0].pulse) < 1e-6 && Math.abs(t.countsPerMinute - each[0].countsPerMinute) <= .05 * each[0].countsPerMinute);
+  return same ? undefined : each;
 }
 export const profileOf = (s: Judging): LintProfile | undefined => s.strideProfile ? PROFILES[s.strideProfile] : undefined;
 export const kindOf = (project: Project, s: Pick<Judging, 'fixed'>, p: Performer): SectionKind => s.fixed.has(p.id) ? 'pit' : sectionKind(project.sections.find(x => x.id === p.sectionId)!);
@@ -37,7 +46,7 @@ export function travelDirection(from: { x: number; y: number }, to: { x: number;
 /** Smallest allowed steps per 5 yards and the matching yards per count for one section kind and direction in one move. */
 export function strideLimit(profile: LintProfile, kind: SectionKind, direction: JudgedDirection, tempo: MoveTempo): { stepsPer5: number; ydPerCount: number } | undefined {
   const stepsPer5 = limitFor(profile, kind, direction, tempo.stepsPerMinute);
-  return stepsPer5 ? { stepsPer5, ydPerCount: clamp(5 / (stepsPer5 * tempo.pulse)) } : undefined;
+  return stepsPer5 ? { stepsPer5, ydPerCount: clamp(5 / (stepsPer5 * tempo.group)) } : undefined;
 }
 const clamp = (v: number) => Math.min(PROJECT_LIMITS.analysisThreshold.max, Math.max(PROJECT_LIMITS.analysisThreshold.min, Math.round(v * 1e6) / 1e6));
 
@@ -65,14 +74,17 @@ export function judged(s: Judging, moveIndex: number, project: Project): Project
   return out;
 }
 export function judgedRules(s: Judging, profile: LintProfile, project: Project, moveIndex: number): ProjectAnalysisRules {
-  const tempo = moveTempo(project, moveIndex), defaults = { ...DEFAULT_ANALYSIS_RULES, ...project.analysisRules?.defaults };
+  // A move whose pulse or tempo changes gets, per section and direction, the limit of its most lenient count here;
+  // drill_lint judges it count by count.
+  const tempos = moveTempos(project, moveIndex) ?? [moveTempo(project, moveIndex)], defaults = { ...DEFAULT_ANALYSIS_RULES, ...project.analysisRules?.defaults };
+  const limit = (kind: SectionKind, direction: JudgedDirection) => tempos.map(t => strideLimit(profile, kind, direction, t)).reduce<ReturnType<typeof strideLimit>>((a, b) => !b ? a : !a || b.ydPerCount > a.ydPerCount ? b : a, undefined);
   const sections: SectionAnalysisRules[] = [];
   for (const sec of project.sections) {
     const people = project.performers.filter(x => x.sectionId === sec.id && !s.fixed.has(x.id));
     if (!people.length) continue;
     const kind = sectionKind(sec), loose = kind === 'guard' || kind === 'other';
-    const main = strideLimit(profile, kind, loose ? 'any' : 'forward', tempo); if (!main) continue;
-    const back = loose ? undefined : strideLimit(profile, kind, 'backward', tempo), side = loose ? undefined : strideLimit(profile, kind, 'sideways', tempo);
+    const main = limit(kind, loose ? 'any' : 'forward'); if (!main) continue;
+    const back = loose ? undefined : limit(kind, 'backward'), side = loose ? undefined : limit(kind, 'sideways');
     const stored = project.analysisRules?.sections?.find(x => x.sectionId === sec.id)?.minimumSpacing;
     const spacing = kind === 'guard' ? Math.max(profile.guard.moveMinimumYards, stored ?? 0) : stored;
     sections.push({ sectionId: sec.id, maximumStride: main.ydPerCount, ...(spacing ? { minimumSpacing: spacing } : {}),

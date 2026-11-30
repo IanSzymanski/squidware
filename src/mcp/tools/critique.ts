@@ -69,7 +69,7 @@ export function measureShow(project: Project, fixed: ReadonlySet<string>, profil
       ...(gap !== undefined ? { batteryGap: Math.round(gap * 10) / 10, ...(phaseLimit ? { phaseLimit } : {}) } : {}),
       ...(guard.length >= 2 && winds.length >= 4 ? { guardFromWinds: Math.round(dist(centroid(guard.map(p => pos[p.id])), centroid(winds.map(p => pos[p.id]))) * 10) / 10 } : {}),
       ...(guard.length >= 4 && body.length >= 4 ? { guard: guardRole(pos, guard.map(p => p.id), (winds.length >= 4 ? winds : battery).map(p => p.id), axis, id => project.performers.find(x => x.id === id)!.sectionId) } : {}),
-      ...(battery.length >= 3 ? { batteryX: Math.round(centroid(battery.map(p => pos[p.id])).x * 10) / 10, batteryOffCentre: Math.round(Math.abs(centroid(battery.map(p => pos[p.id])).x - axis) * 10) / 10, ...(winds.length >= 4 ? { batteryForward: median(battery.map(p => pos[p.id].y)) > median(winds.map(p => pos[p.id].y)) + 1 } : {}) } : {}),
+      ...(battery.length >= 3 ? { batteryX: Math.round(centroid(battery.map(p => pos[p.id])).x * 10) / 10, batteryOffCentre: Math.round(Math.abs(centroid(battery.map(p => pos[p.id])).x - axis) / Math.min(1, project.field.width / 100) * 10) / 10, ...(winds.length >= 4 ? { batteryForward: median(battery.map(p => pos[p.id].y)) > median(winds.map(p => pos[p.id].y)) + 1 } : {}) } : {}),
       ...(basses.length >= 3 ? { bassOrder: inVoiceOrder(basses.map(p => pos[p.id])) } : {}),
       forms: formKinds(set, body.map(p => p.id)),
     };
@@ -128,7 +128,7 @@ export function critique(metrics: SetMetrics[], climax?: number, centre = 'the 5
   const withBattery = metrics.filter(m => m.batteryX !== undefined);
   if (withBattery.length >= 3) {
     const centred = withBattery.filter(m => m.batteryOffCentre! < 4).length, withWinds = withBattery.filter(m => m.batteryForward !== undefined), forward = withWinds.filter(m => m.batteryForward).length, order = withBattery.filter(m => m.bassOrder === false).map(m => m.set);
-    notes.push(`Percussion: the battery's centre is within 4 yd of ${centre} in ${centred} of ${withBattery.length} sets${withWinds.length ? ` and in front of the winds in ${forward}` : ''}${order.length ? `; bass drums out of voice order in sets ${order.slice(0, 12).join(', ')}` : ''}.`);
+    notes.push(`Percussion: the battery's centre is ${centre === 'the 50' ? 'within 4 yd of the 50' : `near ${centre} (within 4% of the floor's width)`} in ${centred} of ${withBattery.length} sets${withWinds.length ? ` and in front of the winds in ${forward}` : ''}${order.length ? `; bass drums out of voice order in sets ${order.slice(0, 12).join(', ')}` : ''}.`);
   }
   const roles = metrics.filter(m => m.guard);
   if (roles.length) notes.push(`Guard: featured (in front of the band or inside it) in ${roles.filter(m => m.guard === 'feature').length}, framing in ${roles.filter(m => m.guard === 'frame').length} of ${roles.length} sets.`);
