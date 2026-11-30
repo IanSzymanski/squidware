@@ -6,7 +6,7 @@ import { deflateSync } from 'node:zlib';
 import { createServer } from './index';
 import { validateLiveFormations } from '../liveFormations';
 import { parseProject } from '../domain';
-import { closestApproach } from '../authoring/geometry';
+import { closestApproach, dist2 } from '../authoring/geometry';
 import type { Project } from '../types';
 
 const server = createServer(process.cwd());
@@ -765,5 +765,55 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     expect(p.moves.slice(0, 3).reduce((a, m) => a + m.counts, 0)).toBe(arrive3);
     const id = p.performers.find(x => x.label === 'S1')!.id;
     expect(p.sets[1].positions[id].y).toBeCloseTo((p.sets[0].positions[id].y + p.sets[2].positions[id].y) / 2, 5);
+  }, 60000);
+  it('develops a picture section by section over a phrase and writes a set at each arrival', async () => {
+    const session = await corps();
+    await call('form_place', { session, set: 1, placements: [
+      { members: 'brass', shape: { type: 'line', from: { x: 15, y: 18 }, to: { x: 85, y: 18 }, ranks: 2 }, assign: 'voiced', name: 'Line' },
+      { members: 'battery', shape: { type: 'block', center: { x: 50, y: 6 }, columns: 6 }, assign: 'battery', name: 'Battery' },
+      { members: 'Guard', shape: { type: 'line', from: { x: 10, y: 50 }, to: { x: 90, y: 50 } }, name: 'Guard' }] });
+    await call('set_add', { session, counts: 32, name: 'Bloom' });
+    const r = await call('staggered_development', { session, set: 2, placements: [{ members: 'brass', shape: { type: 'arc', from: { x: 22, y: 30 }, to: { x: 78, y: 30 }, bulge: 5, ranks: 2 }, assign: 'voiced', name: 'Bloom' }], sets: true });
+    const ends = r.groups.map((g: Out) => Number(String(g.travels).split('–')[1]));
+    expect(ends).toEqual([...ends].sort((a, b) => a - b));
+    expect(ends[ends.length - 1]).toBe(32);
+    expect(new Set(ends).size).toBe(ends.length);
+    expect(r.closePasses.developed).toBeLessThanOrEqual(r.closePasses.together);
+    expect(r.sets).toHaveLength(r.groups.length - 1);
+    const p = sessionProject(session), dest = p.sets.length - 1;
+    expect(p.moves.reduce((a, m) => a + m.counts, 0)).toBe(32);
+    expect(p.sets[1].name).toBe(`Bloom · ${r.groups[0].group} in`);
+    // The first section to arrive stands on its final dots in the first arrival set; nobody steps over the limit.
+    const first = p.performers.filter(x => p.sections.find(sec => sec.id === x.sectionId)!.name === r.groups[0].group);
+    for (const x of first) expect(dist2(p.sets[1].positions[x.id], p.sets[dest].positions[x.id])).toBeLessThan(1e-6);
+    const a = await call('analysis_run', { session });
+    expect(a.counts.stride).toBe(0);
+    expect(a.counts.danger).toBe(0);
+    // A form grows member by member from its centre out.
+    await call('set_add', { session, counts: 24, name: 'Star' });
+    const g = await call('staggered_development', { session, set: dest + 2, placements: [{ members: ['Sopranos', 'Mellophones'], shape: { type: 'circle', center: { x: 50, y: 30 }, radius: 10 }, name: 'Star' }], style: 'grow' });
+    expect(g.by).toBe('member');
+    expect(g.groups).toHaveLength(40);
+    await expect(call('staggered_development', { session, set: dest + 2, members: 'Tubas' })).rejects.toThrow(/Nobody to develop/);
+  }, 60000);
+  it('writes guard phrases over a range of sets, every guard section in every set', async () => {
+    const session = await corps();
+    await call('timing_import', { session, source: { kind: 'sections', sections: [{ label: 'A', measures: 8, meter: '4/4', tempo: 160 }, { label: 'B', measures: 8, tempo: 66 }] } });
+    await call('form_place', { session, set: 1, placements: [{ members: 'brass', shape: { type: 'line', from: { x: 15, y: 18 }, to: { x: 85, y: 18 }, ranks: 2 } }, { members: 'Guard', shape: { type: 'line', from: { x: 10, y: 40 }, to: { x: 90, y: 40 } } }] });
+    await call('set_add', { session, counts: 16 });
+    await call('set_add', { session, arriveAt: { mark: 'B' } });
+    await call('set_add', { session, counts: 16 });
+    const r = await call('guard_phrase', { session, set: 2, through: 4 });
+    expect(r.written).toHaveLength(9);
+    const score = await call('visual_score', { session });
+    for (const set of [2, 3, 4]) for (const sec of ['F', 'R', 'X']) expect(score.cues.some((c: Out) => c.set === set && String(c.performers).startsWith(sec))).toBe(true);
+    // Rifles and sabres never get flags up; big sections ripple their tosses.
+    expect(score.cues.filter((c: Out) => /flag-up/.test(c.cue)).every((c: Out) => String(c.performers).startsWith('F'))).toBe(true);
+    expect(score.cues.some((c: Out) => /toss .*ripple/.test(c.cue))).toBe(true);
+    // Sets with work are kept unless replace.
+    expect((await call('guard_phrase', { session, set: 2, through: 4 })).written).toHaveLength(0);
+    const given = await call('guard_phrase', { session, set: 3, members: 'Guard · rifles', replace: true, phrase: [{ cue: 'spin', counts: 4 }, { cue: 'toss', toss: 'triple', counts: 4, ripple: 'center-out' }] });
+    expect(given.written[0].cues.some((c: string) => /toss triple ripple [\d.]+ center-out/.test(c))).toBe(true);
+    await expect(call('guard_phrase', { session, set: 3, phrase: [{ cue: 'horns-up' }] })).rejects.toThrow(/cue|not guard work/);
   }, 60000);
 });

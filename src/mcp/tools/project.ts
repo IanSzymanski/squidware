@@ -565,12 +565,12 @@ export const projectTools: Tool<Context>[] = [
   },
 ];
 
-function uniqueSetId(project: Project) {
+export function uniqueSetId(project: Project) {
   const used = new Set(project.sets.map(s => s.id));
   for (let n = project.sets.length + 1; ; n++) { const id = `set-${String(n).padStart(3, '0')}`; if (!used.has(id)) return id; }
 }
 /** Sets named only by a number keep matching their position after inserts and deletes. */
-function renumber(project: Project) { project.sets.forEach((set, i) => { if (/^\d+$/.test(set.name)) set.name = String(i + 1); }); }
+export function renumber(project: Project) { project.sets.forEach((set, i) => { if (/^\d+$/.test(set.name)) set.name = String(i + 1); }); }
 
 /** Full validation with localization: codec messages carry paths; others are found by removing optional parts. */
 export function locateErrors(input: unknown): { path: string; message: string }[] {
