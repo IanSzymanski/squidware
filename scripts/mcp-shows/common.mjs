@@ -11,10 +11,11 @@ export async function show(name, build, { profile, features = [], exceptions = [
   const client = new McpClient({ quiet: false, cwd: root });
   await client.initialize();
   const log = [], started = Date.now();
-  let calls = 0;
+  let calls = 0, cueCalls = 0;
   const call = async (tool, args, opts = {}) => {
     calls++;
     const t = Date.now(), r = await client.call(tool, args, opts);
+    if (tool === 'visual_cue' && !r.isError) cueCalls++;
     log.push(`- ${tool} (${Date.now() - t} ms): ${r.text.split('\n')[0]}`);
     if (process.env.VERBOSE) console.log(log.at(-1));
     const close = r.data?.incomingMove?.closeCalls;
@@ -33,19 +34,23 @@ export async function show(name, build, { profile, features = [], exceptions = [
     for (const set of review.moves ?? []) await call('render_move', { session, set, format: 'png-strip', out: path.join(out, `move-into-${String(set).padStart(2, '0')}.png`) });
     for (const set of review.gifs ?? []) await call('render_move', { session, set, format: 'gif', width: 720, out: path.join(out, `move-into-${String(set).padStart(2, '0')}.gif`) });
     const summary = await call('project_summary', { session, detail: true });
+    // Every visual_cue the script wrote must still be in the score at the end (notes edits used to erase them).
+    // Plié, flags up and second may live only in the 3D choreography, so a cue counts once wherever it is stored.
+    const score = await call('visual_score', { session }), keyOf = r => `${r.set}|${r.cue.replace(/ \(3D\)$/, '').split(' ').slice(0, 2).join(' ')}|${r.performers}`;
+    const written = new Set(score.data.cues.filter(r => !/^\S+ (equipment|silk)\b/.test(r.cue)).map(keyOf)).size;
     const report = [`# ${summary.data.title}`, '', `${summary.data.ensemble} · ${summary.data.performers} performers · ${summary.data.sets} sets · ${summary.data.counts} counts · ${summary.data.seconds} s`, '',
-      `Analysis: ${analysis.text.split('\n')[0]}`, `Lint (${profile}): ${lint.text.split('\n')[0]}`, `Tool calls: ${calls} · ${((Date.now() - started) / 1000).toFixed(1)} s`, '',
+      `Analysis: ${analysis.text.split('\n')[0]}`, `Lint (${profile}): ${lint.text.split('\n')[0]}`, `Visual score: ${written} cue(s) for ${cueCalls} visual_cue call(s); ${score.data.cues.length} line(s) on the cue sheet.`, `Tool calls: ${calls} · ${((Date.now() - started) / 1000).toFixed(1)} s`, '',
       '## Sets', ...summary.data.setList.map(s => `- Set ${s.number} ${s.name !== String(s.number) ? `“${s.name}” ` : ''}· count ${s.arrivalCount}${s.measure ? ` · m${s.measure}` : ''}${s.counts ? ` · ${s.counts} counts @ ${s.tempo}` : ''}${s.notes ? ` — ${s.notes}` : ''}`),
       '', '## Findings', ...(analysis.data.findings.length ? analysis.data.findings.map(f => `- ${f.id} ${f.type} ${f.severity}: ${f.performers.join('/')} at count ${f.atCount}${f.distanceYards !== undefined ? ` (${f.distanceYards} yd)` : ''}${f.stepSize ? ` (${f.stepSize})` : ''}`) : ['- none']),
       '', '## Lint', ...(lint.data.warnings.length ? lint.data.warnings.map(w => `- [${w.severity}] ${w.rule} · Set ${w.set}: ${w.rationale}`) : ['- clean']),
       ...(lint.data.documentedExceptions?.length ? ['', '## Documented exceptions', ...lint.data.documentedExceptions.map(w => `- ${w.rule} · Set ${w.set}: ${w.reason}`)] : []),
       '', '## Tool log', ...log];
     // Ship gate: no danger, no step-size findings and no lint warnings beyond the documented exceptions; spacing warnings are reported.
-    const gate = { findings: analysis.data.total ?? analysis.data.findings.length, danger: analysis.data.counts.danger, strides: analysis.data.counts.stride, lintWarnings: lint.data.warnings.filter(w => w.severity === 'warning').length };
-    const passed = gate.danger === 0 && gate.strides === 0 && gate.lintWarnings === 0;
-    report.splice(6, 0, `Gate: ${passed ? 'PASSED' : 'FAILED'} (${gate.danger} danger, ${gate.strides} step-size finding(s), ${gate.lintWarnings} lint warning(s); ${gate.findings} finding(s) in all)`);
+    const gate = { findings: analysis.data.total ?? analysis.data.findings.length, danger: analysis.data.counts.danger, strides: analysis.data.counts.stride, lintWarnings: lint.data.warnings.filter(w => w.severity === 'warning').length, cuesLost: Math.max(0, cueCalls - written) };
+    const passed = gate.danger === 0 && gate.strides === 0 && gate.lintWarnings === 0 && gate.cuesLost === 0;
+    report.splice(7, 0, `Gate: ${passed ? 'PASSED' : 'FAILED'} (${gate.danger} danger, ${gate.strides} step-size finding(s), ${gate.lintWarnings} lint warning(s), ${gate.cuesLost} visual cue(s) lost; ${gate.findings} finding(s) in all)`);
     fs.writeFileSync(path.join(out, 'report.md'), report.join('\n'));
-    console.log(`${name}: ${save.text.split('\n')[0]} ${analysis.text.split('\n')[0]} ${lint.text.split('\n')[0]} Gate ${passed ? 'PASSED' : 'FAILED'}.`);
+    console.log(`${name}: ${save.text.split('\n')[0]} ${analysis.text.split('\n')[0]} ${lint.text.split('\n')[0]} ${written} of ${cueCalls} cue(s) kept. Gate ${passed ? 'PASSED' : 'FAILED'}.`);
     if (!passed && process.env.GATE !== '0') process.exitCode = 1;
     return { out, session, call };
   } finally { await client.close(); }

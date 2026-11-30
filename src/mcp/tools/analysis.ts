@@ -105,6 +105,14 @@ function neighbourhood(project: Project, moveIndex: number, ids: string[], radiu
   const box = ids.reduce((b, id) => ({ x0: Math.min(b.x0, from[id].x, to[id].x), x1: Math.max(b.x1, from[id].x, to[id].x), y0: Math.min(b.y0, from[id].y, to[id].y), y1: Math.max(b.y1, from[id].y, to[id].y) }), { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity });
   return new Set(project.performers.filter(p => { const a = from[p.id], b = to[p.id]; return Math.max(a.x, b.x) >= box.x0 - radius && Math.min(a.x, b.x) <= box.x1 + radius && Math.max(a.y, b.y) >= box.y0 - radius && Math.min(a.y, b.y) <= box.y1 + radius; }).map(p => p.id));
 }
+/** Performers whose travel comes within `radius` of these performers' travel, whatever the timing (segment to segment). */
+function pathNeighbourhood(project: Project, moveIndex: number, ids: string[], radius: number): Set<string> {
+  const from = project.sets[moveIndex].positions, to = project.sets[moveIndex + 1].positions;
+  const segPoint = (p: Point, a: Point, b: Point) => { const dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l)) : 0; return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy); };
+  const cross = (a: Point, b: Point, c: Point, d: Point) => { const o = (p: Point, q: Point, r: Point) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x); return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0; };
+  const segDist = (a: Point, b: Point, c: Point, d: Point) => cross(a, b, c, d) ? 0 : Math.min(segPoint(a, c, d), segPoint(b, c, d), segPoint(c, a, b), segPoint(d, a, b));
+  return new Set(project.performers.filter(p => from[p.id] && to[p.id] && ids.some(id => id === p.id || segDist(from[p.id], to[p.id], from[id], to[id]) < radius)).map(p => p.id));
+}
 const score = (issues: TransitionIssue[]) => issues.reduce((n, i) => n + (i.severity === 'danger' ? 3 : 1), 0);
 
 /** Fixes beyond local tweaks: where the findings come from and what to restage. */
@@ -112,8 +120,15 @@ function structuralHints(project: Project, mi: number, issues: TransitionIssue[]
   const hints: string[] = [], dest = project.sets[mi + 1], label = new Map(project.performers.map(p => [p.id, p]));
   const formOf = (id: string) => dest.liveFormations?.find(f => f.members.some(m => m.performerId === id))?.name ?? project.sections.find(x => x.id === label.get(id)?.sectionId)?.name ?? 'dots';
   const pairs = issues.filter(i => i.performerIds.length === 2 && i.type === 'collision');
-  const across = new Map<string, number>();
-  for (const i of pairs) { const a = formOf(i.performerIds[0]), b = formOf(i.performerIds[1]); if (a !== b) { const key = [a, b].sort().join(' × '); across.set(key, (across.get(key) ?? 0) + 1); } }
+  // Parts of one placement are named "Name 1", "Name 2"…: crossings between them happen inside one placement.
+  const placementOf = (id: string) => formOf(id).replace(/\s+\d+$/, '');
+  const across = new Map<string, number>(), within = new Map<string, number>();
+  for (const i of pairs) {
+    const a = placementOf(i.performerIds[0]), b = placementOf(i.performerIds[1]);
+    if (a === b) within.set(a, (within.get(a) ?? 0) + 1); else { const key = [a, b].sort().join(' × '); across.set(key, (across.get(key) ?? 0) + 1); }
+  }
+  const inside = [...within].sort((x, y) => y[1] - x[1]).slice(0, 3);
+  if (inside.length) hints.push(`${inside.map(([k, n]) => `${k} (${n})`).join(', ')}: members of one placement cross each other on the way in. Place it again with assign: "keep-order" (everyone keeps their order along the form), or re-assign the section (repair_suggest strategies: ["section-reassign"]).`);
   const top = [...across].sort((x, y) => y[1] - x[1]).slice(0, 3);
   if (top.length && top.reduce((n, [, k]) => n + k, 0) * 2 >= pairs.length) hints.push(`${top.map(([k, n]) => `${k} (${n})`).join(', ')}: these groups' paths cross. Each placement assigns its own members, so swap which members take each form, make them one placement (a union shape assigned jointly), bring one group in from the other side, or start one group late or early with move_schedule so they pass at different times.`);
   const strides = issues.filter(i => i.type === 'stride').length;
@@ -183,25 +198,40 @@ export const analysisTools: Tool<Context>[] = [
       const before = await analyzeMove(base, index, undefined, undefined, s);
       if (before.error) throw new ToolError(`The move could not be analysed: ${before.error}`);
       if (!before.issues.length) return { summary: `No findings in the move into ${setLabel(base, index)}.`, data: { suggestions: [] } };
-      const label = byLabel(base);
+      const label = byLabel(base), t0 = performance.now(), tick: Record<string, number> = {};
       type Candidate = { strategy: string; description: string; project: Project; focus?: Set<string> };
       const candidates: Candidate[] = [];
       const counts = base.moves[mi].counts, grouped = new Set(base.moves[mi].groupMotions?.flatMap(g => g.members) ?? []);
       const free = (id: string) => !grouped.has(id) && !base.moves[mi].paths[id] && dist(base.sets[mi].positions[id], base.sets[index].positions[id]) > 1e-6;
       let focusNow: Set<string> | undefined;
-      const variant = (strategy: string, description: string, change: (d: Project) => void) => { const d = structuredClone(base); change(d); try { candidates.push({ strategy, description, project: validateProject(d), focus: focusNow }); } catch { /* invalid candidates are never offered */ } };
-      const pairs = before.issues.filter(i => i.type === 'collision').slice(0, 6);
+      const variantFull = (strategy: string, description: string, change: (d: Project) => void) => variant(strategy, description, change, true);
+      // Candidates copy only what they change (this move's paths, the destination dots); a full copy for anything else.
+      // They are validated when offered, so the many that rank poorly cost almost nothing.
+      const light = (p: Project): Project => ({ ...p, sets: p.sets.map((st, k) => k === index ? { ...st, positions: { ...st.positions } } : st), moves: p.moves.map((m, k) => k === mi ? { ...m, paths: { ...m.paths } } : m) });
+      const variant = (strategy: string, description: string, change: (d: Project) => void, full = false) => { const d = full ? structuredClone(base) : light(base); try { change(d); candidates.push({ strategy, description, project: d, focus: focusNow }); } catch { /* invalid candidates are never offered */ } };
+      // One pass per crossing pair, worst first: findings that repeat a pair add nothing new to try.
+      const pairs = before.issues.filter(i => i.type === 'collision').filter((i, k, all) => all.findIndex(j => [...j.performerIds].sort().join() === [...i.performerIds].sort().join()) === k).slice(0, 6);
+      const transition = base.moves[mi].transition, fromP = base.sets[mi].positions, toP = base.sets[index].positions;
+      // Closest approach of a pair over the move: a cheap screen so only paths that separate the pair are analysed.
+      const separation = (a: string, b: string, pathA = base.moves[mi].paths[a], pathB = base.moves[mi].paths[b]) => {
+        let m = Infinity;
+        for (let t = 0; t <= counts + 1e-9; t += .25) m = Math.min(m, dist(sampleMovement(fromP[a], toP[a], pathA, t, counts, transition), sampleMovement(fromP[b], toP[b], pathB, t, counts, transition)));
+        return m;
+      };
       for (const issue of pairs) {
         const [a, b] = issue.performerIds;
-        focusNow = neighbourhood(base, mi, issue.performerIds, 3);
+        // Score local fixes among the people whose travel passes near the pair's (bows reach 2 yd); the whole move confirms them.
+        focusNow = pathNeighbourhood(base, mi, issue.performerIds, 3.5);
+        const now = separation(a, b), helps = (id: string, path: Project['moves'][number]['paths'][string]) => (id === a ? separation(a, b, path) : separation(a, b, undefined, path)) > now + .1;
         for (const id of [a, b].filter(free)) {
           if (strategies.has('stagger')) for (const d of [1, 2, 4, 6].filter(d => d < counts)) {
-            variant('stagger', `${label(id)} holds ${d} count(s), then goes`, p => { p.moves[mi].paths[id] = latePath(d, counts); });
-            variant('stagger', `${label(id)} arrives ${d} count(s) early`, p => { p.moves[mi].paths[id] = earlyPath(d, counts); });
+            const late = latePath(d, counts), early = earlyPath(d, counts);
+            if (helps(id, late)) variant('stagger', `${label(id)} holds ${d} count(s), then goes`, p => { p.moves[mi].paths[id] = late; });
+            if (helps(id, early)) variant('stagger', `${label(id)} arrives ${d} count(s) early`, p => { p.moves[mi].paths[id] = early; });
           }
           if (strategies.has('detour')) for (const off of [1, -1, 2, -2]) {
             const path = detourPath(base.sets[mi].positions[id], base.sets[index].positions[id], off, counts, base.field);
-            if (path) variant('detour', `${label(id)} bows ${Math.abs(off)} yd to the ${off > 0 ? 'left' : 'right'} of travel`, p => { p.moves[mi].paths[id] = path; });
+            if (path && helps(id, path)) variant('detour', `${label(id)} bows ${Math.abs(off)} yd to the ${off > 0 ? 'left' : 'right'} of travel`, p => { p.moves[mi].paths[id] = path; });
           }
         }
         const pa = base.performers.find(p => p.id === a)!, pb = base.performers.find(p => p.id === b)!;
@@ -259,41 +289,60 @@ export const analysisTools: Tool<Context>[] = [
         });
       }
       focusNow = undefined;
-      if (strategies.has('extend')) for (const extra of [2, 4]) variant('extend', `Extend the move to ${counts + extra} counts (later sets arrive ${extra} counts later)`, p => { const m = p.moves[mi]; const r = (counts + extra) / counts; for (const path of Object.values(m.paths)) for (const seg of path.segments) { seg.startCount *= r; seg.endCount *= r; } m.counts += extra; delete m.groupMotions; });
+      if (strategies.has('extend')) for (const extra of [2, 4]) variantFull('extend', `Extend the move to ${counts + extra} counts (later sets arrive ${extra} counts later)`, p => { const m = p.moves[mi]; const r = (counts + extra) / counts; for (const path of Object.values(m.paths)) for (const seg of path.segments) { seg.startCount *= r; seg.endCount *= r; } m.counts += extra; delete m.groupMotions; });
+      tick.generate = performance.now() - t0;
       // Evaluate on the neighbourhood first, then confirm on the whole move.
       // Each local fix is judged on its own neighbourhood; whole-group strategies on the whole move.
       const focus = new Set(before.issues.flatMap(i => [...neighbourhood(base, mi, i.performerIds, 4)]));
-      const baseline = new Map<Set<string> | undefined, number>();
-      const scoreOn = async (project: Project, area?: Set<string>) => { const r = await analyzeMove(project, index, new TransitionAnalyzer(), area, s); return r.error ? Infinity : score(r.issues); };
+      // Ranking is geometric and fast: sampled closest approaches of the pairs a candidate changes, against the same pairs
+      // in the current move. Only the best-ranked candidates are confirmed by the full analysis below.
+      const spacing = 1, everyone = base.performers.filter(p => !s.fixed.has(p.id)).map(p => p.id);
+      const fastScore = (project: Project, changed: string[], area: Iterable<string>) => {
+        const move = effectiveMove(project, mi), from = project.sets[mi].positions, to = project.sets[index].positions, n = Math.max(8, Math.round(move.counts * 4));
+        const ids = [...new Set([...changed, ...area])].filter(id => from[id] && to[id]), track = new Map(ids.map(id => [id, Array.from({ length: n + 1 }, (_, k) => sampleMovement(from[id], to[id], move.paths[id], move.counts * k / n, move.counts, move.transition))]));
+        let total = 0; const done = new Set<string>();
+        for (const c of changed) { const A = track.get(c); if (!A) continue; for (const o of ids) {
+          if (o === c) continue; const key = c < o ? `${c}|${o}` : `${o}|${c}`; if (done.has(key)) continue; done.add(key);
+          const B = track.get(o)!; let m = Infinity; for (let k = 0; k <= n; k++) m = Math.min(m, Math.hypot(A[k].x - B[k].x, A[k].y - B[k].y));
+          total += m < .5 ? 3 : m < spacing ? 1 : 0;
+        } }
+        return total;
+      };
+      const changedBy = (project: Project) => everyone.filter(id => JSON.stringify(project.moves[mi].paths[id]) !== JSON.stringify(base.moves[mi].paths[id]) || dist(project.sets[index].positions[id], base.sets[index].positions[id]) > 1e-9);
       const scored: (Candidate & { local: number })[] = [];
       for (const c of candidates) {
-        const area = c.focus;
-        if (!baseline.has(area)) baseline.set(area, await scoreOn(base, area));
-        const value = await scoreOn(c.project, area);
-        if (value < baseline.get(area)!) scored.push({ ...c, local: value - baseline.get(area)! });
+        const changed = changedBy(c.project); if (!changed.length) continue;
+        const area = c.focus ?? new Set(everyone), local = fastScore(c.project, changed, area) - fastScore(base, changed, area);
+        if (local < 0) scored.push({ ...c, local });
       }
       scored.sort((x, y) => x.local - y.local);
+      tick.local = performance.now() - t0 - tick.generate;
       const dangers = (issues: TransitionIssue[]) => issues.filter(i => i.severity === 'danger').length;
       const out: { id: string; strategy: string; description: string; findingsBefore: number; findingsAfter: number; dangerBefore: number; dangerAfter: number; remaining: unknown[]; diff: string }[] = [];
       s.suggestions.clear();
-      // A repair is offered only if it lowers the findings and adds no step-size or close-pass lint warning to the move.
-      // Lint weight: performers over the step limit, plus close-pass pairs and how close the worst one is.
-      const lintWeight = (project: Project) => moveLintWarnings(s, project, index).reduce((a, w) => {
-        if (w.rule !== 'close-pass') return a + w.performers.length;
-        const pairs = (w.data?.pairs as { yards: number }[] | undefined) ?? [];
-        return a + pairs.length + 4 * (1 - Math.min(1, ...pairs.map(x => x.yards)));
-      }, 0);
-      const lintBefore = lintWeight(base);
+      // A repair is offered only if it lowers the findings and makes no lint rule worse, rule by rule (a fixed close pass
+      // never pays for a new step-size warning): step-size warnings and the performers in them, and close-pass pairs.
+      const lintParts = (project: Project, k: number) => {
+        const w = k < project.sets.length ? moveLintWarnings(s, project, k) : [], step = w.filter(x => x.rule === 'step-size'), pass = w.filter(x => x.rule === 'close-pass');
+        const pairs = pass.flatMap(x => (x.data?.pairs as { yards: number }[] | undefined) ?? []);
+        return { step: step.length, stepPeople: step.reduce((a, x) => a + x.performers.length, 0), passes: pairs.length, closest: Math.min(1, ...pairs.map(x => x.yards)) };
+      };
+      const worseLint = (a: ReturnType<typeof lintParts>, b: ReturnType<typeof lintParts>) => b.step > a.step || b.stepPeople > a.stepPeople || b.passes > a.passes || (b.passes === a.passes && b.closest < a.closest - 1e-6);
+      const lintBefore = lintParts(base, index), nextLintBefore = lintParts(base, index + 1);
       // A repair that moves destination dots also changes where the next move starts: it must not make that move worse.
       let nextBefore: number | undefined;
       const nextScore = async (project: Project) => { const r = await analyzeMove(project, index + 1, undefined, undefined, s); return r.error ? Infinity : score(r.issues); };
-      const offer = async (c: Candidate) => {
+      const offer = async (raw: Candidate) => {
+        let c: Candidate; try { c = { ...raw, project: validateProject(raw.project) }; } catch { return; }
+        // The lint checks are cheap, so they run before the full analysis.
+        if (worseLint(lintBefore, lintParts(c.project, index))) return;
+        const movesDots = index + 1 < base.sets.length && Object.keys(base.sets[index].positions).some(id => dist(base.sets[index].positions[id], c.project.sets[index].positions[id]) > 1e-9);
+        if (movesDots && worseLint(nextLintBefore, lintParts(c.project, index + 1))) return;
         const full = await analyzeMove(c.project, index, undefined, undefined, s);
         if (full.error || score(full.issues) >= score(before.issues)) return;
         // Fewer findings overall is not enough: a repair may not add a step-size finding or a danger.
         if (full.issues.filter(i => i.type === 'stride').length > before.issues.filter(i => i.type === 'stride').length || dangers(full.issues) > dangers(before.issues)) return;
-        if (lintWeight(c.project) > lintBefore + 1e-9) return;
-        if (index + 1 < base.sets.length && Object.keys(base.sets[index].positions).some(id => dist(base.sets[index].positions[id], c.project.sets[index].positions[id]) > 1e-9)) {
+        if (movesDots) {
           nextBefore ??= await nextScore(base);
           if (await nextScore(c.project) > nextBefore) return;
         }
@@ -304,26 +353,31 @@ export const analysisTools: Tool<Context>[] = [
       };
       const seen = new Set<string>();
       for (const c of scored) { if (out.length >= Number(args.maxSuggestions ?? 8) - (strategies.has('combined') ? 1 : 0)) break; if (seen.has(c.description)) continue; seen.add(c.description); await offer(c); }
+      tick.offers = performance.now() - t0 - tick.generate - tick.local;
       if (strategies.has('combined') && scored.length) {
         // Greedy: keep applying the best local fix while the whole move improves.
-        let current = base, currentScore = score(before.issues); const steps: string[] = [];
-        for (let round = 0; round < 8; round++) {
+        let current = base; const steps: string[] = [];
+        // Greedy on the fast geometric score over the findings' neighbourhood; the full analysis confirms the result in offer().
+        let fastCurrent = fastScore(base, [...focus], focus);
+        for (let round = 0; round < 6; round++) {
           let best: { project: Project; description: string; score: number } | undefined;
-          for (const c of scored.filter(c => c.strategy !== 'wave').slice(0, 12)) {
+          for (const c of scored.filter(c => c.strategy !== 'wave').slice(0, 10)) {
             if (steps.includes(c.description)) continue;
-            const d = structuredClone(current); const mv = d.moves[mi], src = c.project.moves[mi];
+            const d = light(current); const mv = d.moves[mi], src = c.project.moves[mi];
             for (const id of Object.keys(src.paths)) if (JSON.stringify(src.paths[id]) !== JSON.stringify(base.moves[mi].paths[id])) mv.paths[id] = structuredClone(src.paths[id]);
             if (c.strategy === 'swap' || c.strategy === 'reassign') { const prior = { ...d.sets[index].positions }; d.sets[index].positions = { ...d.sets[index].positions, ...Object.fromEntries(Object.entries(c.project.sets[index].positions).filter(([id, q]) => dist(q, base.sets[index].positions[id]) > 1e-9)) }; d.sets[index] = detachMoved(d.sets[index], prior); }
-            let checked: Project; try { checked = validateProject(d); } catch { continue; }
-            const r = await analyzeMove(checked, index, new TransitionAnalyzer(), focus, s);
-            if (!r.error && score(r.issues) < (best?.score ?? currentScore)) best = { project: checked, description: c.description, score: score(r.issues) };
+            const checked = d;
+            const value = fastScore(checked, [...focus], focus);
+            if (value < (best?.score ?? fastCurrent)) best = { project: checked, description: c.description, score: value };
           }
           if (!best) break;
-          current = best.project; currentScore = best.score; steps.push(best.description);
-          if (!currentScore) break;
+          current = best.project; fastCurrent = best.score; steps.push(best.description);
+          if (!fastCurrent) break;
         }
         if (steps.length > 1) await offer({ strategy: 'combined', description: steps.join('; '), project: current });
       }
+      tick.combined = performance.now() - t0 - tick.generate - tick.local - tick.offers;
+      if (process.env.SQUIDWARE_DEBUG_REPAIR) process.stderr.write(`repair ${index + 1}: ${candidates.length} candidates, ${scored.length} improve locally; ms ${JSON.stringify(Object.fromEntries(Object.entries(tick).map(([k, v]) => [k, Math.round(v)])))}\n`);
       out.sort((a, b) => a.dangerAfter - b.dangerAfter || a.findingsAfter - b.findingsAfter);
       const stored = out.map(x => s.suggestions.get(x.id)!);
       s.suggestions.clear();

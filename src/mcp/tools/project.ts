@@ -12,6 +12,7 @@ import { sampleProject } from '../../domain';
 import { S } from '../schema';
 import { ToolError, type Tool } from '../server';
 import { structuredError, type Session } from '../session';
+import { withPlainNotes } from '../visualScore';
 import { buildCast, INDOOR_FLOOR, PRESETS, sectionKind, stagingPositions, type SectionSpec } from '../cast';
 import { limitFor, PROFILES } from './lint';
 import { fromBeats, fromMidi, fromMusicXml, fromSections, fromSquidwriter, musicCues, musicPosition, musicSeconds, musicTempo, measureCount, nominalSeconds, fitAnchors, meterLabel } from '../timing';
@@ -308,10 +309,12 @@ export const projectTools: Tool<Context>[] = [
     inputSchema: S.obj({ session, set: setRef(), name: S.str(), notes: S.str(), counts: S.int('New length of the incoming move.', { minimum: 1, maximum: 1024 }), tempo: S.num(), transition: S.enum(['linear', 'ease']) }, ['session', 'set']),
     run(args, ctx) {
       const s = sessionOf(ctx, args), i = setIndex(s.project, args.set);
+      let kept = 0;
       const { project } = edit(s, `Edit ${setLabel(s.project, i)}`, draft => {
         const set = draft.sets[i];
         if (args.name !== undefined) set.name = String(args.name);
-        if (args.notes !== undefined) set.notes = String(args.notes);
+        // Notes replace the set's text but keep its visual score, unless the text brings its own score block.
+        if (args.notes !== undefined) { const next = withPlainNotes(set.notes, String(args.notes)); set.notes = next.notes; kept = next.kept; }
         if (args.counts !== undefined || args.tempo !== undefined || args.transition !== undefined) {
           if (i === 0) { if (args.tempo !== undefined) draft.openingTiming.tempo = Number(args.tempo); if (args.counts !== undefined) throw new ToolError('Set 1 is the opening picture and has no incoming counts.'); return; }
           const move = draft.moves[i - 1];
@@ -326,7 +329,7 @@ export const projectTools: Tool<Context>[] = [
           if (args.transition !== undefined) move.transition = args.transition as 'linear' | 'ease';
         }
       });
-      return { summary: `Updated ${setLabel(project, i)}.`, data: { set: setFacts(project, i) } };
+      return { summary: `Updated ${setLabel(project, i)}.${kept ? ` Its visual score (${kept} cue line(s)) was kept; to edit cues use visual_cue, or include a "Visual score:" block in notes.` : ''}`, data: { set: setFacts(project, i) } };
     },
   },
   {

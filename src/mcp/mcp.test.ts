@@ -454,6 +454,37 @@ describe('round 3: one stride model, staging lint and the visual score', () => {
     expect(text).not.toMatch(/winds/);
     expect(await call('analysis_run', { session, set: 3 })).toHaveProperty('findings');
   }, 60000);
+  it('keeps the visual score when set notes are rewritten', async () => {
+    const { session } = await call('project_create', { title: 'Cues', preset: 'dci-open-class-80' });
+    await call('set_add', { session, counts: 16 });
+    await call('visual_cue', { session, set: 2, members: 'Trumpets', cue: 'horns-up', start: 8, end: 12, angle: 30 });
+    const updated = await server.call('set_update', { session, set: 2, notes: 'Brass push forward.' }) as { content: { text: string }[] };
+    expect(updated.content[0].text).toMatch(/visual score \(1 cue/);
+    const score = await call('visual_score', { session });
+    expect(score.cues.filter((r: Out) => /horns-up/.test(r.cue))).toHaveLength(1);
+    expect(sessionProject(session).sets[1].notes).toMatch(/^Brass push forward\.\n\nVisual score:/);
+    // A notes edit that brings its own score block replaces the score.
+    await call('set_update', { session, set: 2, notes: 'Brass hold.\n\nVisual score:' });
+    expect((await call('visual_score', { session })).cues).toHaveLength(0);
+  }, 30000);
+  it('opens the picture in front of a feature as a curtain and refuses lanes that cannot open', async () => {
+    const { session } = await call('project_create', { title: 'Lane', preset: 'dci-open-class-80' });
+    await call('set_add', { session, counts: 32 });
+    await call('form_place', { session, set: 2, placements: [
+      { members: 'Trumpets', shape: { type: 'line', from: { x: 30, y: 36 }, to: { x: 70, y: 36 } }, name: 'Front' },
+      { members: 'Snares', shape: { type: 'line', from: { x: 46, y: 26 }, to: { x: 54, y: 26 } }, name: 'Feature' }] });
+    const p0 = sessionProject(session), section = p0.sections.find(x => x.name === 'Trumpets')!.id;
+    const before = p0.sets[1].positions, trumpets = p0.performers.filter(p => p.sectionId === section).map(p => p.id);
+    const r = await call('feature_stage', { session, set: 2, members: 'Snares' });
+    expect(r.moved.length).toBeGreaterThan(0);
+    const after = sessionProject(session).sets[1].positions, shift = trumpets.map(id => Math.round((after[id].x - before[id].x) * 100) / 100);
+    // Each half of the front slides as one piece, so its intervals survive.
+    expect(new Set(shift.filter(d => d < 0)).size).toBe(1);
+    expect(new Set(shift.filter(d => d > 0)).size).toBe(1);
+    expect(trumpets.every(id => Math.abs(after[id].x - 50) > 6)).toBe(true);
+    const wide = await fails('feature_stage', { session, set: 2, members: 'Snares', margin: 40 });
+    expect(wide.message).toMatch(/off the field/);
+  }, 60000);
 });
 
 describe('render, patch, diff and audio', () => {

@@ -82,6 +82,16 @@ export function readScore(project: Project): ScoreCue[] {
   });
   return out.sort((a, b) => a.set - b.set || a.start - b.start);
 }
+/**
+ * New plain notes for a set that keep its visual score: the cues stay unless the new text carries its own
+ * "Visual score:" block (an edit of the score itself). Returns the notes and how many cue lines were kept.
+ */
+export function withPlainNotes(current: string, text: string): { notes: string; kept: number } {
+  const at = current.indexOf(HEADER), block = at < 0 ? '' : current.slice(at);
+  if (!block || text.includes(HEADER)) return { notes: text, kept: 0 };
+  const plain = text.replace(/\s+$/, '');
+  return { notes: `${plain}${plain ? '\n\n' : ''}${block}`, kept: block.split('\n').filter(l => l.trim().startsWith('•')).length };
+}
 /** The set's notes with its score block replaced by these cues (or removed when there are none). */
 export function notesWith(project: Project, index: number, cues: ScoreCue[]): string {
   const notes = project.sets[index].notes, at = notes.indexOf(HEADER), plain = (at < 0 ? notes : notes.slice(0, at)).replace(/\s+$/, '');
