@@ -12,7 +12,8 @@ import { describe, length, parseDrillPoint, point, setIndex, setLabel, steps, ya
 import { sectionStrides, moveConflicts, stepText, trackStats, pulseAt } from '../metrics';
 import { setStartCount } from '../../domain';
 import { renderSetImage } from './render';
-import { judged, stepLimitFor } from '../strides';
+import { judged, stepLimitFor, travelDirection } from '../strides';
+import { applySequence, lanesOf, moversOf, planInvolved, sequenceDelays, sequenceGroups, sequenceText, straightTrack, voicedAssign, weight, type Layout, type Mover, type VoicedResult } from '../transit';
 import { moveLintWarnings } from './lint';
 import { analyzeMove } from './analysis';
 import type { Session } from '../session';
@@ -47,17 +48,17 @@ export const shapeSchema = {
 };
 const placementSchema = S.obj({
   members: memberSel, shape: shapeSchema,
-  assign: S.enum(['min-travel', 'section-runs', 'section-ranks', 'section-layers', 'section-columns', 'keep-order', 'battery', 'list-order', 'by-label', 'reverse-label'], 'min-travel (default): joint minimum squared travel, no in-group crossings on straight paths. section-ranks: rankSections sets which sections stand in each rank (front first), symmetric about the centre by default (order); on shapes without ranks (blocks, scatters, clusters, unions) the ranks are depth bands, front first. section-runs: each section contiguous along the shape, ordered by where they stand (or sectionOrder). section-layers: sections in bands from front to back (sectionOrder front first). section-columns: sections in bands from Side 1 to Side 2 (on shapes symmetric about the 50, from the sidelines in toward the 50 on both sides). keep-order: ranks filled in the order people stand front to back, then minimum travel inside each rank (no crossings; sections may share a rank: use section-runs to keep them in runs), and rings entered round from the best point. section-runs with a sectionOrder picks the direction along the shape that suits where people stand. battery: a drumline voiced the usual way: along a line or arc the basses together on one side in voice order, snares in the middle, tenors and cymbals on the other side; on blocks snares in front, then tenors, basses, cymbals. list-order: member list order along the shape. by-label / reverse-label: natural label order.'),
+  assign: S.enum(['min-travel', 'voiced', 'section-runs', 'section-ranks', 'section-layers', 'section-columns', 'keep-order', 'battery', 'list-order', 'by-label', 'reverse-label'], 'min-travel (default): joint minimum squared travel, no in-group crossings on straight paths. voiced: each section together in one run along the shape (on ranked shapes each rank holds whole sections: rankSections, else by where sections stand, front first), bass drums (voiceOrder) in label order, and the section order, direction and starting point chosen so the move has the fewest close passes, against everyone else moving in it too (sectionOrder fixes the order; order center-out splits sections into mirrored halves and picks the order from the centre out); the report names the voicing and how many close passes the next best had. section-ranks: rankSections sets which sections stand in each rank (front first), symmetric about the centre by default (order); on shapes without ranks (blocks, scatters, clusters, unions) the ranks are depth bands, front first. section-runs: each section contiguous along the shape, ordered by where they stand (or sectionOrder). section-layers: sections in bands from front to back (sectionOrder front first). section-columns: sections in bands from Side 1 to Side 2 (on shapes symmetric about the 50, from the sidelines in toward the 50 on both sides). keep-order: ranks filled in the order people stand front to back, then minimum travel inside each rank (no crossings; sections may share a rank: use section-runs to keep them in runs), and rings entered round from the best point. section-runs with a sectionOrder picks the direction along the shape that suits where people stand. battery: a drumline voiced the usual way (voiced with a fixed pattern): along a line or arc the basses together on one side in voice order, snares in the middle, tenors on the other side and cymbals at either end, on whichever side gives the fewest close passes from where the drums stand; on ranked shapes snares and tenors in front, basses and cymbals behind; on blocks snares in front, then tenors, basses, cymbals. list-order: member list order along the shape. by-label / reverse-label: natural label order.'),
   sectionOrder: S.arr(S.str(), 'section-runs: sections in order along the shape; section-layers: front to back; section-columns: Side 1 to Side 2.'),
   rankSections: S.arr(S.arr(S.str()), 'section-ranks: the sections of each rank, front rank first, e.g. [["Sopranos","Mellophones"],["Baritones","Euphoniums","Tubas"]]. Rank sizes follow the sections.'),
   order: S.enum(['center-out', 'outside-in', 'runs', 'side1-to-side2'], 'section-ranks (default center-out) and section-runs: center-out puts the first section in the middle and the next ones symmetrically outward (on rings, from the front centre around both ways); outside-in starts at both ends; runs keeps contiguous runs ordered as listed (on shapes symmetric about the 50, the same runs on both halves). section-columns: side1-to-side2 bands straight across even on a symmetric shape.'),
   pins: { type: 'object', additionalProperties: { type: ['integer', 'object', 'string'] }, description: 'Pin performers: {"S1": 12} (slot number along the shape, 1-based) or {"S1": point} (nearest slot).' },
-  voiceOrder: { type: ['boolean', 'array'], items: { type: 'string' }, description: 'Sections whose members take their dots in label order along the line they form (default: bass drum sections, so BD1 to BD5 run Side 1 to Side 2, or back to front); false turns it off.' },
+  voiceOrder: { type: ['boolean', 'array'], items: { type: 'string' }, description: 'Sections whose members take their dots in label order along the line they form (default: bass drum sections, so BD1 to BD5 run Side 1 to Side 2, or back to front; with voiced, in whichever direction crosses least); true: every section (voiced); false turns it off.' },
   name: S.str('Live formation name.'), live: S.bool('Store as live formation(s) (default true).'),
   fit: { type: ['boolean', 'string', 'number'], description: 'Slide the shape toward where the group stands now, only as far as needed, so nobody steps larger than the limit: true (each member’s analysis stride rule), "6 to 5" or 6 (steps per 5 yards). Mirrored shapes slide front to back only. The report says how far it moved.' },
 }, ['members', 'shape']);
 
-interface Planned { name: string; people: Performer[]; points: Point[]; slotOf: number[]; description: string; forms: LiveFormation[]; noLive: string[]; strategy: string; fit?: string; parts: { slots: number[]; rank: number }[] }
+interface Planned { name: string; people: Performer[]; points: Point[]; slotOf: number[]; description: string; forms: LiveFormation[]; noLive: string[]; strategy: string; fit?: string; voicing?: string; parts: { slots: number[]; rank: number }[] }
 
 function fromPositions(project: Project, index: number): Record<string, Point> { return project.sets[Math.max(0, index - 1)].positions; }
 
@@ -88,11 +89,10 @@ function assign(project: Project, index: number, people: Performer[], shape: Sha
   const pinnedPeople = new Set(Object.keys(o.pins ?? {}).flatMap(sel => labelOf(sel).map(p => people.findIndex(x => x.id === p.id)).filter(i => i >= 0)));
   return voiceOrdered(project, people, shape.points, raw, o, pinnedPeople);
 }
-function assignSlots(project: Project, index: number, people: Performer[], shape: ShapeResult, strategy: string, o: AssignOptions, labelOf: (sel: string) => Performer[]): number[] {
-  const points = shape.points, closed = shape.closed, mirrored = !!shape.mirrored;
-  const start = fromPositions(project, index), n = people.length;
+/** Pinned performers (index in the placement) and their slots. */
+function pinSlots(project: Project, people: Performer[], points: Point[], pins: Record<string, unknown> | undefined, labelOf: (sel: string) => Performer[]): Map<number, number> {
   const pinned = new Map<number, number>();
-  for (const [sel, target] of Object.entries(o.pins ?? {})) {
+  for (const [sel, target] of Object.entries(pins ?? {})) {
     const who = labelOf(sel); if (who.length !== 1) throw new ToolError(`Pin “${sel}” must name exactly one performer.`);
     const i = people.findIndex(p => p.id === who[0].id); if (i < 0) throw new ToolError(`Pinned ${who[0].label} is not in this placement.`);
     let slot: number;
@@ -101,6 +101,12 @@ function assignSlots(project: Project, index: number, people: Performer[], shape
     if ([...pinned.values()].includes(slot)) throw new ToolError(`Two pins share slot ${slot + 1}.`);
     pinned.set(i, slot);
   }
+  return pinned;
+}
+function assignSlots(project: Project, index: number, people: Performer[], shape: ShapeResult, strategy: string, o: AssignOptions, labelOf: (sel: string) => Performer[]): number[] {
+  const points = shape.points, closed = shape.closed, mirrored = !!shape.mirrored;
+  const start = fromPositions(project, index), n = people.length;
+  const pinned = pinSlots(project, people, points, o.pins, labelOf);
   const free = people.map((_, i) => i).filter(i => !pinned.has(i)), open = points.map((_, k) => k).filter(k => ![...pinned.values()].includes(k));
   const result = Array<number>(n);
   pinned.forEach((slot, i) => { result[i] = slot; });
@@ -240,6 +246,57 @@ function assignSlots(project: Project, index: number, people: Performer[], shape
   return result;
 }
 
+
+// ---- Voiced placement: sections kept together, voiced, with the fewest close passes in the move -------------------
+const DEEP_TYPES = new Set(['block', 'rectangle', 'scatter', 'cluster', 'text', 'points']);
+const isDeep = (spec: ShapeSpec) => (spec.type === 'union' ? (spec.parts ?? []).map(p => String(p.type)) : [String(spec.type)]).some(t => DEEP_TYPES.has(t));
+const drumRole = (name: string) => /bass/i.test(name) ? 'bass' : /snare/i.test(name) ? 'snare' : /tenor|quad|quint/i.test(name) ? 'tenor' : /cymbal/i.test(name) ? 'cymbal' : 'other';
+/** Section ids of a drumline in a conventional order of roles (other battery sections last). */
+function byRoles(project: Project, ids: string[], roles: string[]): string[] {
+  const role = (id: string) => drumRole(project.sections.find(x => x.id === id)?.name ?? '');
+  return [...roles.flatMap(r => ids.filter(id => role(id) === r)), ...ids.filter(id => !roles.includes(role(id)))];
+}
+/** Splits sections (already in front-to-back order) into `ranks` contiguous groups of nearly equal size. */
+function splitRanks(sizes: number[], ranks: number): number[][] | undefined {
+  const k = sizes.length; if (ranks > k) return undefined;
+  const total = sizes.reduce((a, b) => a + b, 0), target = total / ranks, prefix = [0]; sizes.forEach(v => prefix.push(prefix[prefix.length - 1] + v));
+  const best: number[][] = Array.from({ length: ranks + 1 }, () => Array(k + 1).fill(Infinity)), cut: number[][] = Array.from({ length: ranks + 1 }, () => Array(k + 1).fill(-1));
+  best[0][0] = 0;
+  for (let r = 1; r <= ranks; r++) for (let j = r; j <= k; j++) for (let i = r - 1; i < j; i++) {
+    const v = best[r - 1][i] + (prefix[j] - prefix[i] - target) ** 2;
+    if (v < best[r][j]) { best[r][j] = v; cut[r][j] = i; }
+  }
+  const out: number[][] = []; let j = k;
+  for (let r = ranks; r >= 1; r--) { const i = cut[r][j]; out.unshift(Array.from({ length: j - i }, (_, t) => i + t)); j = i; }
+  return out;
+}
+interface VoiceSetup { laneSections?: string[][]; patterns?: string[][]; oneWay?: boolean; bands?: 'layers' | 'columns' }
+/** Ranks, patterns and banding for a voiced or battery placement, decided before the shape is built (rank sizes follow sections). */
+function voiceSetup(project: Project, people: Performer[], start: Record<string, Point>, spec: ShapeSpec, battery: boolean, rankNames: string[][] | undefined, label: string): VoiceSetup {
+  const ids = [...new Set(people.map(p => p.sectionId))], size = (id: string) => people.filter(p => p.sectionId === id).length;
+  const deep = isDeep(spec), ranks = Math.max(1, Math.floor(Number(spec.ranks ?? 1)));
+  const out: VoiceSetup = {};
+  if (rankNames?.length) {
+    const lists = rankNames.map(list => list.map(name => sectionIdOf(project, name, `${label}.rankSections`))), flat = lists.flat();
+    if (new Set(flat).size !== flat.length) throw new ToolError(`${label}.rankSections lists a section twice.`);
+    const missing = ids.filter(id => !flat.includes(id));
+    if (missing.length) throw new ToolError(`${label}.rankSections leaves out ${missing.map(id => project.sections.find(x => x.id === id)!.name).join(', ')}; list every section in the placement.`);
+    out.laneSections = lists.map(list => list.filter(id => ids.includes(id)));
+  } else if (ranks > 1 && !deep) {
+    // Ranks hold whole sections: a drumline by convention (snares and tenors in front), other groups by where they stand, front first.
+    const depth = (id: string) => { const who = people.filter(p => p.sectionId === id); return who.reduce((a, p) => a + (start[p.id]?.y ?? 0), 0) / who.length; };
+    const order = battery ? byRoles(project, ids, ['snare', 'tenor', 'bass', 'cymbal']) : [...ids].sort((a, b) => depth(b) - depth(a));
+    const split = splitRanks(order.map(size), ranks);
+    if (!split) throw new ToolError(`${label}: ${ranks} ranks need at least ${ranks} sections to keep each section in one rank (this placement has ${ids.length}); give fewer ranks or rankSections.`);
+    out.laneSections = split.map(group => group.map(k => order[k]));
+  }
+  if (battery) {
+    if (deep) { out.patterns = [byRoles(project, ids, ['snare', 'tenor', 'bass', 'cymbal'])]; out.oneWay = true; out.bands = 'layers'; }
+    else out.patterns = [byRoles(project, ids, ['bass', 'snare', 'tenor', 'cymbal']), byRoles(project, ids, ['cymbal', 'bass', 'snare', 'tenor'])];
+  }
+  return out;
+}
+
 /** Slides a shape toward the group's current centre by the least fraction that keeps every straight-line step within the limit. */
 function fitShape(s: Session, project: Project, index: number, people: Performer[], shape: ShapeResult, fit: boolean | string | number, assignTo: (sh: ShapeResult) => number[]): { shape: ShapeResult; note?: string } {
   const move = project.moves[index - 1], start = project.sets[index - 1].positions, pulse = pulseAt(project, setStartCount(project, index - 1) + move.counts / 2);
@@ -270,25 +327,150 @@ function fitShape(s: Session, project: Project, index: number, people: Performer
   return { shape: at(hi), note: `moved ${Math.round(moved * 10) / 10} yd (${Math.round(moved / STEP)} steps) toward the group's current position to stay within ${label}` };
 }
 
+
+
+/** Live formations after members trade dots inside them: slots follow the dots; members who left a form's dots leave it. */
+export function remapLive(set: DrillSet, before: Record<string, Point>, sectionOf: (id: string) => string | undefined): DrillSet {
+  if (!set.liveFormations?.length) return set;
+  const key = (q: Point) => `${Math.round(q.x * 1e6)},${Math.round(q.y * 1e6)}`;
+  const remapped = set.liveFormations.map(f => {
+    const slotAt = new Map(f.members.map(m => [key(before[m.performerId] ?? set.positions[m.performerId]), m.slot]));
+    const members = f.members.map(m => ({ performerId: m.performerId, slot: slotAt.get(key(set.positions[m.performerId])) }));
+    if (!members.every(m => m.slot !== undefined) || new Set(members.map(m => m.slot)).size !== members.length) return undefined;
+    const sorted = (members as { performerId: string; slot: number }[]).sort((a, b) => a.slot - b.slot);
+    const c = f.assignmentConstraints;
+    // Section runs recorded on the form follow the members to their new slots.
+    const constraints = c?.sectionSlots?.length ? { ...c, sectionSlots: sorted.map(m => ({ slot: m.slot, sectionId: sectionOf(m.performerId) ?? '' })).filter(x => x.sectionId) } : c;
+    return { ...f, members: sorted, ...(constraints ? { assignmentConstraints: constraints } : {}) };
+  });
+  if (remapped.every(Boolean)) return { ...set, liveFormations: remapped as LiveFormation[] };
+  // A form whose members took dots outside it: they leave it, as the editor does; the other forms keep their remap.
+  const moved = new Set(Object.keys(set.positions).filter(id => { const a = before[id], b = set.positions[id]; return !a || Math.abs(a.x - b.x) > 1e-9 || Math.abs(a.y - b.y) > 1e-9; }));
+  const rest = withoutMembers({ ...set, liveFormations: set.liveFormations.filter((_, k) => !remapped[k]) }, moved);
+  const forms = [...(rest.liveFormations ?? []), ...remapped.filter((f): f is LiveFormation => !!f)];
+  const { liveFormations: _l, ...bare } = rest;
+  return forms.length ? { ...bare, liveFormations: forms } : bare;
+}
+
+/** A placement re-voiced on its own dots: its live forms (one lane each, sections kept in the forms they hold) or a
+ * section's dots, assigned by the voiced rules against everyone else's paths in the move. */
+export function revoiceGroup(s: Session, project: Project, index: number, name: string): { updates: Record<string, Point>; text: string; closePasses: number } | undefined {
+  if (index < 1) return undefined;
+  const set = project.sets[index], mi = index - 1, start = project.sets[mi].positions;
+  const forms = (set.liveFormations ?? []).filter(f => f.name === name || new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\d+$`).test(f.name));
+  let people: Performer[], points: Point[], layout: Layout, laneSections: string[][] | undefined;
+  if (forms.length) {
+    const lanes: { slots: number[]; closed: boolean }[] = []; people = []; points = [];
+    laneSections = [];
+    for (const f of forms) {
+      const ordered = [...f.members].sort((a, b) => a.slot - b.slot), slots: number[] = [];
+      for (const m of ordered) { const p = project.performers.find(x => x.id === m.performerId); if (!p) continue; people.push(p); slots.push(points.length); points.push(set.positions[p.id]); }
+      lanes.push({ slots, closed: lanesOf(points, [{ slots }])[0]?.closed ?? false });
+      laneSections.push([...new Set(ordered.map(m => project.performers.find(x => x.id === m.performerId)?.sectionId).filter((v): v is string => !!v))]);
+    }
+    // Two forms holding the same section cannot keep it in one rank each: re-voice them as one sequence instead.
+    if (new Set(laneSections.flat()).size !== laneSections.flat().length) laneSections = undefined;
+    const deep = forms.some(f => f.kind === 'block' || !!f.scatter);
+    layout = deep ? { kind: 'deep' } : { kind: 'lanes', lanes: lanes.map(l => ({ slots: l.slots, closed: l.closed })) };
+  } else {
+    const sec = project.sections.find(x => x.name === name); if (!sec) return undefined;
+    people = project.performers.filter(p => p.sectionId === sec.id && !s.fixed.has(p.id)); points = people.map(p => set.positions[p.id]); layout = { kind: 'deep' };
+  }
+  if (people.length < 2) return undefined;
+  const jp = judged(s, mi, project), C = project.moves[mi].counts, from = people.map(p => start[p.id]);
+  const ids = [...new Set(people.map(p => p.sectionId))];
+  const others = moversOf(jp, index, new Set(people.map(p => p.id)));
+  let r: VoicedResult;
+  try {
+    r = voicedAssign({ people, from, points, layout, counts: C, laneSections, axis: project.field.width / 2, voice: new Set(ids.filter(id => /bass drum|basses/i.test(project.sections.find(x => x.id === id)?.name ?? ''))), pinned: new Map(), spacing: people.map(p => resolveAnalysisRules(jp, mi, p).minimumSpacing), others,
+      limit: (i, to) => stepLimitFor(s, project, mi, people[i], from[i], to) ?? resolveAnalysisRules(jp, mi, people[i]).maximumStride });
+  } catch { return undefined; }
+  const updates: Record<string, Point> = {};
+  people.forEach((p, i) => { const q = points[r.slotOf[i]]; if (Math.abs(q.x - set.positions[p.id].x) > 1e-9 || Math.abs(q.y - set.positions[p.id].y) > 1e-9) updates[p.id] = q; });
+  if (!Object.keys(updates).length) return undefined;
+  return { updates, text: voicingText(project, points, r), closePasses: r.tally.danger + r.tally.close };
+}
+
+/** Everyone else in the move as they would travel after this call: earlier placements on their planned dots, later ones left out. */
+function othersFor(s: Session, index: number, people: Performer[], later: Performer[], plans: Planned[]): Mover[] {
+  if (index < 1) return [];
+  const project = s.project, mi = index - 1, jp = judged(s, mi, project), C = project.moves[mi].counts, start = project.sets[mi].positions;
+  const exclude = new Set([...people, ...later, ...plans.flatMap(p => p.people)].map(p => p.id));
+  const list = moversOf(jp, index, exclude);
+  for (const plan of plans) plan.people.forEach((p, i) => list.push({ id: p.id, spacing: resolveAnalysisRules(jp, mi, p).minimumSpacing, track: straightTrack(start[p.id], plan.points[plan.slotOf[i]], C) }));
+  return list;
+}
+/** The voiced assignment for one placement, given its shape (quick: without judging close passes, for fit's search). */
+function voicedPlanner(s: Session, index: number, people: Performer[], spec: ShapeSpec, setup: VoiceSetup, o: AssignOptions, labelOf: (sel: string) => Performer[], others: () => Mover[]) {
+  const project = s.project, mi = index - 1, start = fromPositions(project, index), from = people.map(p => start[p.id]);
+  const jp = index > 0 ? judged(s, mi, project) : project, C = index > 0 ? project.moves[mi].counts : 1;
+  const spacing = people.map(p => resolveAnalysisRules(jp, Math.max(0, mi), p).minimumSpacing);
+  const limits = new Map<string, number | undefined>();
+  const limit = (i: number, to: Point) => {
+    if (index < 1) return undefined;
+    const key = `${i}|${travelDirection(from[i], to)}`;
+    if (!limits.has(key)) limits.set(key, stepLimitFor(s, project, mi, people[i], from[i], to) ?? resolveAnalysisRules(jp, mi, people[i]).maximumStride);
+    return limits.get(key);
+  };
+  const ids = [...new Set(people.map(p => p.sectionId))];
+  const voice = new Set(o.voiceOrder === false ? [] : o.voiceOrder === true ? ids : Array.isArray(o.voiceOrder) ? o.voiceOrder.map(name => sectionIdOf(project, name, 'voiceOrder')) : ids.filter(id => /bass drum|basses/i.test(project.sections.find(x => x.id === id)?.name ?? '')));
+  const order = o.sectionOrder?.map(name => sectionIdOf(project, name, 'sectionOrder'));
+  const symmetric = o.order === 'center-out' || o.order === 'outside-in' ? o.order : undefined;
+  let memo: Mover[] | undefined;
+  const axis = project.field.width / 2;
+  return (sh: ShapeResult, quick: boolean): VoicedResult => {
+    const layout: Layout = isDeep(spec) ? { kind: 'deep' } : { kind: 'lanes', lanes: lanesOf(sh.points, sh.parts) };
+    const pinned = pinSlots(project, people, sh.points, o.pins, labelOf);
+    const run = (mode: typeof symmetric) => voicedAssign({ people, from, points: sh.points, layout, counts: C, laneSections: setup.laneSections, patterns: setup.patterns, oneWay: setup.oneWay, bands: setup.bands, order, symmetric: mode, axis, voice, pinned, spacing, others: quick ? [] : (memo ??= others()), limit, quick });
+    try {
+      // On a picture symmetric about the 50, sections may also split into mirrored halves (Side 1 and Side 2 trumpets):
+      // both are tried unless order or a drumline pattern decides.
+      const mirrorable = !symmetric && !o.order && !setup.patterns && layout.kind === 'lanes' && sh.points.length > 3 && sh.points.every(p => sh.points.some(q => Math.abs(q.x - (2 * axis - p.x)) < .05 && Math.abs(q.y - p.y) < .05));
+      const one = run(symmetric);
+      if (!mirrorable) return one;
+      const halves = run('center-out');
+      const key = (r: VoicedResult) => quick ? [0, 0, people.reduce((a, _, i) => a + dist2(from[i], sh.points[r.slotOf[i]]), 0)] : [weight(r.tally) + 2 * r.overs, r.tally.crossings, r.travel];
+      const a = key(one), b = key(halves);
+      return b[0] < a[0] || (b[0] === a[0] && (b[1] < a[1] || (b[1] === a[1] && b[2] < a[2]))) ? halves : one;
+    } catch (e) { throw new ToolError(`voiced: ${(e as Error).message.replace(/^voiced: /, '')}`); }
+  };
+}
+/** "Bass drums, Snares, Tenors, Cymbals, Side 2 to Side 1: 0 close passes in the move (next best of 4 voicings: 3)". */
+function voicingText(project: Project, points: Point[], r: VoicedResult): string {
+  const name = (id: string) => project.sections.find(x => x.id === id)?.name ?? id;
+  const way = (l: VoicedResult['lanes'][number]) => {
+    if (l.kind === 'symmetric') return ' from the centre out';
+    if (l.kind === 'ring') return ' round the ring';
+    if (l.kind === 'layers') return ' front to back';
+    if (l.kind === 'columns') return ' Side 1 to Side 2';
+    const a = points[l.slots[0]], b = points[l.slots[l.slots.length - 1]];
+    if (!a || !b) return '';
+    return Math.abs(b.x - a.x) >= Math.abs(b.y - a.y) ? (b.x >= a.x ? ', Side 1 to Side 2' : ', Side 2 to Side 1') : (b.y >= a.y ? ', back to front' : ', front to back');
+  };
+  const lanes = r.lanes.map((l, k) => `${r.lanes.length > 1 ? `rank ${k + 1} ` : ''}${l.sections.map(name).join(', ')}${way(l)}`).join('; ');
+  const passes = (n: number, d: number) => `${n} close pass(es)${d ? ` (${d} danger)` : ''}`;
+  const here = passes(r.tally.danger + r.tally.close, r.tally.danger) + (r.overs ? `, ${r.overs} over the stride limit` : '');
+  return `${lanes}: ${here} in the move${r.nextBest ? `; the next best of ${r.tried} voicings: ${passes(r.nextBest.passes, r.nextBest.danger)}${r.nextBest.overs ? `, ${r.nextBest.overs} over the stride limit` : ''}` : ''}`;
+}
+
 /** Builds every placement for one set against the current project, without writing. */
 export function planPlacements(s: Session, index: number, placements: Record<string, unknown>[]): Planned[] {
   const project = s.project, used = new Set<string>(), plans: Planned[] = [];
   let serial = 0;
   const existing = project.sets[index].liveFormations ?? [];
+  // Who each placement takes, resolved up front so a voiced placement can judge its paths against the later ones' too.
+  const groupsOf = placements.map((pl, n) => members(s, pl.members, `placements[${n}].members`, project.sets[Math.max(0, index - 1)].positions));
   placements.forEach((pl, n) => {
-    const people = members(s, pl.members, `placements[${n}].members`, project.sets[Math.max(0, index - 1)].positions);
+    const people = groupsOf[n];
     for (const p of people) { if (used.has(p.id)) throw new ToolError(`${p.label} is in two placements of the same call.`); used.add(p.id); }
     let spec = pl.shape as ShapeSpec;
     let strategy = String(pl.assign ?? 'min-travel');
-    // A drumline voiced the usual way. Along a line or arc: basses together on one side in voice order, snares in the
-    // middle, tenors on the other side, cymbals at that end. On blocks: snares in front, then tenors, basses, cymbals.
-    if (strategy === 'battery') {
-      const deepShape = ['block', 'box', 'cluster', 'scatter'].includes(String((pl.shape as ShapeSpec)?.type)) || Number((pl.shape as ShapeSpec)?.ranks ?? 1) > 1;
-      const rank = (name: string) => deepShape ? (/snare/i.test(name) ? 0 : /tenor|quad|quint/i.test(name) ? 1 : /bass/i.test(name) ? 2 : /cymbal/i.test(name) ? 3 : 4)
-        : (/bass/i.test(name) ? 0 : /snare/i.test(name) ? 1 : /tenor|quad|quint/i.test(name) ? 2 : /cymbal/i.test(name) ? 3 : 4);
-      const order = [...new Set(people.map(p => p.sectionId))].map(id => project.sections.find(x => x.id === id)!.name).sort((a, b) => rank(a) - rank(b));
-      pl = { ...pl, sectionOrder: pl.sectionOrder ?? order, ...(deepShape ? {} : { order: 'along' }) };
-      strategy = deepShape ? 'section-layers' : 'section-runs';
+    // voiced and battery keep sections together and choose their order from the move; ranks follow whole sections.
+    const voicing = strategy === 'voiced' || strategy === 'battery';
+    let setup: VoiceSetup | undefined;
+    if (voicing) {
+      setup = voiceSetup(project, people, fromPositions(project, index), spec, strategy === 'battery', pl.rankSections as string[][] | undefined, `placements[${n}]`);
+      if (setup.laneSections) spec = { ...spec, ranks: setup.laneSections.length, rankCounts: setup.laneSections.map(list => people.filter(p => list.includes(p.sectionId)).length) };
     }
     const options: AssignOptions = { sectionOrder: pl.sectionOrder as string[] | undefined, pins: pl.pins as Record<string, unknown> | undefined, rankSections: pl.rankSections as string[][] | undefined, order: pl.order as string | undefined, voiceOrder: pl.voiceOrder as boolean | string[] | undefined };
     if (strategy === 'section-ranks') {
@@ -301,9 +483,14 @@ export function planPlacements(s: Session, index: number, placements: Record<str
       spec = { ...spec, ranks: ranks.length, rankCounts: ids.map(list => people.filter(p => list.includes(p.sectionId)).length) };
     }
     let shape = buildShape(project, spec, people.length, `placements[${n}].shape`);
-    const assignTo = (sh: ShapeResult) => assign(project, index, people, sh, strategy, options, sel => members(s, sel));
+    let voicedResult: VoicedResult | undefined;
+    const voiced = voicing ? voicedPlanner(s, index, people, spec, setup!, options, sel => members(s, sel), () => othersFor(s, index, people, groupsOf.slice(n + 1).flat(), plans)) : undefined;
+    const assignTo = (sh: ShapeResult, quick = false) => {
+      if (!voiced) return assign(project, index, people, sh, strategy, options, sel => members(s, sel));
+      const r = voiced(sh, quick); if (!quick) voicedResult = r; return r.slotOf;
+    };
     let fitNote: string | undefined;
-    if (pl.fit !== undefined && pl.fit !== false && index > 0) ({ shape, note: fitNote } = fitShape(s, project, index, people, shape, pl.fit as boolean | string | number, assignTo));
+    if (pl.fit !== undefined && pl.fit !== false && index > 0) ({ shape, note: fitNote } = fitShape(s, project, index, people, shape, pl.fit as boolean | string | number, sh => assignTo(sh, true)));
     const problems = shapeProblems(project, shape.points);
     if (problems.length) throw new ToolError(`placements[${n}] (${spec.type}): ${problems.join(' ')}`);
     const slotOf = assignTo(shape);
@@ -317,7 +504,7 @@ export function planPlacements(s: Session, index: number, placements: Record<str
       const memberSlots = inPart.map(x => ({ performerId: x.p.id, slot: part.liveSlots![part.slots.indexOf(x.slot)] }));
       const live: LiveFormation = { id: `lf-${index + 1}-${Date.now().toString(36)}-${++serial}`, name, kind: part.live.kind, options: part.live.options, slotCount: part.live.slotCount, members: memberSlots.sort((a, b) => a.slot - b.slot),
         ...(part.live.bezier ? { bezier: part.live.bezier } : {}), ...(part.live.scatter ? { scatter: { ...part.live.scatter, pinnedSlots: [] } } : {}) };
-      if (strategy === 'section-runs') {
+      if (strategy === 'section-runs' || voicing) {
         const sections = new Set(inPart.map(x => x.p.sectionId));
         if (sections.size > 1) {
           const bySlot = memberSlots.map(m => ({ slot: m.slot, sectionId: people.find(p => p.id === m.performerId)!.sectionId }));
@@ -334,7 +521,7 @@ export function planPlacements(s: Session, index: number, placements: Record<str
       try { validateLiveFormations([live], { ...project.sets[index].positions, ...positions }, project.field, project.performers, project.sections.map(x => x.id)); forms.push(live); }
       catch (e) { noLive.push(`${part.name}: ${(e as Error).message}`); }
     });
-    plans.push({ name: baseName, people, points: shape.points, slotOf, description: shape.description, forms, noLive, strategy, ...(fitNote ? { fit: fitNote } : {}), parts: shape.parts.map(part => ({ slots: part.slots, rank: part.rank ?? 0 })) });
+    plans.push({ name: baseName, people, points: shape.points, slotOf, description: shape.description, forms, noLive, strategy, ...(fitNote ? { fit: fitNote } : {}), ...(voicedResult ? { voicing: voicingText(project, shape.points, voicedResult) } : {}), parts: shape.parts.map(part => ({ slots: part.slots, rank: part.rank ?? 0 })) });
   });
   return plans;
 }
@@ -404,44 +591,71 @@ function report(project: Project, index: number, plans: Planned[]) {
       name: plan.name, members: plan.people.length, shape: plan.description, assign: plan.strategy,
       intervalSteps: { min: steps(st.min), mean: steps(st.mean), max: steps(st.max) }, ...(spacing.along ? { alongFormSteps: spacing.along } : {}), ...(spacing.ranks ? { rankSpacingSteps: spacing.ranks } : {}),
       ...(gap.distance < rule - 1e-6 && pts.length > 1 ? { tooClose: `${plan.people[gap.pair[0]].label}/${plan.people[gap.pair[1]].label} ${Math.round(gap.distance * 100) / 100} yd apart (rule ${rule} yd)` } : {}),
-      liveFormations: plan.forms.map(f => f.name), ...(plan.noLive.length ? { notLive: plan.noLive } : {}), ...(plan.fit ? { fit: plan.fit } : {}),
+      liveFormations: plan.forms.map(f => f.name), ...(plan.noLive.length ? { notLive: plan.noLive } : {}), ...(plan.fit ? { fit: plan.fit } : {}), ...(plan.voicing ? { voicing: plan.voicing } : {}),
       endpoints: plan.people.length > 1 ? { first: `${plan.people[plan.slotOf.indexOf(Math.min(...plan.slotOf))].label} at ${describe(project, plan.points[Math.min(...plan.slotOf)])}`, last: `${plan.people[plan.slotOf.indexOf(Math.max(...plan.slotOf))].label} at ${describe(project, plan.points[Math.max(...plan.slotOf)])}` } : undefined,
     };
   });
+}
+
+/** Staggers the placed sections (who leaves first, who holds) when that clears close passes; writes into the draft. */
+export function sequencePlaced(s: Session, draft: Project, index: number, ids: string[], names?: Map<string, string>) {
+  const mi = index - 1, jp = judged(s, mi, draft), label = new Map(draft.performers.map(p => [p.id, p]));
+  const keyOf = (p: Performer) => names?.get(p.id) ?? draft.sections.find(x => x.id === p.sectionId)?.name ?? p.sectionId;
+  const groups = sequenceGroups(jp, index, ids, (p, a, b) => stepLimitFor(s, draft, mi, p, a, b) ?? resolveAnalysisRules(jp, mi, p).maximumStride, keyOf);
+  if (!groups.length) return { applied: false, text: 'nobody placed here travels straight in the move', closePassesBefore: 0, closePassesAfter: 0 };
+  // Only the sections in close passes are staggered (and any the stagger brings into new ones); the rest travel as written.
+  const found = planInvolved(draft.moves[mi].counts, groups, moversOf(jp, index, new Set(groups.flatMap(g => g.members.map(m => m.id)))), sequenceDelays(draft, index));
+  if (!found) return { applied: false, text: 'no close passes to clear', closePassesBefore: 0, closePassesAfter: 0 };
+  const { plan } = found, all = { groups: found.groups };
+  const before = plan.before.danger + plan.before.close, after = plan.after.danger + plan.after.close;
+  const applied = weight(plan.after) < weight(plan.before) && plan.steps.length > 0;
+  if (applied) applySequence(draft, index, all.groups, plan.steps);
+  const text = applied ? sequenceText(plan.steps, all.groups.map(g => g.name)) : before ? 'no stagger of these sections lowers the close passes' : 'no close passes to clear';
+  return { applied, text, closePassesBefore: before, closePassesAfter: applied ? after : before, ...(applied ? { calls: plan.steps.map(st => ({ tool: 'move_schedule', args: { set: index + 1, members: all.groups.find(g => g.name === st.group)!.members.map(m => label.get(m.id)!.label), pattern: st.mode, counts: st.counts } })) } : {}) };
 }
 
 async function place(args: Record<string, unknown>, ctx: Context, preview: boolean): Promise<ToolOutput> {
   const s = sessionOf(ctx, args), index = setIndex(s.project, args.set);
   const placements = args.placements as Record<string, unknown>[];
   const plans = planPlacements(s, index, placements);
-  let project: Project, notes: string[];
+  if (args.sequence && index === 0) throw new ToolError('sequence staggers the move into a set; Set 1 has no incoming move.');
+  // Sections named once by section; a section split across placements is named by placement too.
+  const names = new Map<string, string>();
+  if (args.sequence) {
+    const seen = new Map<string, Set<string>>();
+    for (const plan of plans) for (const p of plan.people) seen.set(p.sectionId, (seen.get(p.sectionId) ?? new Set()).add(plan.name));
+    for (const plan of plans) for (const p of plan.people) { const sec = s.project.sections.find(x => x.id === p.sectionId)?.name ?? p.sectionId; names.set(p.id, seen.get(p.sectionId)!.size > 1 ? `${sec} (${plan.name})` : sec); }
+  }
+  let project: Project, notes: string[], sequence: ReturnType<typeof sequencePlaced> | undefined;
+  const placeAll = (draft: Project) => { const n = applyPlans(draft, index, plans, !!args.keepPaths); if (args.sequence) sequence = sequencePlaced(s, draft, index, plans.flatMap(p => p.people.map(x => x.id)), names); return n; };
   if (preview) {
-    const draft = structuredClone(s.project); notes = applyPlans(draft, index, plans, !!args.keepPaths);
+    const draft = structuredClone(s.project); notes = placeAll(draft);
     project = draft;
     try { (await import('../../domain')).validateProject(draft); } catch (e) { throw new ToolError(`This placement would not validate: ${(e as Error).message}`); }
   } else {
     const label = `Place ${plans.map(p => `${p.name} (${p.people.length})`).join(', ')} in ${setLabel(s.project, index)}`;
-    ({ project, notes } = edit(s, label, draft => applyPlans(draft, index, plans, !!args.keepPaths)));
+    ({ project, notes } = edit(s, label, placeAll));
   }
   const focus = new Set(plans.flatMap(p => p.people.map(x => x.id)));
-  const data = { set: setFacts(project, index), placements: report(project, index, plans), incomingMove: moveReport(project, index, focus, s), ...(notes.length ? { notes } : {}), preview };
+  const data = { set: setFacts(project, index), placements: report(project, index, plans), incomingMove: moveReport(project, index, focus, s), ...(sequence ? { sequence } : {}), ...(notes.length ? { notes } : {}), preview };
   const images = args.image ? [await renderSetImage(project, index, { paths: index > 0 ? 'incoming' : 'none', width: Number(args.imageWidth ?? 1100) })] : undefined;
   const worst = data.incomingMove?.largestSteps[0];
   const tight = data.placements.filter(x => 'tooClose' in x).map(x => `${x.name}: ${(x as { tooClose: string }).tooClose}`);
-  return { summary: `${preview ? 'Preview' : 'Placed'} ${data.placements.map(x => `${x.name} (${x.members}${x.members > 1 ? `, ${'alongFormSteps' in x && x.alongFormSteps ? `${x.alongFormSteps.mean} steps along` : `${x.intervalSteps.mean} steps`}${'rankSpacingSteps' in x && x.rankSpacingSteps ? `, ranks ${x.rankSpacingSteps.mean} steps apart` : ''}` : ''}${'fit' in x && x.fit ? `; ${x.fit}` : ''})`).join(', ')} in ${setLabel(project, index)}${worst ? `; largest step ${worst.stepSize} (${worst.performer})` : ''}${data.incomingMove?.closeCallCount ? `; ${data.incomingMove.closeCallCount} close call(s) in the move` : ''}${data.incomingMove?.lint?.length ? `; lint: ${data.incomingMove.lint.length} warning(s) in the move (${data.incomingMove.lint.map(l => l.split(':')[0]).join(', ')})` : ''}${tight.length ? `. TOO TIGHT: ${tight.join('; ')}` : ''}.`, data, images };
+  const voicings = data.placements.filter(x => 'voicing' in x && x.voicing).map(x => `${x.name}: ${(x as { voicing: string }).voicing}`);
+  return { summary: `${preview ? 'Preview' : 'Placed'} ${data.placements.map(x => `${x.name} (${x.members}${x.members > 1 ? `, ${'alongFormSteps' in x && x.alongFormSteps ? `${x.alongFormSteps.mean} steps along` : `${x.intervalSteps.mean} steps`}${'rankSpacingSteps' in x && x.rankSpacingSteps ? `, ranks ${x.rankSpacingSteps.mean} steps apart` : ''}` : ''}${'fit' in x && x.fit ? `; ${x.fit}` : ''})`).join(', ')} in ${setLabel(project, index)}${worst ? `; largest step ${worst.stepSize} (${worst.performer})` : ''}${data.incomingMove?.closeCallCount ? `; ${data.incomingMove.closeCallCount} close call(s) in the move` : ''}${data.incomingMove?.lint?.length ? `; lint: ${data.incomingMove.lint.length} warning(s) in the move (${data.incomingMove.lint.map(l => l.split(':')[0]).join(', ')})` : ''}${tight.length ? `. TOO TIGHT: ${tight.join('; ')}` : ''}.${voicings.length ? ` Voicing: ${voicings.join(' | ')}.` : ''}${sequence ? ` Sequence: ${sequence.text}${sequence.applied ? ` (close passes ${sequence.closePassesBefore} → ${sequence.closePassesAfter})` : ''}.` : ''}`, data, images };
 }
 
 export const formTools: Tool<Context>[] = [
   {
     name: 'form_place', title: 'Place forms',
     description: 'Shapes one set: each placement puts a group on a shape (line, arc, circle, block, box, wedge, curve, wave, spiral, scatter, cluster, union…) with an assignment strategy, as editable live formations. Members not named keep their dots. Reports interval in steps, spacing problems, and the incoming move’s step sizes and close calls. Incoming individual paths of moved members are cleared and group movement touching them is removed (keepPaths keeps the paths). image: true returns a chart.',
-    inputSchema: S.obj({ session, set: setRef, placements: S.arr(placementSchema, 'One entry per group.', { minItems: 1 }), keepPaths: S.bool(), image: S.bool('Return a PNG chart of the result.'), imageWidth: S.int() }, ['session', 'set', 'placements']),
+    inputSchema: S.obj({ session, set: setRef, placements: S.arr(placementSchema, 'One entry per group.', { minItems: 1 }), keepPaths: S.bool(), sequence: S.bool('Stagger the placed sections when that clears close passes: picks which sections leave first and which hold or arrive early (move_schedule late or early), within each member\'s stride limit, and reports the plan, e.g. "Snares leave first; Bass drums hold 4".'), image: S.bool('Return a PNG chart of the result.'), imageWidth: S.int() }, ['session', 'set', 'placements']),
     run: (args, ctx) => place(args, ctx, false),
   },
   {
     name: 'form_preview', title: 'Preview forms',
     description: 'Same inputs as form_place, nothing written: returns the intervals, live formations, step sizes and close calls (and an image with image: true).',
-    inputSchema: S.obj({ session, set: setRef, placements: S.arr(placementSchema, undefined, { minItems: 1 }), keepPaths: S.bool(), image: S.bool(), imageWidth: S.int() }, ['session', 'set', 'placements']),
+    inputSchema: S.obj({ session, set: setRef, placements: S.arr(placementSchema, undefined, { minItems: 1 }), keepPaths: S.bool(), sequence: S.bool('As form_place.'), image: S.bool(), imageWidth: S.int() }, ['session', 'set', 'placements']),
     annotations: { readOnlyHint: true },
     run: (args, ctx) => place(args, ctx, true),
   },

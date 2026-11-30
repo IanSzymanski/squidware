@@ -602,3 +602,88 @@ describe('stdio transport', () => {
     expect(replies.some(r => r.error?.code === -32700 || r.error?.code === -32600)).toBe(true);
   }, 90000);
 });
+
+describe('round 5: voiced transitions, sequencing and repairs that offer a way through', () => {
+  const corps = async () => {
+    const { session } = await call('project_create', { title: 'Voiced', preset: 'dci-world-class-165' });
+    await call('rules_set', { session, profile: 'dci-world-class' });
+    return session;
+  };
+  const along = (session: string, set: number, prefix: RegExp) => { const p = sessionProject(session); return p.performers.filter(x => prefix.test(x.label)).map(x => ({ label: x.label, ...p.sets[set - 1].positions[x.id] })); };
+  it('voices a drumline from where it stands and sequences the sections that still pass close', async () => {
+    const session = await corps();
+    await call('form_place', { session, set: 1, placements: [
+      { members: 'battery', shape: { type: 'block', center: { x: 50, y: 18 }, columns: 5, interval: '2 steps' }, assign: 'battery' },
+      { members: 'brass', shape: { type: 'block', center: { x: 50, y: 6 }, columns: 21, interval: '2 steps' } },
+      { members: 'Guard', shape: { type: 'line', from: { x: 10, y: 48 }, to: { x: 90, y: 48 } } }] });
+    await call('set_add', { session, counts: 24 });
+    const line = { type: 'line', from: { x: 37, y: 28 }, to: { x: 63, y: 28 } };
+    const plain = await call('form_preview', { session, set: 2, placements: [{ members: 'battery', shape: line, assign: 'battery' }] });
+    // The voicing chosen passes no more people than the other drumline voicings, and the report says so.
+    expect(plain.placements[0].voicing).toMatch(/Bass drums.*Snares.*Tenors|Tenors.*Snares.*Bass drums/);
+    const [here, next] = [...String(plain.placements[0].voicing).matchAll(/(\d+) close pass/g)].map(m => Number(m[1]));
+    expect(here).toBeLessThanOrEqual(next);
+    const r = await call('form_place', { session, set: 2, sequence: true, placements: [{ members: 'battery', shape: line, assign: 'battery' }] });
+    expect(r.sequence.applied).toBe(true);
+    expect(r.sequence.closePassesAfter).toBeLessThan(r.sequence.closePassesBefore);
+    expect(r.sequence.calls[0].tool).toBe('move_schedule');
+    // Basses together, in voice order, from one end.
+    const order = along(session, 2, /^(SD|TD|BD|CY)\d/).sort((a, b) => a.x - b.x).map(x => x.label);
+    const bd = order.map((l, k) => [l, k] as const).filter(([l]) => l.startsWith('BD'));
+    expect(bd[bd.length - 1][1] - bd[0][1]).toBe(4);
+    expect(bd.map(([l]) => l).join()).toMatch(/^(BD1,BD2,BD3,BD4,BD5|BD5,BD4,BD3,BD2,BD1)$/);
+    // What sequencing wrote is a hold or an early arrival on whole sections, as the analysis sees it.
+    const a = await call('analysis_run', { session, set: 2 });
+    expect(a.counts.danger).toBe(0);
+    // move_schedule sequence: given sections leave in turn, or the tool picks the order.
+    const s2 = await call('move_schedule', { session, set: 2, members: 'battery', pattern: 'sequence', sections: ['Snares', 'Tenors', 'Bass drums', 'Cymbals'], counts: 2 });
+    expect(s2.steps.map((x: Out) => `${x.group} ${x.counts}`)).toEqual(['Tenors 2', 'Bass drums 4', 'Cymbals 6']);
+    const auto = await call('move_schedule', { session, set: 2, members: 'battery', pattern: 'sequence' });
+    expect(auto.closePassesAfter ?? auto.closePassesBefore).toBeLessThanOrEqual(auto.closePassesBefore);
+    const bad = await fails('move_schedule', { session, set: 2, members: 'battery', pattern: 'sequence', sections: ['Snares', 'Tenors', 'Bass drums', 'Cymbals'], counts: 12 });
+    expect(bad.message).toMatch(/would leave at count|over their limit/);
+  }, 60000);
+  it('splits sections into mirrored halves on a symmetric form and picks the order from the centre out', async () => {
+    const session = await corps();
+    // Low brass in mirrored runs, from the centre out: euphoniums, tubas, trombones, baritones.
+    await call('form_place', { session, set: 1, placements: [{ members: ['Tubas', 'Euphoniums', 'Baritones', 'Trombones'], shape: { type: 'line', from: { x: 20, y: 20 }, to: { x: 80, y: 20 } }, assign: 'section-runs', order: 'center-out', sectionOrder: ['Euphoniums', 'Tubas', 'Trombones', 'Baritones'] },
+      { members: ['Sopranos', 'Mellophones'], shape: { type: 'block', center: { x: 50, y: 8 }, columns: 20, interval: '2 steps' } }, { members: 'battery', shape: { type: 'block', center: { x: 50, y: 40 }, columns: 6 } },
+      { members: 'Guard', shape: { type: 'line', from: { x: 10, y: 50 }, to: { x: 90, y: 50 } } }] });
+    await call('set_add', { session, counts: 16 });
+    const r = await call('form_place', { session, set: 2, placements: [{ members: ['Tubas', 'Euphoniums', 'Baritones', 'Trombones'], shape: { type: 'arc', from: { x: 25, y: 28 }, to: { x: 75, y: 28 }, bulge: 4 }, assign: 'voiced', name: 'Low' }] });
+    expect(r.placements[0].voicing).toMatch(/^Euphoniums, Tubas, Trombones, Baritones from the centre out: 0 close pass/);
+    expect((await call('analysis_run', { session, set: 2 })).total).toBe(0);
+  }, 60000);
+  it('keeps whole sections in ranks, the sections in front taking the front rank', async () => {
+    const session = await corps();
+    await call('form_place', { session, set: 1, placements: [{ members: 'brass', shape: { type: 'block', center: { x: 50, y: 20 }, columns: 14, interval: '2 steps' }, assign: 'section-layers', sectionOrder: ['Mellophones', 'Sopranos', 'Euphoniums', 'Baritones', 'Trombones', 'Tubas'] }] });
+    await call('set_add', { session, counts: 24 });
+    const r = await call('form_place', { session, set: 2, placements: [{ members: 'brass', shape: { type: 'arc', from: { x: 20, y: 34 }, to: { x: 80, y: 34 }, bulge: 6, ranks: 2, rankInterval: '2 steps' }, assign: 'voiced' }] });
+    expect(r.placements[0].voicing).toMatch(/rank 1 [^;]*Mellophones[^;]*; rank 2/);
+    expect(r.placements[0].voicing).toMatch(/rank 1 [^;]*Sopranos[^;]*; rank 2/);
+    const p = sessionProject(session), rankOf = (id: string) => p.sets[1].liveFormations!.find(f => f.members.some(m => m.performerId === id))!.name;
+    for (const sec of p.sections.filter(s2 => ['Sopranos', 'Mellophones', 'Tubas', 'Euphoniums', 'Baritones', 'Trombones'].includes(s2.name))) expect(new Set(p.performers.filter(x => x.sectionId === sec.id).map(x => rankOf(x.id))).size).toBe(1);
+    expect(await fails('form_place', { session, set: 2, placements: [{ members: 'Tubas', shape: { type: 'line', from: { x: 20, y: 30 }, to: { x: 40, y: 30 }, ranks: 2 }, assign: 'voiced' }] })).toMatchObject({ message: expect.stringMatching(/2 ranks need at least 2 sections/) });
+  }, 60000);
+  it('sequences two placements whose paths cross instead of saying no local fix helps', async () => {
+    const session = await corps();
+    await call('form_place', { session, set: 1, placements: [
+      { members: 'Cymbals', shape: { type: 'line', from: { x: 43, y: 20 }, to: { x: 47, y: 20 } }, name: 'Cymbals' },
+      { members: 'Tenors', shape: { type: 'line', from: { x: 50, y: 27 }, to: { x: 50, y: 22.5 } }, name: 'Tenors' },
+      { members: ['Snares', 'Bass drums'], shape: { type: 'line', from: { x: 60, y: 30 }, to: { x: 75, y: 30 } } },
+      { members: 'brass', shape: { type: 'block', center: { x: 50, y: 6 }, columns: 21, interval: '2 steps' } },
+      { members: 'Guard', shape: { type: 'line', from: { x: 10, y: 48 }, to: { x: 90, y: 48 } } }] });
+    await call('set_add', { session, counts: 32 });
+    await call('form_place', { session, set: 2, placements: [
+      { members: 'Cymbals', shape: { type: 'line', from: { x: 53, y: 20 }, to: { x: 57, y: 20 } }, name: 'Cymbals' },
+      { members: 'Tenors', shape: { type: 'line', from: { x: 50, y: 17.5 }, to: { x: 50, y: 13 } }, name: 'Tenors' }] });
+    const r = await call('repair_suggest', { session, set: 2 });
+    const best = r.suggestions[0];
+    expect(best.strategy).toBe('sequence');
+    expect(best.description).toMatch(/Tenors hold \d+|Cymbals hold \d+/);
+    expect(best.dangerAfter).toBe(0);
+    expect(best.findingsAfter).toBe(0);
+    await call('repair_apply', { session, suggestion: best.id });
+    expect((await call('analysis_run', { session, set: 2 })).total).toBe(0);
+  }, 60000);
+});

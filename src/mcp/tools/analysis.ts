@@ -6,7 +6,7 @@ import { effectiveMove } from '../../groupMotion';
 import { sampleMovement } from '../../movementPaths';
 import { setStartCount, validateProject } from '../../domain';
 import { minTravelAssignment } from '../../authoring/assignment';
-import { detourPath, earlyPath, latePath } from '../../authoring/paths';
+import { detourPath, earlyPath, latePath, windowPath } from '../../authoring/paths';
 import { dist } from '../../authoring/geometry';
 import { S } from '../schema';
 import { ToolError, type Tool } from '../server';
@@ -17,6 +17,9 @@ import { diffMarkdown, diffProjects } from '../patch';
 import { detachMoved, type FindingRecord, type Session } from '../session';
 import { judged, inferredIn } from '../strides';
 import { moveLintWarnings } from './lint';
+import { remapLive, revoiceGroup } from './forms';
+import { applySequence, moversOf, planSequence, sequenceDelays, sequenceGroups, sequenceText, timingOnly, weight } from '../transit';
+import { stepLimitFor } from '../strides';
 import type { Point, Project, TransitionIssue } from '../../types';
 
 const session = S.str('Session ID.');
@@ -116,7 +119,7 @@ function pathNeighbourhood(project: Project, moveIndex: number, ids: string[], r
 const score = (issues: TransitionIssue[]) => issues.reduce((n, i) => n + (i.severity === 'danger' ? 3 : 1), 0);
 
 /** Fixes beyond local tweaks: where the findings come from and what to restage. */
-function structuralHints(project: Project, mi: number, issues: TransitionIssue[], best?: { findingsAfter: number; dangerAfter: number }): string[] {
+function structuralHints(project: Project, mi: number, issues: TransitionIssue[], best?: { findingsAfter: number; dangerAfter: number }, offered: string[] = []): string[] {
   const hints: string[] = [], dest = project.sets[mi + 1], label = new Map(project.performers.map(p => [p.id, p]));
   const formOf = (id: string) => dest.liveFormations?.find(f => f.members.some(m => m.performerId === id))?.name ?? project.sections.find(x => x.id === label.get(id)?.sectionId)?.name ?? 'dots';
   const pairs = issues.filter(i => i.performerIds.length === 2 && i.type === 'collision');
@@ -128,9 +131,10 @@ function structuralHints(project: Project, mi: number, issues: TransitionIssue[]
     if (a === b) within.set(a, (within.get(a) ?? 0) + 1); else { const key = [a, b].sort().join(' × '); across.set(key, (across.get(key) ?? 0) + 1); }
   }
   const inside = [...within].sort((x, y) => y[1] - x[1]).slice(0, 3);
-  if (inside.length) hints.push(`${inside.map(([k, n]) => `${k} (${n})`).join(', ')}: members of one placement cross each other on the way in. Unless it already uses it, place it again with assign: "keep-order" (ranks keep their depth order and nobody crosses inside a rank); otherwise re-assign the section (repair_suggest strategies: ["section-reassign"]), stagger the sections (move_schedule late on one of them), or add a set halfway.`);
+  const tried = offered.some(x => x === 'revoice' || x === 'sequence') ? 'The suggestions above re-voice or sequence it; if none clears it' : 'Re-voicing it on its own dots and sequencing its sections did not clear it here';
+  if (inside.length) hints.push(`${inside.map(([k, n]) => `${k} (${n})`).join(', ')}: members of one placement cross each other on the way in. ${tried}: place it again with assign: "voiced" (sections together in the order and direction that pass fewest people) and sequence: true (sections leave in turn), or add a set halfway (set_add after, arriveAt).`);
   const top = [...across].sort((x, y) => y[1] - x[1]).slice(0, 3);
-  if (top.length && top.reduce((n, [, k]) => n + k, 0) * 2 >= pairs.length) hints.push(`${top.map(([k, n]) => `${k} (${n})`).join(', ')}: these groups' paths cross. Each placement assigns its own members, so swap which members take each form, make them one placement (a union shape assigned jointly), bring one group in from the other side, or start one group late or early with move_schedule so they pass at different times.`);
+  if (top.length && top.reduce((n, [, k]) => n + k, 0) * 2 >= pairs.length) hints.push(`${top.map(([k, n]) => `${k} (${n})`).join(', ')}: these groups' paths cross. ${offered.some(x => x === 'revoice' || x === 'sequence' || x === 'regroup') ? 'The suggestions above re-voice one group on its own dots or start a group late or early; if none clears them' : 'Re-voicing each group on its own dots and starting either late or early did not clear them here'}: place both in one form_place call with assign: "voiced" and sequence: true, bring one group in from the other side of its form, or add a set halfway (set_add after, arriveAt).`);
   const strides = issues.filter(i => i.type === 'stride').length;
   if (strides >= 3) hints.push(`${strides} step-size findings: add counts, split the move with a set halfway (set_add arriveAt), or bring the destination closer (form_place fit).`);
   if (best ? best.dangerAfter > 0 : issues.some(i => i.severity === 'danger')) hints.push('Dangers remain after every local fix: restage this move (another assignment such as section-runs, a different destination, or an intermediate set).');
@@ -189,12 +193,12 @@ export const analysisTools: Tool<Context>[] = [
   },
   {
     name: 'repair_suggest', title: 'Suggest repairs',
-    description: 'Proposes concrete, validated fixes for the findings in the move into a set. Strategies: stagger (hold-then-go or arrive-early for one performer of a pair), detour (bow one path ±1–3 yd), swap (exchange two same-section destinations), reassign (joint minimum-travel re-assignment of the cluster around the finding, same destination dots), clear-lane (stagger or bow a nearby third performer), wave (staggered departures for the whole group along its direction of travel, for systemic compression), regroup (a whole crossing form or section leaves late or arrives early, so two groups pass at different times), section-reassign (joint minimum-travel re-assignment of a whole section to its own dots), extend (add counts to the move: changes the show’s timing), combined (greedy sequence of the best fixes). Every suggestion is validated: it must lower the findings and may not add or worsen a step-size or close-pass lint warning in the move. Each suggestion lists the findings before and after and a diff; apply one with repair_apply.',
-    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to repair.' }, strategies: S.arr(S.enum(['stagger', 'detour', 'swap', 'reassign', 'clear-lane', 'wave', 'regroup', 'section-reassign', 'extend', 'combined'])), maxSuggestions: S.int('Default 8.') }, ['session', 'set']),
+    description: 'Proposes concrete, validated fixes for the findings in the move into a set. Strategies: stagger (hold-then-go or arrive-early for one performer of a pair), detour (bow one path ±1–3 yd), swap (exchange two same-section destinations), reassign (joint minimum-travel re-assignment of the cluster around the finding, same destination dots), clear-lane (stagger or bow a nearby third performer), wave (staggered departures for the whole group along its direction of travel, for systemic compression), regroup (a whole crossing form or section leaves late or arrives early, so two groups pass at different times), sequence (the sections in the findings leave in turn: "Tenors leave first; Bass drums hold 4", chosen within stride limits), revoice (a crossing placement re-assigned on its own dots with its sections kept together and the order and direction that pass fewest people, as form_place assign voiced), section-reassign (joint minimum-travel re-assignment of a whole section to its own dots), extend (add counts to the move: changes the show’s timing), combined (greedy sequence of the best fixes). Every suggestion is validated: it must lower the findings and may not add or worsen a step-size or close-pass lint warning in the move. Each suggestion lists the findings before and after and a diff; apply one with repair_apply.',
+    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to repair.' }, strategies: S.arr(S.enum(['stagger', 'detour', 'swap', 'reassign', 'clear-lane', 'wave', 'regroup', 'sequence', 'revoice', 'section-reassign', 'extend', 'combined'])), maxSuggestions: S.int('Default 8.') }, ['session', 'set']),
     async run(args, ctx) {
       const s = sessionOf(ctx, args), base = s.project, index = setIndex(base, args.set);
       if (index === 0) throw new ToolError('Set 1 has no incoming move.');
-      const mi = index - 1, strategies = new Set((args.strategies as string[] | undefined) ?? ['stagger', 'detour', 'swap', 'reassign', 'clear-lane', 'regroup', 'section-reassign', 'combined']);
+      const mi = index - 1, strategies = new Set((args.strategies as string[] | undefined) ?? ['stagger', 'detour', 'swap', 'reassign', 'clear-lane', 'regroup', 'sequence', 'revoice', 'section-reassign', 'combined']);
       const before = await analyzeMove(base, index, undefined, undefined, s);
       if (before.error) throw new ToolError(`The move could not be analysed: ${before.error}`);
       if (!before.issues.length) return { summary: `No findings in the move into ${setLabel(base, index)}.`, data: { suggestions: [] } };
@@ -203,6 +207,13 @@ export const analysisTools: Tool<Context>[] = [
       const candidates: Candidate[] = [];
       const counts = base.moves[mi].counts, grouped = new Set(base.moves[mi].groupMotions?.flatMap(g => g.members) ?? []);
       const free = (id: string) => !grouped.has(id) && !base.moves[mi].paths[id] && dist(base.sets[mi].positions[id], base.sets[index].positions[id]) > 1e-6;
+      // Members who already hold then go (late, early, sequence) travel straight in one window: that window can move too.
+      const windowOf = (id: string): [number, number] | undefined => {
+        const path = base.moves[mi].paths[id];
+        if (grouped.has(id) || !timingOnly(path) || dist(base.sets[mi].positions[id], base.sets[index].positions[id]) < 1e-6) return undefined;
+        const travel = path!.segments.filter(seg => seg.kind === 'line');
+        return travel.length === 1 ? [travel[0].startCount, travel[0].endCount] : undefined;
+      };
       let focusNow: Set<string> | undefined;
       const variantFull = (strategy: string, description: string, change: (d: Project) => void) => variant(strategy, description, change, true);
       // Candidates copy only what they change (this move's paths, the destination dots); a full copy for anything else.
@@ -227,6 +238,14 @@ export const analysisTools: Tool<Context>[] = [
         // Score local fixes among the people whose travel passes near the pair's (bows reach 2 yd); the whole move confirms them.
         focusNow = pathNeighbourhood(base, mi, issue.performerIds, 3.5);
         const now = separation(a, b), helps = (id: string, path: Project['moves'][number]['paths'][string]) => (id === a ? separation(a, b, path) : separation(a, b, undefined, path)) > now + .1;
+        for (const id of [a, b].filter(id => !free(id) && windowOf(id))) {
+          // Re-time a member who already holds then goes: hold longer, or arrive sooner.
+          const [w0, w1] = windowOf(id)!;
+          if (strategies.has('stagger')) for (const d of [1, 2, 4, 6]) {
+            if (w0 + d < w1 - 1) { const late = windowPath(w0 + d, w1, counts); if (helps(id, late)) variant('stagger', `${label(id)} holds ${d} count(s) longer (leaves at count ${w0 + d})`, p => { p.moves[mi].paths[id] = late; }); }
+            if (w1 - d > w0 + 1) { const early = windowPath(w0, w1 - d, counts); if (helps(id, early)) variant('stagger', `${label(id)} arrives ${d} count(s) sooner (by count ${w1 - d})`, p => { p.moves[mi].paths[id] = early; }); }
+          }
+        }
         for (const id of [a, b].filter(free)) {
           if (strategies.has('stagger')) for (const d of [1, 2, 4, 6].filter(d => d < counts)) {
             const late = latePath(d, counts), early = earlyPath(d, counts);
@@ -273,13 +292,45 @@ export const analysisTools: Tool<Context>[] = [
       // Whole-group fixes are scored first on the findings' neighbourhood plus the group, then confirmed on the whole move.
       const around = new Set(before.issues.flatMap(i => [...neighbourhood(base, mi, i.performerIds, 4)]));
       const collisions = before.issues.filter(i => i.type === 'collision').length;
+      const delays = sequenceDelays(base, index, 6);
+      const jb = judged(s, mi, base), limitOf = (p: Project['performers'][number], a: Point, b: Point) => stepLimitFor(s, base, mi, p, a, b) ?? resolveAnalysisRules(jb, mi, p).maximumStride;
+      // A group that holds d counts travels the same way in fewer counts: only holds that keep every step within its limit.
+      const fitsIn = (ids: string[], time: number) => ids.every(id => { const p = base.performers.find(x => x.id === id)!, a = base.sets[mi].positions[id], b = base.sets[index].positions[id]; return dist(a, b) / time <= limitOf(p, a, b) * 1.02; });
       if (strategies.has('regroup') && collisions >= 2) for (const [name] of [...involved].sort((a, b) => b[1] - a[1]).slice(0, 2)) {
         const ids = groupIds(name); if (ids.length < 2) continue;
         focusNow = new Set([...around, ...ids]);
-        for (const d of [2, Math.max(3, Math.round(counts / 4))].filter((d, k, a) => d > 0 && d < counts && a.indexOf(d) === k)) {
+        for (const d of [2, Math.max(3, Math.round(counts / 4))].filter((d, k, a) => d > 0 && d < counts && a.indexOf(d) === k && fitsIn(ids, counts - d))) {
           variant('regroup', `${name} (${ids.length}) leave ${d} count(s) late`, p => { for (const id of ids) p.moves[mi].paths[id] = latePath(d, counts); });
           variant('regroup', `${name} (${ids.length}) arrive ${d} count(s) early`, p => { for (const id of ids) p.moves[mi].paths[id] = earlyPath(d, counts); });
         }
+      }
+      // Sections leave in turn: the sections in the findings (and in the close passes), timed within their stride limits.
+      if (strategies.has('sequence')) {
+        const secs = new Set([...before.issues, ...passPairs].flatMap(i => i.performerIds).map(id => base.performers.find(p => p.id === id)?.sectionId).filter(Boolean));
+        const groups = sequenceGroups(jb, index, base.performers.filter(p => secs.has(p.sectionId) && free(p.id)).map(p => p.id), limitOf);
+        if (groups.length) {
+          const ids = new Set(groups.flatMap(g => g.members.map(m => m.id))), others = moversOf(jb, index, ids);
+          focusNow = new Set([...around, ...ids]);
+          // The whole plan, and each section alone (the others as they travel now), so a lighter fix is on offer too.
+          const plans = [{ plan: planSequence(counts, groups, others, delays), names: groups.map(g => g.name) }];
+          if (groups.length > 1) for (const g of groups) plans.push({ plan: planSequence(counts, [g], moversOf(jb, index, new Set(g.members.map(m => m.id))), delays), names: [g.name] });
+          const offered = new Set<string>();
+          for (const { plan, names } of plans) {
+            if (!plan.steps.length || weight(plan.after) >= weight(plan.before)) continue;
+            const text = sequenceText(plan.steps, names); if (offered.has(text)) continue; offered.add(text);
+            variant('sequence', `Sequence: ${text}`, p => applySequence(p, index, groups, plan.steps));
+          }
+        }
+      }
+      // A crossing placement re-voiced on its own dots against everyone else's paths.
+      if (strategies.has('revoice')) for (const [name] of [...involved].sort((a, b) => b[1] - a[1]).slice(0, 3)) {
+        const r = revoiceGroup(s, base, index, name); if (!r) continue;
+        focusNow = new Set([...around, ...Object.keys(r.updates)]);
+        variantFull('revoice', `Re-voice ${name} on its own dots: ${r.text}`, p => {
+          const prior = { ...p.sets[index].positions };
+          for (const [id, q] of Object.entries(r.updates)) { p.sets[index].positions[id] = q; delete p.moves[mi].paths[id]; }
+          p.sets[index] = remapLive(p.sets[index], prior, id => p.performers.find(x => x.id === id)?.sectionId);
+        });
       }
       const perSection = new Map<string, number>();
       for (const i of before.issues) for (const id of i.performerIds) { const sec = base.performers.find(p => p.id === id)!.sectionId; perSection.set(sec, (perSection.get(sec) ?? 0) + 1); }
@@ -322,7 +373,7 @@ export const analysisTools: Tool<Context>[] = [
       scored.sort((x, y) => x.local - y.local);
       tick.local = performance.now() - t0 - tick.generate;
       const dangers = (issues: TransitionIssue[]) => issues.filter(i => i.severity === 'danger').length;
-      const out: { id: string; strategy: string; description: string; findingsBefore: number; findingsAfter: number; dangerBefore: number; dangerAfter: number; closePassesBefore: number; closePassesAfter: number; remaining: unknown[]; diff: string }[] = [];
+      const out: { id: string; strategy: string; description: string; findingsBefore: number; findingsAfter: number; dangerBefore: number; dangerAfter: number; strideAfter: number; closePassesBefore: number; closePassesAfter: number; remaining: unknown[]; diff: string }[] = [];
       s.suggestions.clear();
       // A repair is offered only if it lowers the findings and makes no lint rule worse, rule by rule (a fixed close pass
       // never pays for a new step-size warning): step-size warnings and the performers in them, and close-pass pairs.
@@ -355,10 +406,12 @@ export const analysisTools: Tool<Context>[] = [
         const id = `R${index}.${out.length + 1}`;
         const d = diffProjects(base, c.project);
         s.suggestions.set(id, { id, label: c.description, project: c.project, moveIndex: mi, summary: {} });
-        out.push({ id, strategy: c.strategy, description: c.description, findingsBefore: before.issues.length, findingsAfter: full.issues.length, dangerBefore: dangers(before.issues), dangerAfter: dangers(full.issues), closePassesBefore: lintBefore.passes, closePassesAfter: lintAfter.passes, remaining: full.issues.slice(0, 5).map((i, k) => findingRecord(judged(s, mi, c.project), mi, i, k + 1).data), diff: diffMarkdown(d) });
+        out.push({ id, strategy: c.strategy, description: c.description, findingsBefore: before.issues.length, findingsAfter: full.issues.length, dangerBefore: dangers(before.issues), dangerAfter: dangers(full.issues), strideAfter: full.issues.filter(i => i.type === 'stride').length, closePassesBefore: lintBefore.passes, closePassesAfter: lintAfter.passes, remaining: full.issues.slice(0, 5).map((i, k) => findingRecord(judged(s, mi, c.project), mi, i, k + 1).data), diff: diffMarkdown(d) });
       };
       const seen = new Set<string>();
-      for (const c of scored) { if (out.length >= Number(args.maxSuggestions ?? 8) - (strategies.has('combined') ? 1 : 0)) break; if (seen.has(c.description)) continue; seen.add(c.description); await offer(c); }
+      // At least eight are confirmed so the ranking below (dangers, then step sizes, then close passes) sees the real best.
+      const confirm = Math.max(8, Number(args.maxSuggestions ?? 8));
+      for (const c of scored) { if (out.length >= confirm - (strategies.has('combined') ? 1 : 0)) break; if (seen.has(c.description)) continue; seen.add(c.description); await offer(c); }
       tick.offers = performance.now() - t0 - tick.generate - tick.local;
       if (strategies.has('combined') && scored.length) {
         // Greedy: keep applying the best local fix while the whole move improves.
@@ -371,7 +424,13 @@ export const analysisTools: Tool<Context>[] = [
             if (steps.includes(c.description)) continue;
             const d = light(current); const mv = d.moves[mi], src = c.project.moves[mi];
             for (const id of Object.keys(src.paths)) if (JSON.stringify(src.paths[id]) !== JSON.stringify(base.moves[mi].paths[id])) mv.paths[id] = structuredClone(src.paths[id]);
-            if (c.strategy === 'swap' || c.strategy === 'reassign') { const prior = { ...d.sets[index].positions }; d.sets[index].positions = { ...d.sets[index].positions, ...Object.fromEntries(Object.entries(c.project.sets[index].positions).filter(([id, q]) => dist(q, base.sets[index].positions[id]) > 1e-9)) }; d.sets[index] = detachMoved(d.sets[index], prior); }
+            if (c.strategy === 'swap' || c.strategy === 'reassign' || c.strategy === 'section-reassign' || c.strategy === 'revoice') {
+              const prior = { ...d.sets[index].positions }, moved = Object.entries(c.project.sets[index].positions).filter(([id, q]) => dist(q, base.sets[index].positions[id]) > 1e-9);
+              // Dots that change hands clear their incoming paths (they were drawn for the old dots).
+              d.sets[index].positions = { ...d.sets[index].positions, ...Object.fromEntries(moved) };
+              for (const [id] of moved) if (!c.project.moves[mi].paths[id]) delete mv.paths[id];
+              d.sets[index] = detachMoved(d.sets[index], prior);
+            }
             const checked = d;
             const value = fastScore(checked, [...focus], focus);
             if (value < (best?.score ?? fastCurrent)) best = { project: checked, description: c.description, score: value };
@@ -384,11 +443,14 @@ export const analysisTools: Tool<Context>[] = [
       }
       tick.combined = performance.now() - t0 - tick.generate - tick.local - tick.offers;
       if (process.env.SQUIDWARE_DEBUG_REPAIR) process.stderr.write(`repair ${index + 1}: ${candidates.length} candidates, ${scored.length} improve locally; ms ${JSON.stringify(Object.fromEntries(Object.entries(tick).map(([k, v]) => [k, Math.round(v)])))}\n`);
-      out.sort((a, b) => a.dangerAfter - b.dangerAfter || a.closePassesAfter - b.closePassesAfter || a.findingsAfter - b.findingsAfter);
+      // The ship gate counts dangers, step-size findings and close passes, in that order of harm.
+      out.sort((a, b) => a.dangerAfter - b.dangerAfter || a.strideAfter - b.strideAfter || a.closePassesAfter - b.closePassesAfter || a.findingsAfter - b.findingsAfter);
+      out.splice(Number(args.maxSuggestions ?? 8));
       const stored = out.map(x => s.suggestions.get(x.id)!);
       s.suggestions.clear();
       out.forEach((x, k) => { x.id = `R${index}.${k + 1}`; s.suggestions.set(x.id, { ...stored[k], id: x.id }); });
-      const structural = structuralHints(base, mi, before.issues, out[0]);
+      // When the best suggestion clears the move, the structural options are noise.
+      const structural = out[0]?.findingsAfter === 0 ? [] : structuralHints(base, mi, before.issues, out[0], out.map(x => x.strategy));
       const tally = (n: number, d: number) => `${n} finding(s)${d ? `, ${d} danger` : ''}`;
       const head = out[0] ? (out[0].findingsAfter < out[0].findingsBefore || out[0].dangerAfter < out[0].dangerBefore ? `best: ${out[0].description} (${tally(out[0].findingsBefore, out[0].dangerBefore)} → ${tally(out[0].findingsAfter, out[0].dangerAfter)})` : `no local fix lowers the count; least bad: ${out[0].description}`) : 'no local fix helps';
       return { summary: `${out.length} validated suggestion(s) for ${tally(before.issues.length, dangers(before.issues))} in the move into ${setLabel(base, index)}; ${head}.${structural.length ? ` Structural options: ${structural.join(' ')}` : ''}`, data: { set: setFacts(base, index), ...(structural.length ? { structural } : {}), findings: before.issues.map((i, k) => findingRecord(judged(s, mi, base), mi, i, k + 1).data), suggestions: out } };

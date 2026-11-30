@@ -16,7 +16,10 @@ import { angle, describe, length, point, setIndex, setLabel, type PointInput } f
 import { moveReport } from './forms';
 import { pulseAt, strideText } from '../metrics';
 import { setStartCount } from '../../domain';
-import type { GroupMotion, LiveFormation, PathSegment, PerformerPath, Point, Project, SharedRoute } from '../../types';
+import { resolveAnalysisRules } from '../../analysis/rules';
+import { judged, stepLimitFor } from '../strides';
+import { applySequence, moversOf, planInvolved, tally, scheduleOvers, scheduleTally, sequenceDelays, sequenceGroups, sequenceText, type SeqStep } from '../transit';
+import type { GroupMotion, LiveFormation, PathSegment, Performer, PerformerPath, Point, Project, SharedRoute } from '../../types';
 
 const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / Math.max(1, v.length);
 /** q moved `delta` yards straight away from the pivot (toward it when negative). */
@@ -90,6 +93,32 @@ function routeFromSpec(project: Project, spec: Record<string, unknown>, label: s
 function findRoute(project: Project, ref: unknown): SharedRoute | undefined {
   if (typeof ref !== 'string') return undefined;
   return project.sharedRoutes?.find(r => r.id === ref || r.name.toLowerCase() === ref.toLowerCase());
+}
+
+
+/** move_schedule sequence: sections leave in turn, as given or as chosen to clear close passes. */
+function sequenceMove(s: Parameters<typeof members>[0], index: number, people: Performer[], args: Record<string, unknown>) {
+  const p = s.project, mi = index - 1, C = p.moves[mi].counts, jp = judged(s, mi, p), label = new Map(p.performers.map(x => [x.id, x.label]));
+  // Timing already written on these members (holds and straight travel) is replaced; curved paths are left alone.
+  const groups = sequenceGroups(jp, index, people.map(x => x.id), (q, a, b) => stepLimitFor(s, p, mi, q, a, b) ?? resolveAnalysisRules(jp, mi, q).maximumStride, undefined, true);
+  if (!groups.length) throw new ToolError(`sequence changes nobody: none of ${labels(people, 8)} travels straight in the move into ${setLabel(p, index)} (it times straight travel; members with paths or group movement keep theirs: clear them first).`);
+  const others = moversOf(jp, index, new Set(groups.flatMap(g => g.members.map(m => m.id))));
+  let steps: SeqStep[];
+  if (args.sections) {
+    const names = (args.sections as string[]).map(name => { const sec = p.sections.find(x => x.name.toLowerCase() === String(name).toLowerCase()); if (!sec) throw new ToolError(`sections: unknown section ${name}. Sections here: ${groups.map(g => g.name).join(', ')}.`); return sec.name; });
+    const gap = Number(args.counts ?? 2);
+    if (!(gap > 0)) throw new ToolError('sequence needs counts > 0 between sections.');
+    steps = names.slice(1).map((name, k) => ({ group: name, mode: 'late' as const, counts: gap * (k + 1) })).filter(st => groups.some(g => g.name === st.group));
+    const late = steps.find(st => st.counts >= C); if (late) throw new ToolError(`${late.group} would leave at count ${late.counts} of a ${C}-count move; use fewer counts between sections.`);
+    const over = scheduleOvers(C, groups, steps);
+    if (over.length) throw new ToolError(`That sequence makes ${over.length} performer(s) step over their limit (${over.slice(0, 8).map(id => label.get(id)).join(', ')}): hold fewer counts, or leave sections out of the sequence.`);
+  } else steps = planInvolved(C, groups, others, sequenceDelays(p, index))?.plan.steps ?? [];
+  // Before: the members as they travel now (their current timing); after: as sequenced.
+  const before = tally(moversOf(jp, index, new Set(others.map(o => o.id))), others), after = scheduleTally(C, groups, steps, others);
+  if (!steps.length) return { summary: `No sequence of ${groups.map(g => g.name).join(', ')} clears close passes in the move into ${setLabel(p, index)} (${before.danger + before.close} now); nothing changed.`, data: { closePassesBefore: before.danger + before.close } };
+  const { project } = edit(s, `Sequence ${groups.map(g => g.name).join(', ')} into ${setLabel(p, index)}`, draft => { for (const g of groups) for (const m of g.members) delete draft.moves[mi].paths[m.id]; applySequence(draft, index, groups, steps); });
+  return { summary: `Sequenced the move into ${setLabel(project, index)}: ${sequenceText(steps, groups.map(g => g.name))} (close passes ${before.danger + before.close} → ${after.danger + after.close}${after.danger ? `, ${after.danger} danger` : ''}).`,
+    data: { steps, closePassesBefore: before.danger + before.close, closePassesAfter: after.danger + after.close, incomingMove: moveReport(project, index, new Set(groups.flatMap(g => g.members.map(m => m.id))), s) } };
 }
 
 export const motionTools: Tool<Context>[] = [
@@ -180,14 +209,15 @@ export const motionTools: Tool<Context>[] = [
   },
   {
     name: 'move_schedule', title: 'Time a move',
-    description: 'Shapes when performers travel inside a move: late (hold, then go), early (arrive early, then hold), window (travel only between start and end counts), ripple (staggered departures in member order, all arrive together), cascade (staggered arrivals), canon (same travel time, staggered start and end), stabs (travel in bursts on hit counts), hold (stay on the previous dot), clear (straight travel again). Curved paths keep their shape inside the travel window. Counts are local to the move. Members in group movement (group_motion) are timed by the group’s cues, not here; a schedule that would change nobody is an error.',
-    inputSchema: S.obj({ session, set: setRef, members: memberSel, pattern: S.enum(['late', 'early', 'window', 'ripple', 'cascade', 'canon', 'stabs', 'hold', 'clear']), counts: S.num('late/early: counts to hold; ripple/cascade/canon: counts between successive members.'), spread: S.num('ripple/cascade/canon: total stagger in counts across the group (instead of counts).'), start: S.num('window start count.'), end: S.num('window end count.'), travel: S.num('canon: counts each member travels.'), hits: S.arr(S.num(), 'stabs: local counts where bursts start.'), burst: S.num('stabs: counts per burst (default 1).'), order: S.enum(['given', 'by-label', 'side1-to-side2', 'side2-to-side1', 'front-to-back', 'back-to-front', 'from-center', 'to-center', 'longest-first', 'shortest-first'], 'Ripple order (default given).') }, ['session', 'set', 'members', 'pattern']),
+    description: 'Shapes when performers travel inside a move: sequence (sections leave in turn: "tenors first, basses hold 4"; given sections and counts, or chosen to clear close passes), late (hold, then go), early (arrive early, then hold), window (travel only between start and end counts), ripple (staggered departures in member order, all arrive together), cascade (staggered arrivals), canon (same travel time, staggered start and end), stabs (travel in bursts on hit counts), hold (stay on the previous dot), clear (straight travel again). Curved paths keep their shape inside the travel window. Counts are local to the move. Members in group movement (group_motion) are timed by the group’s cues, not here; a schedule that would change nobody is an error.',
+    inputSchema: S.obj({ session, set: setRef, members: memberSel, pattern: S.enum(['late', 'early', 'window', 'ripple', 'cascade', 'canon', 'stabs', 'hold', 'clear', 'sequence']), counts: S.num('late/early: counts to hold; ripple/cascade/canon: counts between successive members; sequence with sections: counts between one section leaving and the next.'), sections: S.arr(S.str(), 'sequence: sections in the order they leave ("Tenors", "Bass drums": tenors first, basses `counts` later); leave it out and the tool picks the order and the holds that clear the most close passes, within stride limits.'), spread: S.num('ripple/cascade/canon: total stagger in counts across the group (instead of counts).'), start: S.num('window start count.'), end: S.num('window end count.'), travel: S.num('canon: counts each member travels.'), hits: S.arr(S.num(), 'stabs: local counts where bursts start.'), burst: S.num('stabs: counts per burst (default 1).'), order: S.enum(['given', 'by-label', 'side1-to-side2', 'side2-to-side1', 'front-to-back', 'back-to-front', 'from-center', 'to-center', 'longest-first', 'shortest-first'], 'Ripple order (default given).') }, ['session', 'set', 'members', 'pattern']),
     run(args, ctx) {
       const s = sessionOf(ctx, args), p = s.project, index = setIndex(p, args.set);
       if (index === 0) throw new ToolError('Set 1 has no incoming move.');
       const move = p.moves[index - 1], C = move.counts, pattern = String(args.pattern);
       let people = members(s, args.members, 'members', p.sets[index - 1].positions);
       const from = p.sets[index - 1].positions, to = p.sets[index].positions;
+      if (pattern === 'sequence') return sequenceMove(s, index, people, args);
       const grouped = people.filter(x => move.groupMotions?.some(g => g.members.includes(x.id)));
       if (grouped.length && pattern !== 'hold') throw new ToolError(`${labels(grouped, 8)} use group movement in this move; edit the group (group_motion cues) instead of individual timing.`);
       const order = String(args.order ?? 'given'), c = centroid(people.map(x => from[x.id]));
