@@ -105,7 +105,8 @@ export const renderTools: Tool<Context>[] = [
         const positions = count === undefined ? p.sets[index].positions : sampleProject(p, count).positions, t = count === undefined ? setTitle(p, index) : { title: `Count ${Math.round(count * 100) / 100}`, subtitle: '' };
         const at = count ?? setStartCount(p, index), facings = count === undefined ? p.sets[index].facings : sampleProject(p, count).facings;
         const zoom = args.zoom === undefined ? 1 : Number(args.zoom), focus = zoom > 1 ? focusPoint(s, positions, args.focus) : undefined;
-        canvas = drawBoxView(p, { width: Number(args.width ?? 1200), title: t.title, subtitle: t.subtitle, positions, highlight, poses: posesAt(p, at, facings), zoom, focus });
+        const props = count === undefined ? (p.stagingObjects ?? []).flatMap(obj => { const pose = p.sets[index].staging?.[obj.id]; return pose ? [{ ...obj, ...pose }] : []; }) : sampleProject(p, count).staging;
+        canvas = drawBoxView(p, { width: Number(args.width ?? 1200), title: t.title, subtitle: t.subtitle, positions, highlight, poses: posesAt(p, at, facings), zoom, focus, props });
       } else if (args.count !== undefined) {
         const count = Math.max(0, Math.min(totalCounts(p), Number(args.count))), sample = sampleProject(p, count), m = measureOf(p, count);
         canvas = drawChart(p, { width: Number(args.width ?? 1200), title: `Count ${Math.round(count * 100) / 100}${m ? ` · m${m.measure} beat ${m.beat}` : ''}`, subtitle: sample.setIndex ? `Move into Set ${sample.setIndex + 1}, count ${Math.round(sample.localCount * 100) / 100} of ${p.moves[sample.setIndex - 1].counts}` : 'Opening set', positions: sample.positions, labels: args.labels as never, highlight, grid: !!args.grid, facings: sample.facings });
@@ -144,7 +145,8 @@ export const renderTools: Tool<Context>[] = [
       const n = Number(args.frames ?? (strip ? Math.min(12, Math.max(4, Math.round(move.counts / 2) + 1)) : Math.min(240, move.counts * 4 + 1)));
       const width = Number(args.width ?? (strip ? 520 : 900));
       const highlight = args.highlight === undefined ? undefined : members(s, args.highlight).map(x => x.id);
-      const counts = Array.from({ length: n }, (_, k) => move.counts * k / (n - 1));
+      // Strips land on whole counts (beats a reader can count); animations keep their even spacing.
+      const counts = Array.from({ length: n }, (_, k) => { const t = move.counts * k / (n - 1); return strip && k > 0 && k < n - 1 ? Math.round(t) : t; });
       const boxZoom = args.zoom === undefined ? 1 : Number(args.zoom), boxFocus = boxZoom > 1 ? focusPoint(s, p.sets[index].positions, args.focus) : undefined;
       const history: Record<string, Point[]> = {};
       const frames = counts.map((local, k) => {
@@ -152,8 +154,8 @@ export const renderTools: Tool<Context>[] = [
         const trails = args.trails ? Object.fromEntries(Object.entries(history).map(([id, pts]) => [id, pts.slice(-6)])) : undefined;
         for (const [id, q] of Object.entries(sample.positions)) (history[id] ??= []).push(q);
         const heading = `Set ${index + 1} · ct ${Math.round(local * 100) / 100}/${move.counts}${m ? ` · m${m.measure}.${m.beat}` : ''}`;
-        if (args.view === 'box') return drawBoxView(p, { width, title: heading, subtitle: k === 0 ? 'start' : k === n - 1 ? 'arrival' : '', positions: sample.positions, highlight, legend: !strip, poses: posesAt(p, start + local, sample.facings), zoom: boxZoom, focus: boxFocus });
-        return drawChart(p, { width, compact: strip, title: heading, subtitle: k === 0 ? 'start' : k === n - 1 ? 'arrival' : '', positions: sample.positions, labels: strip ? 'none' : 'auto', highlight, trails, legend: !strip, facings: sample.facings });
+        if (args.view === 'box') return drawBoxView(p, { width, title: heading, subtitle: k === 0 ? 'start' : k === n - 1 ? 'arrival' : ' ', positions: sample.positions, highlight, legend: !strip, poses: posesAt(p, start + local, sample.facings), zoom: boxZoom, focus: boxFocus, props: sample.staging });
+        return drawChart(p, { width, compact: strip, title: heading, subtitle: k === 0 ? 'start' : k === n - 1 ? 'arrival' : ' ', positions: sample.positions, labels: strip ? 'none' : 'auto', highlight, trails, legend: !strip, facings: sample.facings });
       });
       let bytes: Uint8Array, mime = 'image/png';
       if (strip) bytes = encodePng(contactSheet(frames, Math.min(4, frames.length), 6, [226, 229, 226], `${p.title} · move into Set ${index + 1} (${move.counts} counts)`));

@@ -3,6 +3,7 @@ import { coordinateReferences } from '../../coordinates';
 import { isCustomSurface } from '../../surfaces';
 import { Canvas, hex, mixRGB, type RGB } from './raster';
 import type { Point, Project } from '../../types';
+import type { StagingSample } from '../../staging';
 import type { Pose } from '../visualScore';
 
 const GRASS: RGB = [36, 92, 52], GRASS2: RGB = [40, 100, 57], LINE: RGB = [236, 242, 236], INK: RGB = [20, 24, 28], PAPER: RGB = [248, 249, 247];
@@ -20,7 +21,11 @@ export interface BoxViewOptions {
   zoom?: number; focus?: Point;
   /** Facings, horn angles, body work, equipment and silks per performer (visualScore.posesAt). */
   poses?: Record<string, Pose>;
+  /** Props and front-ensemble instruments where they stand at this moment (hidden ones are skipped). */
+  props?: StagingSample[];
 }
+// Instruments in their own colours; anything else as a neutral prop.
+const PROP_COLOURS: Record<string, RGB> = { marimba: [128, 84, 46], xylophone: [150, 98, 54], vibraphone: [150, 158, 168], timpani: [176, 112, 60], rack: [70, 74, 80], synth: [52, 56, 62] };
 const SILK: RGB = [235, 70, 120], METAL: RGB = [224, 196, 120], POLE: RGB = [235, 235, 230];
 const parseHex = (h?: string): RGB | undefined => h && /^#[0-9a-f]{6}$/i.test(h) ? hex(h) : undefined;
 
@@ -68,7 +73,21 @@ export function drawBoxView(project: Project, o: BoxViewOptions): Canvas {
   const color = new Map(project.sections.map(x => [x.id, hex(x.color)])), sectionOf = new Map(project.performers.map(p => [p.id, p.sectionId]));
   const highlight = new Set(o.highlight ?? []);
   const order = project.performers.filter(p => o.positions[p.id] && o.positions[p.id].y < yLimit).map(p => ({ id: p.id, q: o.positions[p.id], depth: raw(o.positions[p.id].x, o.positions[p.id].y).depth })).sort((a, b) => b.depth - a.depth);
-  for (const { id, q } of order) {
+  // Props are boxes on the field, drawn in depth order with the performers so people stand in front of them or behind.
+  const props = (o.props ?? []).filter(pr => pr.visible && pr.y < yLimit).map(pr => ({ pr, depth: raw(pr.x, pr.y).depth })).sort((a, b) => b.depth - a.depth);
+  let nextProp = 0;
+  const drawProp = (pr: StagingSample) => {
+    const a = (pr.angle ?? 0) * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a), base = pr.model ? PROP_COLOURS[pr.model] ?? [168, 160, 148] as RGB : [168, 160, 148] as RGB;
+    const corner = (sx: number, sy: number): Point => ({ x: pr.x + cos * sx * pr.width / 2 - sin * sy * pr.depth / 2, y: pr.y + sin * sx * pr.width / 2 + cos * sy * pr.depth / 2 });
+    const foot = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)], h = Math.max(.05, pr.height);
+    const faces = foot.map((q, k) => { const n = foot[(k + 1) % 4]; return { pts: [at(q.x, q.y), at(n.x, n.y), at(n.x, n.y, h), at(q.x, q.y, h)], depth: raw((q.x + n.x) / 2, (q.y + n.y) / 2, h / 2).depth }; }).sort((u, v) => v.depth - u.depth);
+    for (const f of faces) { c.triangle(f.pts[0], f.pts[1], f.pts[2], mixRGB(base, INK, .35), 1); c.triangle(f.pts[0], f.pts[2], f.pts[3], mixRGB(base, INK, .35), 1); }
+    const top = foot.map(q => at(q.x, q.y, h));
+    c.triangle(top[0], top[1], top[2], base, 1); c.triangle(top[0], top[2], top[3], base, 1);
+    for (let k = 0; k < 4; k++) c.line(top[k][0], top[k][1], top[(k + 1) % 4][0], top[(k + 1) % 4][1], 1, INK, .5);
+  };
+  for (const { id, q, depth } of order) {
+    while (nextProp < props.length && props[nextProp].depth >= depth) drawProp(props[nextProp++].pr);
     const col = color.get(sectionOf.get(id) ?? '') ?? LINE, k = pxPerYard(q.y), pose = o.poses?.[id];
     const body = pose?.body, amount = body?.amount ?? 0, lift = body?.kind === 'jump' ? .35 * amount : 0;
     // Facing as a field vector (stored facing 0 = front sideline, 90 = Side 2); a turn spins it through the cue.
@@ -112,6 +131,7 @@ export function drawBoxView(project: Project, o: BoxViewOptions): Canvas {
     }
     if (highlight.has(id)) c.ring(head[0], head[1] + (foot[1] - head[1]) / 2, Math.max(4, .9 * k), Math.max(1.2, .14 * k), [255, 236, 64], .95);
   }
+  while (nextProp < props.length) drawProp(props[nextProp++].pr);
   // Clear the title band and the legend band of anything a zoomed field spilled into them.
   if (title) c.fillRect(0, 0, width, title + 4, PAPER);
   if (legendRows) c.fillRect(0, height - legendRows * 16 - 8, width, height, PAPER);

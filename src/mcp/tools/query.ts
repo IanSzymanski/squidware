@@ -32,7 +32,7 @@ function regionTest(project: Project, r: Region): { inside: (q: Point) => boolea
 
 export const queryTools: Tool<Context>[] = [
   {
-    name: 'query_positions', title: 'Positions', description: 'Where performers are at a set or any count: yards and drill coordinates ("Side 1: 2 steps inside the 35-yard line; 4 steps behind front hash").',
+    name: 'query_positions', title: 'Positions', description: 'Where performers are at a set or any count: yards and drill coordinates ("Side 1: 2 steps inside the 35-yard line; 4 steps behind front hash"). Returns data.positions: [{label, x, y, drill}] in yards.',
     inputSchema: S.obj({ session, ...when, members: memberSel }, ['session']), annotations: { readOnlyHint: true },
     run(args, ctx) {
       const s = sessionOf(ctx, args), w = at(s.project, args), people = args.members === undefined ? s.project.performers : members(s, args.members, 'members', w.positions);
