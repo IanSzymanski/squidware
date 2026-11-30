@@ -47,7 +47,7 @@ export const shapeSchema = {
 };
 const placementSchema = S.obj({
   members: memberSel, shape: shapeSchema,
-  assign: S.enum(['min-travel', 'section-runs', 'section-ranks', 'section-layers', 'section-columns', 'keep-order', 'by-label', 'reverse-label'], 'min-travel (default): joint minimum squared travel, no in-group crossings on straight paths. section-ranks: rankSections sets which sections stand in each rank (front first), symmetric about the centre by default (order); on shapes without ranks (blocks, scatters, clusters, unions) the ranks are depth bands, front first. section-runs: each section contiguous along the shape, ordered by where they stand (or sectionOrder). section-layers: sections in bands from front to back (sectionOrder front first). section-columns: sections in bands from Side 1 to Side 2 (on shapes symmetric about the 50, from the sidelines in toward the 50 on both sides). keep-order: member list order along the shape. by-label / reverse-label: natural label order.'),
+  assign: S.enum(['min-travel', 'section-runs', 'section-ranks', 'section-layers', 'section-columns', 'keep-order', 'battery', 'list-order', 'by-label', 'reverse-label'], 'min-travel (default): joint minimum squared travel, no in-group crossings on straight paths. section-ranks: rankSections sets which sections stand in each rank (front first), symmetric about the centre by default (order); on shapes without ranks (blocks, scatters, clusters, unions) the ranks are depth bands, front first. section-runs: each section contiguous along the shape, ordered by where they stand (or sectionOrder). section-layers: sections in bands from front to back (sectionOrder front first). section-columns: sections in bands from Side 1 to Side 2 (on shapes symmetric about the 50, from the sidelines in toward the 50 on both sides). keep-order: ranks filled in the order people stand front to back, then minimum travel inside each rank, and rings entered round from the best point, so nobody in the placement crosses. battery: a drumline voiced the usual way: along a line or arc the basses together on one side in voice order, snares in the middle, tenors and cymbals on the other side; on blocks snares in front, then tenors, basses, cymbals. list-order: member list order along the shape. by-label / reverse-label: natural label order.'),
   sectionOrder: S.arr(S.str(), 'section-runs: sections in order along the shape; section-layers: front to back; section-columns: Side 1 to Side 2.'),
   rankSections: S.arr(S.arr(S.str()), 'section-ranks: the sections of each rank, front rank first, e.g. [["Sopranos","Mellophones"],["Baritones","Euphoniums","Tubas"]]. Rank sizes follow the sections.'),
   order: S.enum(['center-out', 'outside-in', 'runs', 'side1-to-side2'], 'section-ranks (default center-out) and section-runs: center-out puts the first section in the middle and the next ones symmetrically outward (on rings, from the front centre around both ways); outside-in starts at both ends; runs keeps contiguous runs ordered as listed (on shapes symmetric about the 50, the same runs on both halves). section-columns: side1-to-side2 bands straight across even on a symmetric shape.'),
@@ -84,7 +84,7 @@ function voiceOrdered(project: Project, people: Performer[], points: Point[], re
 }
 function assign(project: Project, index: number, people: Performer[], shape: ShapeResult, strategy: string, o: AssignOptions, labelOf: (sel: string) => Performer[]): number[] {
   const raw = assignSlots(project, index, people, shape, strategy, o, labelOf);
-  if (strategy === 'keep-order' || strategy === 'by-label' || strategy === 'reverse-label') return raw;
+  if (strategy === 'keep-order' || strategy === 'list-order' || strategy === 'by-label' || strategy === 'reverse-label') return raw;
   const pinnedPeople = new Set(Object.keys(o.pins ?? {}).flatMap(sel => labelOf(sel).map(p => people.findIndex(x => x.id === p.id)).filter(i => i >= 0)));
   return voiceOrdered(project, people, shape.points, raw, o, pinnedPeople);
 }
@@ -137,8 +137,40 @@ function assignSlots(project: Project, index: number, people: Performer[], shape
     rest.sort((a, b) => key(who.filter(i => people[i].sectionId === a)) - key(who.filter(i => people[i].sectionId === b)));
     return [...listed.filter(sec => present.includes(sec)), ...rest];
   };
-  if (strategy === 'keep-order' || strategy === 'by-label' || strategy === 'reverse-label') {
-    const order = strategy === 'keep-order' ? free : [...free].sort((a, b) => naturalCompare(people[a].label, people[b].label) * (strategy === 'reverse-label' ? -1 : 1));
+  if (strategy === 'keep-order') {
+    // Everyone keeps the order they stand in front to back (ranks are filled by depth) and nobody crosses inside a rank.
+    const at = (i: number) => start[people[i].id], dot = (p: Point, d: Point) => p.x * d.x + p.y * d.y;
+    const bands = ranked ? [...new Set(open.map(k => rankOf.get(k) ?? 0))].sort((a, b) => a - b).map(r => open.filter(k => (rankOf.get(k) ?? 0) === r)) : [open];
+    const mid = (ks: number[]) => centroid(ks.map(k => points[k]));
+    const deep = bands.length > 1 ? { x: mid(bands[bands.length - 1]).x - mid(bands[0]).x, y: mid(bands[bands.length - 1]).y - mid(bands[0]).y } : { x: 0, y: 0 };
+    const byDepth = [...free].sort((a, b) => dot(at(a), deep) - dot(at(b), deep));
+    let taken = 0;
+    for (const band of bands) {
+      const who = byDepth.slice(taken, taken + band.length); taken += band.length;
+      if (closed && !ranked) {
+        // A ring: go round it in the order people stand (round their own loop, or along their line), from the best start.
+        const c = centroid(band.map(k => points[k])), ang = (p: Point) => Math.atan2(p.y - c.y, p.x - c.x), slots = [...band].sort((a, b) => ang(points[a]) - ang(points[b]));
+        const own = centroid(who.map(at)), angles = who.map(i => Math.atan2(at(i).y - own.y, at(i).x - own.x)).sort((a, b) => a - b);
+        const gap = Math.max(...angles.map((a, k) => (k ? a - angles[k - 1] : a + 2 * Math.PI - angles[angles.length - 1])));
+        // People already in a loop keep their loop order; otherwise they enter at the angle they stand at from the ring's centre.
+        const loop = gap < Math.PI / 2, centreOf = loop ? own : c;
+        const people2 = [...who].sort((a, b) => Math.atan2(at(a).y - centreOf.y, at(a).x - centreOf.x) - Math.atan2(at(b).y - centreOf.y, at(b).x - centreOf.x));
+        let best = { cost: Infinity, off: 0, dir: 1 };
+        for (const dir of [1, -1]) for (let off = 0; off < slots.length; off++) {
+          let cost = 0; people2.forEach((i, k) => { cost += dist2(at(i), points[slots[(off + dir * k + slots.length * 2) % slots.length]]); });
+          if (cost < best.cost) best = { cost, off, dir };
+        }
+        people2.forEach((i, k) => { result[i] = slots[(best.off + best.dir * k + slots.length * 2) % slots.length]; });
+      } else {
+        // Inside a rank, joint minimum squared travel: straight paths that never cross.
+        const pick = minTravelAssignment(who.map(at), band.map(k => points[k]));
+        who.forEach((i, k) => { result[i] = band[pick[k]]; });
+      }
+    }
+    return result;
+  }
+  if (strategy === 'list-order' || strategy === 'by-label' || strategy === 'reverse-label') {
+    const order = strategy === 'list-order' ? free : [...free].sort((a, b) => naturalCompare(people[a].label, people[b].label) * (strategy === 'reverse-label' ? -1 : 1));
     order.forEach((i, k) => { result[i] = open[k]; });
     return result;
   }
@@ -240,7 +272,17 @@ export function planPlacements(s: Session, index: number, placements: Record<str
     const people = members(s, pl.members, `placements[${n}].members`, project.sets[Math.max(0, index - 1)].positions);
     for (const p of people) { if (used.has(p.id)) throw new ToolError(`${p.label} is in two placements of the same call.`); used.add(p.id); }
     let spec = pl.shape as ShapeSpec;
-    const strategy = String(pl.assign ?? 'min-travel');
+    let strategy = String(pl.assign ?? 'min-travel');
+    // A drumline voiced the usual way. Along a line or arc: basses together on one side in voice order, snares in the
+    // middle, tenors on the other side, cymbals at that end. On blocks: snares in front, then tenors, basses, cymbals.
+    if (strategy === 'battery') {
+      const deepShape = ['block', 'box', 'cluster', 'scatter'].includes(String((pl.shape as ShapeSpec)?.type)) || Number((pl.shape as ShapeSpec)?.ranks ?? 1) > 1;
+      const rank = (name: string) => deepShape ? (/snare/i.test(name) ? 0 : /tenor|quad|quint/i.test(name) ? 1 : /bass/i.test(name) ? 2 : /cymbal/i.test(name) ? 3 : 4)
+        : (/bass/i.test(name) ? 0 : /snare/i.test(name) ? 1 : /tenor|quad|quint/i.test(name) ? 2 : /cymbal/i.test(name) ? 3 : 4);
+      const order = [...new Set(people.map(p => p.sectionId))].map(id => project.sections.find(x => x.id === id)!.name).sort((a, b) => rank(a) - rank(b));
+      pl = { ...pl, sectionOrder: pl.sectionOrder ?? order };
+      strategy = deepShape ? 'section-layers' : 'section-runs';
+    }
     const options: AssignOptions = { sectionOrder: pl.sectionOrder as string[] | undefined, pins: pl.pins as Record<string, unknown> | undefined, rankSections: pl.rankSections as string[][] | undefined, order: pl.order as string | undefined, voiceOrder: pl.voiceOrder as boolean | string[] | undefined };
     if (strategy === 'section-ranks') {
       const ranks = options.rankSections;

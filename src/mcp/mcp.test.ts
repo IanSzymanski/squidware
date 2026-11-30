@@ -485,6 +485,23 @@ describe('round 3: one stride model, staging lint and the visual score', () => {
     const wide = await fails('feature_stage', { session, set: 2, members: 'Snares', margin: 40 });
     expect(wide.message).toMatch(/off the field/);
   }, 60000);
+  it('keeps the order people stand in and voices a drumline', async () => {
+    const { session } = await call('project_create', { title: 'Order', preset: 'dci-open-class-80' });
+    await call('form_place', { session, set: 1, placements: [{ members: 'brass', shape: { type: 'block', center: { x: 50, y: 25 }, columns: 10, interval: '2 steps' }, assign: 'section-layers' }] });
+    await call('set_add', { session, counts: 16 });
+    await call('form_place', { session, set: 2, placements: [
+      { members: 'brass', shape: { type: 'arc', center: { x: 50, y: 60 }, radius: 35, startAngle: 235, endAngle: 305, ranks: 2, rankInterval: '2 steps' }, assign: 'keep-order' },
+      { members: 'battery', shape: { type: 'arc', center: { x: 50, y: 6 }, radius: 14, startAngle: 60, endAngle: 120 }, assign: 'battery' }] });
+    const p = sessionProject(session), brass = new Set(p.performers.filter(x => /^(Trumpets|Mellophones|Baritones|Tubas)$/.test(p.sections.find(s => s.id === x.sectionId)!.name)).map(x => x.id));
+    const a = await call('analysis_run', { session, set: 2 });
+    expect(a.findings.filter((f: Out) => f.performers.length === 2 && f.performers.every((l: string) => brass.has(p.performers.find(x => x.label === l)!.id)))).toHaveLength(0);
+    // Front rows take the front rank.
+    const y1 = p.sets[0].positions, y2 = p.sets[1].positions, ids = [...brass], frontNow = ids.filter(id => Math.hypot(y2[id].x - 50, y2[id].y - 60) < 35.6);
+    expect(Math.min(...frontNow.map(id => y1[id].y))).toBeGreaterThanOrEqual(Math.max(...ids.filter(id => !frontNow.includes(id)).map(id => y1[id].y)) - 1e-6);
+    const bass = p.performers.filter(x => x.label.startsWith('BD')).map(x => p.sets[1].positions[x.id].x);
+    const sorted = [...bass].sort((u, v) => u - v);
+    expect(sorted[sorted.length - 1] - sorted[0]).toBeLessThan(bass.length * 2.2);
+  }, 60000);
 });
 
 describe('render, patch, diff and audio', () => {
