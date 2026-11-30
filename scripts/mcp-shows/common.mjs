@@ -1,0 +1,89 @@
+// Shared harness for the MCP test shows: every edit goes through the Squidware MCP server over stdio.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { McpClient } from '../mcp-client.mjs';
+
+export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+export async function show(name, build, { profile, features = [], exceptions = [] } = {}) {
+  const out = path.join(process.env.SHOW_OUT ?? path.join(root, 'node_modules/.cache/mcp-shows'), name);
+  fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive: true });
+  const client = new McpClient({ quiet: false, cwd: root });
+  await client.initialize();
+  const log = [], started = Date.now();
+  let calls = 0, cueCalls = 0;
+  const call = async (tool, args, opts = {}) => {
+    calls++;
+    const t = Date.now(), r = await client.call(tool, args, opts);
+    if (tool === 'visual_cue' && !r.isError) cueCalls++;
+    log.push(`- ${tool} (${Date.now() - t} ms): ${r.text.split('\n')[0]}`);
+    if (process.env.VERBOSE) console.log(log.at(-1));
+    const close = r.data?.incomingMove?.closeCalls;
+    if (process.env.VERBOSE === '2' && close?.length) console.log(`    close: ${close.map(c => `${c.pair} ${c.yards}@${c.atCount}`).join(', ')}`);
+    return r;
+  };
+  try {
+    const { session, review: wanted = {} } = await build(call);
+    // With STOP_AT, only render what has been built.
+    const upTo = Number(process.env.STOP_AT ?? Infinity), review = Object.fromEntries(Object.entries(wanted).map(([k, v]) => [k, v.filter(n => n <= upTo)]));
+    const save = await call('project_save', { session, path: path.join(out, `${name}.squid`), overwrite: true });
+    const analysis = await call('analysis_run', { session });
+    const lint = await call('drill_lint', { session, profile, ...(process.env.STOP_AT ? {} : { features, exceptions }) });
+    await call('render_contact_sheet', { session, columns: 4, tileWidth: 440, out: path.join(out, 'contact-sheet.png') });
+    for (const set of review.sets ?? []) await call('render_set', { session, set, width: 1400, out: path.join(out, `set-${String(set).padStart(2, '0')}.png`) });
+    for (const set of review.moves ?? []) await call('render_move', { session, set, format: 'png-strip', out: path.join(out, `move-into-${String(set).padStart(2, '0')}.png`) });
+    for (const set of review.gifs ?? []) await call('render_move', { session, set, format: 'gif', width: 720, out: path.join(out, `move-into-${String(set).padStart(2, '0')}.gif`) });
+    const summary = await call('project_summary', { session, detail: true });
+    // Every visual_cue the script wrote must still be in the score at the end (notes edits used to erase them).
+    // Plié, flags up and second may live only in the 3D choreography, so a cue counts once wherever it is stored.
+    const score = await call('visual_score', { session }), keyOf = r => `${r.set}|${r.cue.replace(/ \(3D\)$/, '').split(' ').slice(0, 2).join(' ')}|${r.performers}`;
+    const written = new Set(score.data.cues.filter(r => !/^\S+ (equipment|silk)\b/.test(r.cue)).map(keyOf)).size;
+    const report = [`# ${summary.data.title}`, '', `${summary.data.ensemble} · ${summary.data.performers} performers · ${summary.data.sets} sets · ${summary.data.counts} counts · ${summary.data.seconds} s`, '',
+      `Analysis: ${analysis.text.split('\n')[0]}`, `Lint (${profile}): ${lint.text.split('\n')[0]}`, `Visual score: ${written} cue(s) for ${cueCalls} visual_cue call(s); ${score.data.cues.length} line(s) on the cue sheet.`, `Tool calls: ${calls} · ${((Date.now() - started) / 1000).toFixed(1)} s`, '',
+      '## Sets', ...summary.data.setList.map(s => `- Set ${s.number} ${s.name !== String(s.number) ? `“${s.name}” ` : ''}· count ${s.arrivalCount}${s.measure ? ` · m${s.measure}` : ''}${s.counts ? ` · ${s.counts} counts @ ${s.tempo}` : ''}${s.notes ? ` — ${s.notes}` : ''}`),
+      '', '## Findings', ...(analysis.data.findings.length ? analysis.data.findings.map(f => `- ${f.id} ${f.type} ${f.severity}: ${f.performers.join('/')} at count ${f.atCount}${f.distanceYards !== undefined ? ` (${f.distanceYards} yd)` : ''}${f.stepSize ? ` (${f.stepSize})` : ''}`) : ['- none']),
+      '', '## Lint', ...(lint.data.warnings.length ? lint.data.warnings.map(w => `- [${w.severity}] ${w.rule} · Set ${w.set}: ${w.rationale}`) : ['- clean']),
+      ...(lint.data.documentedExceptions?.length ? ['', '## Documented exceptions', ...lint.data.documentedExceptions.map(w => `- ${w.rule} · Set ${w.set}: ${w.reason}`)] : []),
+      '', '## Tool log', ...log];
+    // Ship gate: no danger, no step-size findings and no lint warnings beyond the documented exceptions; spacing warnings are reported.
+    const gate = { findings: analysis.data.total ?? analysis.data.findings.length, danger: analysis.data.counts.danger, strides: analysis.data.counts.stride, lintWarnings: lint.data.warnings.filter(w => w.severity === 'warning').length, cuesLost: Math.max(0, cueCalls - written) };
+    const passed = gate.danger === 0 && gate.strides === 0 && gate.lintWarnings === 0 && gate.cuesLost === 0;
+    report.splice(7, 0, `Gate: ${passed ? 'PASSED' : 'FAILED'} (${gate.danger} danger, ${gate.strides} step-size finding(s), ${gate.lintWarnings} lint warning(s), ${gate.cuesLost} visual cue(s) lost; ${gate.findings} finding(s) in all)`);
+    fs.writeFileSync(path.join(out, 'report.md'), report.join('\n'));
+    console.log(`${name}: ${save.text.split('\n')[0]} ${analysis.text.split('\n')[0]} ${lint.text.split('\n')[0]} ${written} of ${cueCalls} cue(s) kept. Gate ${passed ? 'PASSED' : 'FAILED'}.`);
+    if (!passed && process.env.GATE !== '0') process.exitCode = 1;
+    return { out, session, call };
+  } finally { await client.close(); }
+}
+
+/** Applies validated repairs move by move, only while they lower the dangers or the findings. By default only moves with
+ * dangers or step-size findings are repaired (what the gate checks); `all` also works on moves with spacing warnings. */
+export async function cleanUp(call, session, rounds = 3, { all = false } = {}) {
+  // NO_REPAIR=1 skips the repair pass while iterating on geometry; the gate build runs it.
+  if (process.env.NO_REPAIR) return undefined;
+  for (let round = 0; round < rounds; round++) {
+    const check = await call('analysis_run', { session });
+    const serious = check.data.findings.filter(f => all || f.severity === 'danger' || f.type === 'stride');
+    // Close passes are lint warnings the gate counts, and spacing findings repairs can fix.
+    const lint = await call('drill_lint', { session });
+    const passes = lint.data.warnings.filter(w => w.rule === 'close-pass' || w.rule === 'guard-spacing-move').map(w => w.set);
+    const sets = [...new Set([...serious.map(f => f.move.toSet), ...passes])].sort((a, b) => a - b);
+    if (!sets.length) return check.data.total ?? check.data.findings.length;
+    let applied = 0;
+    for (const set of sets) {
+      const r = await call('repair_suggest', { session, set, maxSuggestions: 4 });
+      const best = r.data.suggestions?.[0];
+      if (best && (best.dangerAfter < best.dangerBefore || best.closePassesAfter < best.closePassesBefore || best.findingsAfter < best.findingsBefore)) { await call('repair_apply', { session, suggestion: best.id }); applied++; }
+    }
+    if (!applied) return check.data.total ?? check.data.findings.length;
+  }
+  return (await call('analysis_run', { session })).data.total;
+}
+
+/** Runs the steps of a show in order; STOP_AT=n stops after the step that builds Set n (for designing set by set). */
+export async function steps(list) {
+  const stop = Number(process.env.STOP_AT ?? Infinity);
+  for (const [set, run] of list) { if (set > stop) return false; await run(); }
+  return true;
+}
+

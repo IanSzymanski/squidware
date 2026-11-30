@@ -1,0 +1,138 @@
+{
+  "name": "dci-world-class",
+  "title": "DCI World Class: large, fast, demanding drill for elite marchers",
+  "notes": "Step-size bands are [maximum tempo in counts per minute, smallest allowed steps per 5 yards]. 6 means a 6-to-5 step (0.83 yd per count). Edit freely; every number here is a rule of thumb, not a law.",
+  "stepSize": [
+    {
+      "kinds": ["brass", "woodwind"],
+      "direction": "forward",
+      "bands": [
+        [90, 3],
+        [130, 4],
+        [160, 4.5],
+        [185, 5.25],
+        [400, 6]
+      ]
+    },
+    {
+      "kinds": ["brass", "woodwind"],
+      "direction": "sideways",
+      "bands": [
+        [90, 3.5],
+        [130, 4.5],
+        [160, 5],
+        [185, 5.75],
+        [400, 6.5]
+      ]
+    },
+    {
+      "kinds": ["brass", "woodwind"],
+      "direction": "backward",
+      "bands": [
+        [90, 4.5],
+        [130, 5.5],
+        [160, 6],
+        [400, 7]
+      ]
+    },
+    {
+      "kinds": [
+        "battery"
+      ],
+      "direction": "forward",
+      "bands": [
+        [90, 4],
+        [130, 5],
+        [160, 5.5],
+        [400, 6.5]
+      ]
+    },
+    {
+      "kinds": [
+        "battery"
+      ],
+      "direction": "sideways",
+      "bands": [
+        [90, 4.5],
+        [130, 5.5],
+        [160, 6],
+        [400, 7]
+      ]
+    },
+    {
+      "kinds": [
+        "battery"
+      ],
+      "direction": "backward",
+      "bands": [
+        [90, 5.5],
+        [130, 6.5],
+        [400, 7.5]
+      ]
+    },
+    {
+      "kinds": ["guard", "other"],
+      "direction": "any",
+      "bands": [
+        [100, 2.5],
+        [160, 2.75],
+        [400, 3.5]
+      ]
+    }
+  ],
+  "interval": {
+    "unevenRatio": 1.35,
+    "crampedSteps": 1.6
+  },
+  "frontSideline": {
+    "marchingClearanceYards": 2.5
+  },
+  "guard": {
+    "setMinimumYards": 1.5,
+    "moveMinimumYards": 1.0
+  },
+  "soloist": {
+    "laneYards": 1.75,
+    "depthYards": 10
+  },
+  "hold": {
+    "maxStaticCounts": 32,
+    "maxSectionStaticCounts": 48
+  },
+  "repeat": {
+    "meanYards": 0.6,
+    "shapeTolerance": 0.06,
+    "minCounts": 32
+  },
+  "sectionSplit": {
+    "gapYards": 14
+  },
+  "edges": {
+    "marginYards": 0.75
+  },
+  "downbeats": true,
+  "backfieldImpact": {
+    "keywords": [
+      "hit",
+      "impact",
+      "climax",
+      "full ensemble",
+      "fortissimo",
+      "ff",
+      "company front"
+    ],
+    "brassBehindBackHash": 0.34
+  },
+  "exceptions": [],
+  "phasing": {
+    "bands": [
+      [120, 16],
+      [160, 13],
+      [400, 11]
+    ]
+  },
+  "interleave": {
+    "impactCohesion": 0.5,
+    "noteCohesion": 0.35
+  }
+}

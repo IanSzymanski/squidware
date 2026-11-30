@@ -1,0 +1,604 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { deflateSync } from 'node:zlib';
+import { createServer } from './index';
+import { validateLiveFormations } from '../liveFormations';
+import { parseProject } from '../domain';
+import { closestApproach } from '../authoring/geometry';
+import type { Project } from '../types';
+
+const server = createServer(process.cwd());
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'squidware-mcp-'));
+afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
+type Out = Record<string, any>;
+async function call(name: string, args: Record<string, unknown> = {}): Promise<Out> {
+  const r = await server.call(name, args) as { content: { text: string }[]; structuredContent?: Out; isError?: boolean };
+  if (r.isError) throw new Error(r.content[0].text);
+  return r.structuredContent ?? {};
+}
+async function fails(name: string, args: Record<string, unknown>): Promise<Out> {
+  const r = await server.call(name, args) as { structuredContent: Out; isError?: boolean };
+  expect(r.isError).toBe(true);
+  return r.structuredContent.error;
+}
+const sessionProject = (id: string): Project => (server as unknown as { context: { sessions: { get(id: string): { project: Project } } } }).context.sessions.get(id).project;
+
+describe('protocol', () => {
+  it('initializes, lists tools with schemas and rejects bad arguments as tool errors', async () => {
+    const init = await server.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {} } }) as Out;
+    expect(init.result.protocolVersion).toBe('2025-03-26');
+    expect(init.result.capabilities.tools).toBeTruthy();
+    const list = await server.handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) as Out;
+    const names = list.result.tools.map((t: Out) => t.name);
+    for (const name of ['project_open', 'project_create', 'project_validate', 'project_save', 'project_summary', 'timing_import', 'music_cues', 'anchors_fit', 'cast_create', 'cast_roles', 'groups_set', 'form_place', 'form_preview', 'move_transform', 'move_schedule', 'route_create', 'group_motion', 'analysis_run', 'analysis_explain', 'analysis_budget', 'repair_suggest', 'repair_apply', 'render_set', 'render_contact_sheet', 'render_move', 'query_positions', 'query_nearest', 'query_spacing', 'query_clearance', 'query_free_space', 'drill_lint', 'project_patch', 'project_diff', 'history_list', 'history_undo', 'audio_attach', 'package_build', 'audio_detect_beats', 'audio_check_alignment']) expect(names).toContain(name);
+    for (const t of list.result.tools) expect(t.inputSchema.type).toBe('object');
+    const bad = await fails('project_open', { file: 'x' });
+    expect(bad.message).toMatch(/path is required/);
+    const unknown = await server.handle({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'nope', arguments: {} } }) as Out;
+    expect(unknown.error.code).toBe(-32602);
+    const resources = await server.handle({ jsonrpc: '2.0', id: 4, method: 'resources/read', params: { uri: 'squidware://limits' } }) as Out;
+    expect(JSON.parse(resources.result.contents[0].text).project.performers).toBe(500);
+  });
+});
+
+describe('project I/O', () => {
+  it('round-trips the Tether demo byte for byte', async () => {
+    const opened = await call('project_open', { path: 'examples/tether-space-show.squid' });
+    expect(opened.performers).toBe(165);
+    const out = path.join(tmp, 'tether.squid');
+    await call('project_save', { session: opened.session, path: out });
+    expect(fs.readFileSync(out).equals(fs.readFileSync('examples/tether-space-show.squid'))).toBe(true);
+    const refused = await fails('project_save', { session: opened.session, path: out });
+    expect(refused.message).toMatch(/overwrite/);
+  });
+  it('reports validation errors as {path, message}', async () => {
+    const bad = JSON.parse(fs.readFileSync('src/fixtures/schema-v2.squid', 'utf8'));
+    bad.moves[0].counts = 0;
+    const file = path.join(tmp, 'bad.squid'); fs.writeFileSync(file, JSON.stringify(bad));
+    const result = await call('project_validate', { path: file });
+    expect(result.valid).toBe(false);
+    expect(result.errors[0].path).toBe('moves[0].counts');
+    expect(result.errors[0].message).toMatch(/integer from 1/);
+    const live = JSON.parse(fs.readFileSync('src/fixtures/schema-v2.squid', 'utf8'));
+    live.schemaVersion = 7; live.sets[1].liveFormations = [{ id: 'x', name: 'X', kind: 'line', options: { center: { x: 50, y: 20 }, width: 10, height: 0, rotation: 0, columns: 1, assignment: 'position' }, slotCount: 2, members: [{ performerId: Object.keys(live.sets[1].positions)[0], slot: 0 }, { performerId: Object.keys(live.sets[1].positions)[1], slot: 1 }] }];
+    fs.writeFileSync(file, JSON.stringify(live));
+    const located = await call('project_validate', { path: file });
+    expect(located.errors[0].path).toBe('sets[1].liveFormations');
+  });
+});
+
+describe('cast and timing', () => {
+  it('creates the Tether cast from the World Class preset with unique short labels', async () => {
+    const s = await call('project_create', { title: 'Preset', preset: 'dci-world-class-165' });
+    const counts = Object.fromEntries((s.sections as Out[]).map(x => [x.name, x.count]));
+    expect(counts).toMatchObject({ Sopranos: 24, Mellophones: 16, Trombones: 8, Baritones: 8, Euphoniums: 12, Tubas: 16, Snares: 10, Tenors: 5, 'Bass drums': 5, Cymbals: 4, 'Front ensemble': 13, 'Guard · flags': 24, 'Guard · rifles': 12, 'Guard · sabres': 8 });
+    const p = sessionProject(s.session), labels = p.performers.map(x => x.label);
+    expect(new Set(labels).size).toBe(165);
+    expect(labels.every(l => l.length <= 32)).toBe(true);
+    expect(s.roles).toMatchObject({ S1: 'soloist', TB1: 'soloist' });
+  });
+  it('reproduces the demo’s tempo map, holds, score map and anchors from the Squidwriter timing', async () => {
+    const tether = parseProject(fs.readFileSync('examples/tether-space-show.squid', 'utf8'));
+    const s = await call('project_open', { path: 'examples/tether-space-show.squid' });
+    await call('timing_import', { session: s.session, source: { kind: 'squidwriter', path: 'scripts/demo-show/space-show-timing.json' } });
+    const fit = await call('anchors_fit', { session: s.session, tolerance: .001, extraCounts: tether.audioAnchors!.map(a => a.count) });
+    const p = sessionProject(s.session);
+    expect(p.tempoMap).toEqual(tether.tempoMap);
+    expect(p.score).toEqual(tether.score);
+    expect(p.meter).toEqual(tether.meter);
+    expect(p.audioAnchors).toEqual(tether.audioAnchors);
+    expect(fit.worstAfterMs).toBeLessThan(1);
+    const info = await call('count_info', { session: s.session, measure: 9 });
+    expect(info.count).toBe(32);
+    const cues = await call('music_cues', { session: s.session, to: 200 });
+    expect(cues.cues.some((c: Out) => c.kind === 'fermata' && c.count === 178)).toBe(true);
+  });
+  it('imports sections, MusicXML and MIDI, and rejects music beyond the limits', async () => {
+    const s = await call('project_create', { title: 'Timing', preset: 'small-band-40' });
+    const t = await call('timing_import', { session: s.session, source: { kind: 'sections', sections: [{ label: 'A', measures: 4, meter: '4/4', tempo: 120 }, { label: 'B', measures: 2, meter: '7/8', tempo: 300, endTempo: 240 }, { fermata: 3 }, { label: 'C', measures: 2, meter: '6/8', tempo: 132, tempoUnit: 'dotted-quarter' }] } });
+    expect(t.counts).toBe(16 + 14 + 12);
+    expect(t.meterChanges.map((m: Out) => m.meter)).toEqual(['7/8', '6/8']);
+    await call('set_add', { session: s.session, arriveAt: { mark: 'C' } });
+    expect(sessionProject(s.session).tempoMap!.holds).toEqual([]);
+    await call('set_add', { session: s.session, counts: 4 });
+    const p = sessionProject(s.session);
+    expect(p.tempoMap!.holds).toEqual([{ count: 30, seconds: 3 }]);
+    expect(p.moves[0].counts).toBe(30);
+    const xml = `<?xml version="1.0"?><score-partwise><part id="P1"><measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes><direction><direction-type><rehearsal>A</rehearsal></direction-type><sound tempo="96"/></direction><note><duration>4</duration></note></measure><measure number="2"><note><duration>4</duration><notations><fermata/></notations></note></measure><measure number="3"><attributes><time><beats>3</beats><beat-type>4</beat-type></time></attributes><direction><direction-type><words>rit.</words></direction-type></direction><note><duration>3</duration></note></measure><measure number="4"><direction><sound tempo="72"/></direction><note><duration>3</duration></note></measure></part></score-partwise>`;
+    const s2 = await call('project_create', { title: 'XML' });
+    const x = await call('timing_import', { session: s2.session, source: { kind: 'musicxml', data: xml } });
+    expect(x.counts).toBe(14);
+    expect(x.holds).toEqual([{ count: 4, seconds: 2.5 }]);
+    expect(x.meterChanges).toEqual([{ count: 8, meter: '3/4' }]);
+    expect(x.marks[0]).toEqual({ count: 0, label: 'A' });
+    const midiPath = path.join(tmp, 'tempo.mid');
+    fs.writeFileSync(midiPath, midiFile());
+    const s3 = await call('project_create', { title: 'MIDI' });
+    const m = await call('timing_import', { session: s3.session, source: { kind: 'midi', path: midiPath } });
+    expect(m.counts).toBe(16);
+    expect(m.marks[0].label).toBe('Intro');
+    const huge = await fails('timing_import', { session: s3.session, source: { kind: 'sections', sections: Array.from({ length: 300 }, (_, i) => ({ label: `S${i}`, measures: 1, tempo: 100 + (i % 2) * 10 })) } });
+    expect(huge.message).toMatch(/at most 256/);
+  });
+});
+
+function midiFile(): Buffer {
+  const vlq = (n: number) => { const out = [n & 0x7f]; while ((n >>= 7)) out.unshift((n & 0x7f) | 0x80); return out; };
+  const events = [...vlq(0), 0xff, 0x51, 3, 0x07, 0xa1, 0x20, ...vlq(0), 0xff, 0x58, 4, 4, 2, 24, 8, ...vlq(0), 0xff, 0x06, 5, ...Buffer.from('Intro'), ...vlq(0), 0x90, 60, 100, ...vlq(480 * 16), 0x80, 60, 0, ...vlq(0), 0xff, 0x2f, 0];
+  const header = Buffer.from([0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xe0]);
+  const track = Buffer.concat([Buffer.from('MTrk'), Buffer.from([0, 0, 0, events.length]), Buffer.from(events)]);
+  return Buffer.concat([header, track]);
+}
+
+describe('forms and transitions', () => {
+  it('places unions of curves, arcs and circles as valid live formations with joint minimum travel', async () => {
+    const s = await call('project_create', { title: 'Forms', preset: 'dci-world-class-165' });
+    await call('set_add', { session: s.session, counts: 24 });
+    const placed = await call('form_place', { session: s.session, set: 2, placements: [
+      { members: ['Sopranos', 'Mellophones'], shape: { type: 'union', parts: [{ type: 'curve', points: ['S1 4 inside 25, 4 behind FH', 'S1 on the 40, 8 behind FH', 'S1 2 inside 45, 4 behind FH'] }, { type: 'curve', points: ['S2 2 inside 45, 4 behind FH', 'S2 on the 40, 8 behind FH', 'S2 4 inside 25, 4 behind FH'] }] } },
+      { members: ['Trombones', 'Baritones', 'Euphoniums', 'Tubas'], shape: { type: 'union', parts: [{ type: 'arc', center: '50, 4 behind BH', radius: 8, startAngle: 200, endAngle: 340 }, { type: 'arc', center: '50, 4 behind BH', radius: 11, startAngle: 200, endAngle: 340 }, { type: 'arc', center: '50, 4 behind BH', radius: 14, startAngle: 200, endAngle: 340 }] }, assign: 'section-runs' },
+      { members: 'Guard · flags', shape: { type: 'union', parts: [{ type: 'circle', center: 'S1 on the 20, on BH', radius: 4 }, { type: 'circle', center: 'S2 on the 20, on BH', radius: 4 }] } },
+    ] });
+    expect(placed.placements[0].liveFormations).toHaveLength(2);
+    expect(placed.placements[1].liveFormations).toHaveLength(3);
+    expect(placed.placements[2].liveFormations).toHaveLength(2);
+    const p = sessionProject(s.session);
+    expect(validateLiveFormations(p.sets[1].liveFormations, p.sets[1].positions, p.field, p.performers, p.sections.map(x => x.id))).toHaveLength(7);
+    // Within each min-travel group, straight simultaneous paths never meet.
+    const brass = p.performers.filter(x => ['sec-sop', 'sec-mel'].includes(x.sectionId)).map(x => x.id);
+    for (let a = 0; a < brass.length; a++) for (let b = a + 1; b < brass.length; b++) expect(closestApproach(p.sets[0].positions[brass[a]], p.sets[1].positions[brass[a]], p.sets[0].positions[brass[b]], p.sets[1].positions[brass[b]]).distance).toBeGreaterThan(.5);
+    const preview = await call('form_preview', { session: s.session, set: 2, placements: [{ members: 'Snares', shape: { type: 'line', center: '50, 6 behind FH', interval: '2 steps' } }] });
+    expect(preview.placements[0].intervalSteps.mean).toBeCloseTo(2, 1);
+    expect(sessionProject(s.session).sets[1].positions).toEqual(p.sets[1].positions);
+    const off = await fails('form_place', { session: s.session, set: 2, placements: [{ members: 'Tubas', shape: { type: 'line', center: 'S1 on the 5, on FH', interval: '4 steps' } }] });
+    expect(off.message).toMatch(/off the field/);
+  });
+  it('rotates on arcs, ripples, and carries a conveyor across moves without manual phase', async () => {
+    const s = await call('project_create', { title: 'Motion', preset: 'small-band-40' });
+    await call('set_add', { session: s.session, counts: 16 });
+    await call('form_place', { session: s.session, set: 2, placements: [{ members: 'Trumpets, Mellophones', shape: { type: 'line', center: '50, 4 behind FH', interval: '2 steps' }, assign: 'by-label' }] });
+    await call('set_add', { session: s.session, counts: 16 });
+    const turned = await call('move_transform', { session: s.session, set: 3, members: 'Trumpets, Mellophones', op: 'rotate', pivot: 'TP1', degrees: 90 });
+    expect(turned.pivot.x).toBeGreaterThan(0);
+    let p = sessionProject(s.session);
+    expect(Object.keys(p.moves[1].paths)).toHaveLength(7);
+    expect(p.sets[2].liveFormations?.[0].options.rotation).toBeCloseTo(90);
+    await call('move_schedule', { session: s.session, set: 3, members: 'Trumpets', pattern: 'ripple', counts: 1, order: 'by-label' });
+    p = sessionProject(s.session);
+    // TP1 is the pivot and does not travel, so the ripple starts with TP2 and TP3 leaves one count later.
+    expect(p.moves[1].paths[p.performers.find(x => x.label === 'TP3')!.id].segments[0]).toMatchObject({ kind: 'hold', endCount: 1 });
+    await call('route_create', { session: s.session, name: 'Orbit', kind: 'circle', center: '50, 8 behind FH', radius: 8 });
+    const tooFar = await fails('group_motion', { session: s.session, set: 3, mode: 'conveyor', route: 'Orbit', members: 'Low brass', speed: .5 });
+    expect(tooFar.message).toMatch(/type: "route"/);
+    await call('form_place', { session: s.session, set: 3, placements: [{ members: 'Low brass', shape: { type: 'route', route: 'Orbit' } }] });
+    await call('set_add', { session: s.session, counts: 16 });
+    const first = await call('group_motion', { session: s.session, set: 4, mode: 'conveyor', route: 'Orbit', members: 'Low brass', speed: .5 });
+    expect(first.group.entryCounts).toBe(0);
+    await call('set_add', { session: s.session, counts: 16 });
+    const second = await call('group_motion', { session: s.session, set: 5, mode: 'conveyor', route: 'Orbit', members: 'Low brass', speed: .5 });
+    expect(second.group.carried).toBe(true);
+    expect(second.group.entryCounts).toBe(0);
+    await call('set_add', { session: s.session, counts: 16 });
+    const third = await call('group_motion', { session: s.session, set: 6, mode: 'conveyor', route: 'Orbit', members: 'Low brass', speed: .5, cues: [{ count: 0, direction: 1 }, { count: 4, direction: 0 }, { count: 8, direction: 1 }] });
+    expect(third.group.carried).toBe(true);
+    const follow = await fails('group_motion', { session: s.session, set: 6, mode: 'follow', route: { kind: 'curve', through: ['S1 on the 10, on FH', 'S1 on the 20, on BH'] }, members: 'Flutes', speed: 2, prepare: 'none' });
+    expect(follow.message).toMatch(/not standing on/);
+  });
+});
+
+describe('analysis, repair, lint and queries', () => {
+  it('returns the demo’s explained teaching finding as structured data', async () => {
+    const s = await call('project_open', { path: 'examples/tether-space-show.squid' });
+    const a = await call('analysis_run', { session: s.session, sets: [41] });
+    expect(a.total).toBe(1);
+    const f = a.findings[0];
+    expect(f.performers.sort()).toEqual(['R11', 'R12']);
+    expect(f.distanceYards).toBeLessThan(1);
+    expect(f.atCount).toBeGreaterThan(0);
+    expect(f.measure).toBeGreaterThan(0);
+    const e = await call('analysis_explain', { session: s.session, finding: f.id });
+    expect(e.track.length).toBeGreaterThan(4);
+    expect(e.travel[0].travel).toMatch(/group movement/);
+  });
+  it('suggests validated repairs that remove a collision', async () => {
+    const s = await call('project_create', { title: 'Repair', sections: [{ name: 'Trumpets', count: 2, label: 'T', kind: 'brass' }] });
+    await call('dots_set', { session: s.session, set: 1, dots: { T1: 'S1 on the 40, on FH', T2: 'S1 on the 45, 4 behind FH' } });
+    await call('set_add', { session: s.session, counts: 16 });
+    await call('dots_set', { session: s.session, set: 2, dots: { T1: 'S1 on the 45, 4 behind FH', T2: 'S1 on the 40, on FH' } });
+    const before = await call('analysis_run', { session: s.session });
+    expect(before.total).toBeGreaterThan(0);
+    const r = await call('repair_suggest', { session: s.session, set: 2 });
+    expect(r.suggestions.length).toBeGreaterThan(0);
+    expect(r.suggestions[0].findingsAfter).toBeLessThan(r.suggestions[0].findingsBefore);
+    await call('repair_apply', { session: s.session, suggestion: r.suggestions[0].id });
+    const after = await call('analysis_run', { session: s.session });
+    expect(after.total).toBeLessThan(before.total);
+    const history = await call('history_list', { session: s.session });
+    expect(history.undo[0].label).toMatch(/^Repair/);
+  });
+  it('lints the demo cleanly once its documented exceptions apply', async () => {
+    const s = await call('project_open', { path: 'examples/tether-space-show.squid' });
+    const exceptions = JSON.parse(fs.readFileSync('examples/tether-lint-exceptions.json', 'utf8')).exceptions;
+    const l = await call('drill_lint', { session: s.session, profile: 'dci-world-class', exceptions });
+    expect(l.warnings.filter((w: Out) => w.severity === 'warning')).toEqual([]);
+    expect(l.documentedExceptions.length).toBeGreaterThan(0);
+  }, 60000);
+  it('answers spatial questions at counts between sets', async () => {
+    const s = await call('project_open', { path: 'examples/tether-space-show.squid' });
+    const at = await call('query_positions', { session: s.session, count: 100.5, members: 'R1' });
+    expect(at.positions[0].drill).toMatch(/Side|On the/);
+    const near = await call('query_nearest', { session: s.session, set: 10, performer: 'S2', k: 3 });
+    expect(near.nearest).toHaveLength(3);
+    const lane = await call('query_clearance', { session: s.session, set: 1, region: { type: 'front-sideline', width: 2 } });
+    expect(lane.inside).toHaveLength(0);
+    const pit = await call('query_clearance', { session: s.session, set: 1, members: 'everyone', region: { type: 'front-sideline', width: 2 } });
+    expect(pit.inside.length).toBeGreaterThanOrEqual(13);
+    const free = await call('query_free_space', { session: s.session, set: 1 });
+    expect(free.openAreas.length).toBeGreaterThan(0);
+  });
+});
+
+describe('visual production', () => {
+  it('sets facings with inferred marching directions, cues, equipment, props and dot sheets', async () => {
+    const { session } = await call('project_create', { title: 'Visual', preset: 'high-school-band-72' });
+    await call('set_add', { session, counts: 16 });
+    await call('form_place', { session, set: 2, placements: [{ members: 'winds', shape: { type: 'line', from: 'S1 on the 30, 4 behind FH', to: 'S2 on the 30, 4 behind FH' } }] });
+    const box = await call('facings_set', { session, set: 1, through: 2, members: 'winds', face: 'box' });
+    expect(box.sets[0].facings.every((f: Out) => f.facing === 'front')).toBe(true);
+    let p = sessionProject(session);
+    const tp1 = p.performers.find(x => x.label === 'TP1')!.id;
+    expect(p.sets[0].facings![tp1]).toBeGreaterThanOrEqual(0);
+    expect(p.moves[0].marchingDirections?.[tp1]).toBeDefined();
+    await call('facings_set', { session, set: 2, members: 'Snares', toward: { x: 50, y: 0 } });
+    p = sessionProject(session);
+    const sd = p.performers.find(x => x.label === 'SD1')!.id, at = p.sets[1].positions[sd];
+    expect(Math.abs(p.sets[1].facings![sd] - (Math.atan2(50 - at.x, 0 - at.y) * 180 / Math.PI + 360) % 360)).toBeLessThan(.02);
+    expect((await fails('visual_cue', { session, set: 2, members: 'brass', cue: 'flag-up', start: 4, end: 12 })).message).toMatch(/carry no flag/);
+    await call('equipment_set', { session, members: 'guard', equipment: 'flag', flagColor: 'gold' });
+    const cue = await call('visual_cue', { session, set: 2, members: 'guard', cue: 'flag-up', start: 4, end: 12 });
+    expect(cue.cue.preset).toBe('flag-up');
+    expect((await fails('visual_cue', { session, set: 2, members: 'G1', cue: 'flag-up', start: 8, end: 14 })).message).toMatch(/overlap/);
+    await call('props_add', { session, name: 'Riser', at: '50, 8 behind FH', width: '4 yd', depth: '2 yd', height: '1 yd', firstSet: 2 });
+    await call('props_place', { session, prop: 'Riser', set: 2, at: '50, 4 behind FH', travelStart: 4, travelEnd: 12 });
+    await call('set_add', { session, counts: 8 });
+    p = sessionProject(session);
+    expect(p.sets[0].staging!['prop-riser'].visible).toBe(false);
+    expect(p.sets[2].staging!['prop-riser']).toMatchObject({ x: p.sets[1].staging!['prop-riser'].x, visible: true });
+    expect(p.sets[2].facings![tp1]).toBe(p.sets[1].facings![tp1]);
+    const sheets = await call('dot_sheets', { session, members: 'TP1', format: 'json' });
+    expect(sheets.rows).toHaveLength(3);
+    expect(sheets.rows[1].sideToSide).toMatch(/^(Side [12]: .*(yard|goal) line|On the 50)/);
+    expect(sheets.rows[1].frontToBack).toMatch(/front hash/);
+    const csv = path.join(tmp, 'dots.csv');
+    await call('dot_sheets', { session, format: 'csv', path: csv });
+    expect(fs.readFileSync(csv, 'utf8').split('\n')[0]).toBe('label,name,section,set,setName,measure,beat,rehearsal,counts,sideToSide,frontToBack,x,y,facing,visual');
+    const saved = path.join(tmp, 'visual.squid');
+    await call('project_save', { session, path: saved });
+    const back = parseProject(fs.readFileSync(saved, 'utf8'));
+    expect(back.choreography).toHaveLength(1);
+    expect(back.stagingObjects).toHaveLength(1);
+  });
+});
+
+describe('section-aware staging and design checks', () => {
+  it('places sections by rank symmetrically, composes transforms, keeps intervals and critiques the arc', async () => {
+    const { session } = await call('project_create', { title: 'Staging', preset: 'dci-world-class-165' });
+    await call('pit_layout', { session });
+    let p = sessionProject(session);
+    expect(p.stagingObjects!.length).toBe(13);
+    await call('set_add', { session, counts: 32 });
+    const brass = await call('form_place', { session, set: 2, placements: [{ members: 'brass', name: 'Brass', assign: 'section-ranks', rankSections: [['Mellophones', 'Sopranos'], ['Tubas', 'Euphoniums', 'Baritones', 'Trombones']], shape: { type: 'arc', from: 'S1 on the 25, 2 behind FH', to: '50, 0 behind FH', bulge: '3 steps', ranks: 2, rankInterval: '3 steps', mirror: true } }] });
+    expect(brass.placements[0].rankSpacingSteps.mean).toBeGreaterThan(2.5);
+    p = sessionProject(session);
+    const label = new Map(p.performers.map(x => [x.id, x])), sec = (id: string) => p.sections.find(x => x.id === label.get(id)!.sectionId)!.name;
+    const front = p.performers.filter(x => ['Mellophones', 'Sopranos'].includes(sec(x.id))).map(x => p.sets[1].positions[x.id]);
+    const back = p.performers.filter(x => ['Tubas', 'Euphoniums', 'Baritones', 'Trombones'].includes(sec(x.id))).map(x => p.sets[1].positions[x.id]);
+    expect(Math.min(...front.map(q => q.y))).toBeGreaterThan(Math.max(...back.map(q => q.y)) - 3);
+    // Centre-out: mellophones (listed first) hold the middle of the front rank, symmetric across the 50.
+    const mellos = p.performers.filter(x => sec(x.id) === 'Mellophones').map(x => p.sets[1].positions[x.id]);
+    expect(Math.max(...mellos.map(q => Math.abs(q.x - 50)))).toBeLessThan(Math.min(...p.performers.filter(x => sec(x.id) === 'Sopranos').map(x => Math.abs(p.sets[1].positions[x.id].x - 50))) + .01);
+    expect(Math.abs(mellos.reduce((a, q) => a + q.x, 0) / mellos.length - 50)).toBeLessThan(.01);
+    await call('set_add', { session, counts: 16 });
+    const moved = await call('move_transform', { session, set: 3, members: 'brass', op: 'combined', ops: [{ op: 'rotate', degrees: 20, pivot: { form: 'Brass 1', at: 'center' } }, { op: 'translate', back: 4 }] });
+    expect(moved.pivot).toBeDefined();
+    expect((await fails('move_transform', { session, set: 3, members: 'brass', op: 'rotate' })).message).toMatch(/needs degrees/);
+    await call('set_add', { session, counts: 16 });
+    await call('move_transform', { session, set: 4, members: 'brass', op: 'scale', factor: .75, preserveIntervals: true });
+    p = sessionProject(session);
+    // Rank spacing (back rank to the nearest front-rank player) survives the scale; the arc itself tightens.
+    const rankGap = (i: number) => { const f = p.performers.filter(x => ['Mellophones', 'Sopranos'].includes(sec(x.id))).map(x => p.sets[i].positions[x.id]); const b = p.performers.filter(x => ['Tubas', 'Euphoniums', 'Baritones', 'Trombones'].includes(sec(x.id))).map(x => p.sets[i].positions[x.id]); return b.reduce((a, q) => a + Math.min(...f.map(r => Math.hypot(q.x - r.x, q.y - r.y))), 0) / b.length; };
+    expect(Math.abs(rankGap(3) - rankGap(2)) / rankGap(2)).toBeLessThan(.1);
+    const span = (i: number) => { const xs = p.performers.filter(x => ['Mellophones', 'Sopranos'].includes(sec(x.id))).map(x => p.sets[i].positions[x.id].x); return Math.max(...xs) - Math.min(...xs); };
+    expect(span(3)).toBeLessThan(span(2) * .9);
+    const critique = await call('show_critique', { session });
+    expect(critique.notes.some((n: string) => n.startsWith('Density'))).toBe(true);
+    expect(critique.sets).toHaveLength(4);
+    const lint = await call('drill_lint', { session, profile: 'dci-world-class' });
+    // The battery and guard never left the staging block: parked sections are flagged, the moving brass are not.
+    const parked = lint.warnings.filter((w: Out) => w.rule === 'section-static').map((w: Out) => w.rationale.split(' hold')[0]);
+    expect(parked).toContain('Snares');
+    expect(parked).not.toContain('Sopranos');
+    expect((await fails('form_place', { session, set: 1, placements: [{ members: 'brass@side1', shape: { type: 'line', from: 'S1 on the 30, on FH', to: 'S1 on the 45, on FH' } }] })).message).toMatch(/staging block/);
+  });
+});
+
+describe('shape fixes found while writing the test shows', () => {
+  it('keeps mirrored and symmetric shapes symmetric by section, spells words and lays out narrow pits', async () => {
+    const { session } = await call('project_create', { title: 'Symmetry', preset: 'dci-world-class-165' });
+    let p = sessionProject(session);
+    expect(p.sections.find(x => x.name === 'Guard · flags')!.equipment).toBe('flag');
+    expect(p.sections.find(x => x.name === 'Guard · rifles')!.equipment).toBe('guard-rifle');
+    expect(p.sections.find(x => x.name === 'Sopranos')!.equipment).toBe('trumpet');
+    await call('set_add', { session, counts: 64 });
+    const sec = (id: string) => p.sections.find(x => x.id === p.performers.find(y => y.id === id)!.sectionId)!.name;
+    // Dots on the 50 itself (the centre of an odd rank) count on neither side.
+    const perSide = (set: number, name: string) => { const xs = p.performers.filter(x => sec(x.id) === name).map(x => p.sets[set].positions[x.id].x); return [xs.filter(x => x < 49.99).length, xs.filter(x => x > 50.01).length]; };
+    const mirrored = (set: number, ids: string[]) => ids.every(id => { const q = p.sets[set].positions[id]; return ids.some(o => Math.abs(p.sets[set].positions[o].x - (100 - q.x)) < .01 && Math.abs(p.sets[set].positions[o].y - q.y) < .01); });
+    const brass = () => p.performers.filter(x => ['Sopranos', 'Mellophones', 'Trombones', 'Baritones', 'Euphoniums', 'Tubas'].includes(sec(x.id))).map(x => x.id);
+    // A mirrored scatter keeps its flipped dots, and section-ranks bands it by depth with sections split evenly across the 50.
+    await call('form_place', { session, set: 2, placements: [{ members: 'brass', assign: 'section-ranks', rankSections: [['Mellophones', 'Sopranos'], ['Tubas', 'Euphoniums', 'Baritones', 'Trombones']], shape: { type: 'scatter', region: { type: 'rectangle', from: { x: 26, y: 20 }, to: { x: 49, y: 34 } }, spacing: '2.6 steps', seed: 'sym', mirror: true } }] });
+    p = sessionProject(session);
+    expect(mirrored(1, brass())).toBe(true);
+    for (const name of ['Sopranos', 'Mellophones', 'Trombones', 'Tubas']) { const [l, r] = perSide(1, name); expect(l).toBe(r); }
+    const front = p.performers.filter(x => ['Sopranos', 'Mellophones'].includes(sec(x.id))).map(x => p.sets[1].positions[x.id].y);
+    const back = p.performers.filter(x => ['Tubas', 'Euphoniums', 'Baritones', 'Trombones'].includes(sec(x.id))).map(x => p.sets[1].positions[x.id].y);
+    expect(Math.min(...front)).toBeGreaterThanOrEqual(Math.max(...back) - 1e-6);
+    // A symmetric arc (not built with mirror) bands section-columns from the sidelines in.
+    await call('set_add', { session, counts: 64 });
+    await call('form_place', { session, set: 3, placements: [{ members: 'brass', assign: 'section-columns', sectionOrder: ['Tubas', 'Euphoniums', 'Baritones', 'Trombones', 'Mellophones', 'Sopranos'], shape: { type: 'arc', center: { x: 50, y: 70 }, radius: 40, startAngle: 230, endAngle: 310, ranks: 2, rankInterval: '2.6 steps' } }] });
+    p = sessionProject(session);
+    for (const name of ['Tubas', 'Trombones', 'Sopranos']) { const [l, r] = perSide(2, name); expect(l).toBe(r); }
+    // An even wedge leaves its apex empty and stays symmetric; ranked wedges stack parallel V's.
+    await call('set_add', { session, counts: 64 });
+    const wedge = await call('form_place', { session, set: 4, placements: [{ members: 'brass', shape: { type: 'wedge', apex: { x: 50, y: 40 }, pointing: 'front', spread: 150, interval: '2.4 steps', ranks: 2, rankInterval: '2.6 steps' } }] });
+    expect(wedge.placements[0].rankSpacingSteps.mean).toBeGreaterThan(2.4);
+    p = sessionProject(session);
+    expect(mirrored(3, brass())).toBe(true);
+    // Words read from the stands and keep their dots apart.
+    await call('set_add', { session, counts: 64 });
+    const word = await call('form_place', { session, set: 5, placements: [{ members: 'brass', shape: { type: 'text', text: 'DCI', center: '50, 4 in front of BH', height: 16 } }] });
+    expect(word.placements[0].shape).toMatch(/“DCI” in letters 16 yd tall/);
+    expect(word.placements[0].tooClose).toBeUndefined();
+    // A narrow indoor floor takes the front ensemble in two rows.
+    const indoor = await call('project_create', { title: 'Floor', preset: 'indoor-percussion-32' });
+    expect((await fails('pit_layout', { session: indoor.session, gap: '0.75 yd' })).message).toMatch(/rows: 2/);
+    const rows = await call('pit_layout', { session: indoor.session, rows: 2 });
+    expect(rows.players).toHaveLength(13);
+  });
+});
+
+describe('round 3: one stride model, staging lint and the visual score', () => {
+  it('judges strides the same way in analysis, fit and lint, per move and per step in compound meters', async () => {
+    const { session } = await call('project_create', { title: 'Strides', preset: 'dci-open-class-80' });
+    await call('timing_import', { session, source: { kind: 'sections', sections: [{ measures: 8, tempo: 72, meter: '4/4' }, { measures: 8, tempo: 168, meter: '6/8' }] } });
+    const r = await call('rules_set', { session, profile: 'dci-world-class' });
+    expect(r.strideProfile).toBe('dci-world-class');
+    await call('set_add', { session, counts: 16 });
+    await call('set_add', { session, counts: 24 });
+    // 24 counts of 6/8 at 168 eighths = 8 steps at 56 steps/min: a long brass move is legal per step, as lint judges it.
+    await call('form_place', { session, set: 3, placements: [{ members: 'Trumpets', shape: { type: 'line', center: '50, 4 behind front hash', length: 16 } }] });
+    const a = await call('analysis_run', { session, sets: [3] }), l = await call('drill_lint', { session, sets: [3] });
+    const strides = a.findings.filter((f: Out) => f.type === 'stride').length, steps = l.warnings.filter((w: Out) => w.rule === 'step-size' && w.severity === 'warning').length;
+    expect(strides > 0).toBe(steps > 0);
+    const reopened = path.join(tmp, 'strides.squid');
+    await call('project_save', { session, path: reopened });
+    const again = await call('project_open', { path: reopened });
+    expect((await call('analysis_run', { session: again.session, sets: [3] })).total).toBe(a.total);
+    // Names are singular, not truncated.
+    const cast = await call('cast_list', { session, members: ['M1', 'R1', 'B1'] });
+    expect(cast.performers.map((x: Out) => x.name).sort()).toEqual(['Baritone 1', 'Mellophone 1', 'Rifle 1']);
+  }, 60000);
+  it('writes, renders and reloads horn, body and equipment cues; clears a feature lane; rejects bad shapes and empty schedules', async () => {
+    const { session } = await call('project_create', { title: 'Visual', preset: 'dci-open-class-80' });
+    await call('set_add', { session, counts: 16 });
+    await call('form_place', { session, set: 2, placements: [{ members: 'Trumpets', shape: { type: 'line', center: '50, front hash', length: 16 } }, { members: 'Flags', shape: { type: 'arc', center: '50, back hash', radius: 10, startAngle: 200, endAngle: 340 } }, { members: 'Rifles', shape: { type: 'line', center: '50, 6 behind back hash', length: 8 } }] });
+    await call('visual_cue', { session, set: 2, members: 'Trumpets', cue: 'horns-up', start: 8, end: 16, angle: 40 });
+    await call('visual_cue', { session, set: 2, members: 'Rifles', cue: 'toss', toss: 'double', start: 10, end: 14 });
+    await call('visual_cue', { session, set: 2, members: 'Mellophones', cue: 'kneel', start: 0, end: 8, ripple: .5, order: 'side1-to-side2' });
+    await call('equipment_set', { session, members: 'Flags', flagColor: 'gold', set: 2 });
+    expect((await fails('visual_cue', { session, set: 2, members: 'Snares', cue: 'horns-up' })).message).toMatch(/wind players/);
+    const score = await call('visual_score', { session });
+    expect(score.cues.map((c: Out) => c.cue)).toEqual(expect.arrayContaining(['8–16 horns-up 40°', '10–14 toss double', '0 silk #d4a017']));
+    const box = await call('render_set', { session, set: 2, view: 'box', count: 12, zoom: 2.5 });
+    expect(box.width).toBe(1200);
+    const saved = path.join(tmp, 'cues.squid');
+    await call('project_save', { session, path: saved });
+    const again = await call('project_open', { path: saved });
+    expect((await call('visual_score', { session: again.session })).cues.length).toBe(score.cues.length);
+    const sheet = await call('dot_sheets', { session, members: 'R1', format: 'json' });
+    expect(sheet.rows[1].visual).toBe('10–14 toss double');
+    // Feature lane: the flags in front of the rifles step aside.
+    const lane = await call('feature_stage', { session, set: 2, members: 'Rifles' });
+    expect(lane.moved.length).toBeGreaterThan(0);
+    const p = sessionProject(session), rifles = p.performers.filter(x => x.label.startsWith('R')).map(x => p.sets[1].positions[x.id]);
+    const x0 = Math.min(...rifles.map(q => q.x)) - 2, x1 = Math.max(...rifles.map(q => q.x)) + 2, y = Math.min(...rifles.map(q => q.y));
+    expect(p.performers.filter(x => !x.label.startsWith('R') && !x.label.startsWith('FE')).some(x => { const q = p.sets[1].positions[x.id]; return q.x > x0 && q.x < x1 && q.y > y + .5; })).toBe(false);
+    expect((await fails('form_place', { session, set: 2, placements: [{ members: 'Tubas', shape: { type: 'circle', center: '50, front hash', radious: 6 } }] })).message).toMatch(/did you mean radius/);
+    await call('set_add', { session, counts: 8 });
+    expect((await fails('move_schedule', { session, set: 3, members: 'Tubas', pattern: 'ripple', spread: 4 })).message).toMatch(/changes nobody/);
+    // A hand from a point at an angle, and a one-part union.
+    const hand = await call('form_preview', { session, set: 3, placements: [{ members: 'Tubas', shape: { type: 'union', parts: [{ type: 'line', from: '50, front hash', angle: 215, length: 10 }] } }] });
+    expect(hand.placements[0].members).toBe(10);
+    await call('groups_set', { session, groups: { Hands: 'Tubas' } });
+    expect((await call('project_diff', { session, history: 1 })).markdown).toMatch(/group added: Hands/);
+  }, 60000);
+  it('keeps sections in arcs around a ring, mirrors runs on symmetric shapes and lints staging that never changes', async () => {
+    const { session } = await call('project_create', { title: 'Rings', preset: 'dci-open-class-80' });
+    await call('set_add', { session, counts: 16 });
+    await call('form_place', { session, set: 2, placements: [{ members: ['Trumpets', 'Mellophones', 'Baritones', 'Tubas'], shape: { type: 'circle', center: '50, 4 in front of back hash', radius: 12 }, assign: 'section-runs', order: 'center-out', sectionOrder: ['Trumpets', 'Mellophones', 'Baritones', 'Tubas'] }] });
+    const p = sessionProject(session), trumpets = p.sections.find(x => x.name === 'Trumpets')!.id, t = p.performers.filter(x => x.sectionId === trumpets).map(x => p.sets[1].positions[x.id]);
+    // The trumpets are one arc at the front of the ring, not split between front and back.
+    expect(Math.max(...t.map(q => q.y)) - Math.min(...t.map(q => q.y))).toBeLessThan(6);
+    expect(Math.min(...t.map(q => q.y))).toBeGreaterThan(20 + 4 + 2);
+    // Bass drums take their dots in voice order along their line, whatever the assignment.
+    await call('form_place', { session, set: 2, placements: [{ members: 'Bass drums', shape: { type: 'arc', center: '50, back hash', radius: 6, startAngle: 60, endAngle: 120 }, assign: 'min-travel' }] });
+    const bass = sessionProject(session).performers.filter(x => x.label.startsWith('BD')).sort((x, y) => Number(x.label.slice(2)) - Number(y.label.slice(2))).map(x => sessionProject(session).sets[1].positions[x.id].x);
+    expect(bass.every((x, k) => k === 0 || x > bass[k - 1])).toBe(true);
+    for (let k = 0; k < 6; k++) { await call('set_add', { session, counts: 16 }); await call('dots_shift', { session, set: k + 3, members: 'Bass drums', side2: k % 2 ? 1 : -1 }); }
+    const l = await call('drill_lint', { session, profile: 'dci-world-class' });
+    expect(l.warnings.some((w: Out) => w.rule === 'section-static' && /Bass drums/.test(w.rationale) && /same shape in the same place/.test(w.rationale))).toBe(true);
+    const c = await call('show_critique', { session });
+    expect(c.proposals.length).toBeGreaterThan(0);
+  }, 60000);
+  it('labels custom sections with customary prefixes and critiques a floor by its centre line', async () => {
+    const band = await call('project_create', { title: 'Custom', field: 'high-school', sections: [{ name: 'Trumpets', count: 4, kind: 'brass' }, { name: 'Trombones', count: 4, kind: 'brass' },
+      { name: 'Tenor saxes', count: 2, kind: 'woodwind' }, { name: 'Tenors', count: 2, kind: 'battery' }, { name: 'Tubas', count: 2, kind: 'brass' }, { name: 'Tubes', count: 2, kind: 'other' }] });
+    expect(band.sections.map((x: Out) => x.labels)).toEqual(['TP1…', 'TB1…', 'TS1…', 'TD1…', 'TU1…', 'TUB1…']);
+    const { session } = await call('project_create', { title: 'Floor', preset: 'indoor-percussion-32' });
+    for (let k = 2; k <= 5; k++) { await call('set_add', { session, counts: 16 }); await call('dots_shift', { session, set: k, members: 'battery', forward: k % 2 ? 2 : -2 }); }
+    const c = await call('show_critique', { session });
+    const text = c.notes.join(' ');
+    expect(text).toMatch(/centre line/);
+    expect(text).not.toMatch(/winds/);
+    expect(await call('analysis_run', { session, set: 3 })).toHaveProperty('findings');
+  }, 60000);
+  it('keeps the visual score when set notes are rewritten', async () => {
+    const { session } = await call('project_create', { title: 'Cues', preset: 'dci-open-class-80' });
+    await call('set_add', { session, counts: 16 });
+    await call('visual_cue', { session, set: 2, members: 'Trumpets', cue: 'horns-up', start: 8, end: 12, angle: 30 });
+    const updated = await server.call('set_update', { session, set: 2, notes: 'Brass push forward.' }) as { content: { text: string }[] };
+    expect(updated.content[0].text).toMatch(/visual score \(1 cue/);
+    const score = await call('visual_score', { session });
+    expect(score.cues.filter((r: Out) => /horns-up/.test(r.cue))).toHaveLength(1);
+    expect(sessionProject(session).sets[1].notes).toMatch(/^Brass push forward\.\n\nVisual score:/);
+    // A notes edit that brings its own score block replaces the score.
+    await call('set_update', { session, set: 2, notes: 'Brass hold.\n\nVisual score:' });
+    expect((await call('visual_score', { session })).cues).toHaveLength(0);
+  }, 30000);
+  it('opens the picture in front of a feature as a curtain and refuses lanes that cannot open', async () => {
+    const { session } = await call('project_create', { title: 'Lane', preset: 'dci-open-class-80' });
+    await call('set_add', { session, counts: 32 });
+    await call('form_place', { session, set: 2, placements: [
+      { members: 'Trumpets', shape: { type: 'line', from: { x: 30, y: 36 }, to: { x: 70, y: 36 } }, name: 'Front' },
+      { members: 'Snares', shape: { type: 'line', from: { x: 46, y: 26 }, to: { x: 54, y: 26 } }, name: 'Feature' }] });
+    const p0 = sessionProject(session), section = p0.sections.find(x => x.name === 'Trumpets')!.id;
+    const before = p0.sets[1].positions, trumpets = p0.performers.filter(p => p.sectionId === section).map(p => p.id);
+    // The unplaced guard in this sketch already crosses everyone; force keeps the curtain so its geometry can be checked.
+    const refused = await call('feature_stage', { session, set: 2, members: 'Snares', preview: true });
+    expect(refused.moved.length).toBeGreaterThan(0);
+    const r = await call('feature_stage', { session, set: 2, members: 'Snares', force: true });
+    expect(r.moved.length).toBeGreaterThan(0);
+    const after = sessionProject(session).sets[1].positions, shift = trumpets.map(id => Math.round((after[id].x - before[id].x) * 100) / 100);
+    // Each half of the front slides as one piece, so its intervals survive.
+    expect(new Set(shift.filter(d => d < 0)).size).toBe(1);
+    expect(new Set(shift.filter(d => d > 0)).size).toBe(1);
+    expect(trumpets.every(id => Math.abs(after[id].x - 50) > 6)).toBe(true);
+    const wide = await fails('feature_stage', { session, set: 2, members: 'Snares', margin: 40 });
+    expect(wide.message).toMatch(/off the field/);
+  }, 60000);
+  it('keeps the order people stand in and voices a drumline', async () => {
+    const { session } = await call('project_create', { title: 'Order', preset: 'dci-open-class-80' });
+    await call('form_place', { session, set: 1, placements: [{ members: 'brass', shape: { type: 'block', center: { x: 50, y: 25 }, columns: 10, interval: '2 steps' }, assign: 'section-layers' }] });
+    await call('set_add', { session, counts: 16 });
+    await call('form_place', { session, set: 2, placements: [
+      { members: 'brass', shape: { type: 'arc', center: { x: 50, y: 60 }, radius: 35, startAngle: 235, endAngle: 305, ranks: 2, rankInterval: '2 steps' }, assign: 'keep-order' },
+      { members: 'battery', shape: { type: 'arc', center: { x: 50, y: 6 }, radius: 14, startAngle: 60, endAngle: 120 }, assign: 'battery' }] });
+    const p = sessionProject(session), brass = new Set(p.performers.filter(x => /^(Trumpets|Mellophones|Baritones|Tubas)$/.test(p.sections.find(s => s.id === x.sectionId)!.name)).map(x => x.id));
+    const a = await call('analysis_run', { session, set: 2 });
+    expect(a.findings.filter((f: Out) => f.performers.length === 2 && f.performers.every((l: string) => brass.has(p.performers.find(x => x.label === l)!.id)))).toHaveLength(0);
+    // Front rows take the front rank.
+    const y1 = p.sets[0].positions, y2 = p.sets[1].positions, ids = [...brass], frontNow = ids.filter(id => Math.hypot(y2[id].x - 50, y2[id].y - 60) < 35.6);
+    expect(Math.min(...frontNow.map(id => y1[id].y))).toBeGreaterThanOrEqual(Math.max(...ids.filter(id => !frontNow.includes(id)).map(id => y1[id].y)) - 1e-6);
+    const bass = p.performers.filter(x => x.label.startsWith('BD')).map(x => p.sets[1].positions[x.id].x);
+    const sorted = [...bass].sort((u, v) => u - v);
+    expect(sorted[sorted.length - 1] - sorted[0]).toBeLessThan(bass.length * 2.2);
+  }, 60000);
+  it('voices a drumline on a form centred on the 50, refuses a bad feature placement, and reports cue conflicts', async () => {
+    const { session } = await call('project_create', { title: 'Final', preset: 'dci-world-class-165' });
+    await call('form_place', { session, set: 1, placements: [{ members: 'battery', shape: { type: 'block', center: { x: 50, y: 20 }, columns: 6, interval: '2 steps' }, assign: 'battery' }] });
+    await call('set_add', { session, counts: 16 });
+    await call('form_place', { session, set: 2, placements: [{ members: 'battery', shape: { type: 'line', from: { x: 35, y: 18 }, to: { x: 65, y: 18 } }, assign: 'battery' }] });
+    const p = sessionProject(session), xs = (prefix: string) => p.performers.filter(x => x.label.startsWith(prefix)).map(x => p.sets[1].positions[x.id].x);
+    // The basses stand together, not split across the 50.
+    const bd = xs('BD'), others = [...xs('SD'), ...xs('TD'), ...xs('CY')];
+    expect(others.filter(x => x > Math.min(...bd) && x < Math.max(...bd))).toHaveLength(0);
+    // A feature placed straight through the band is refused, and nothing changes.
+    await call('form_place', { session, set: 2, placements: [{ members: 'brass', shape: { type: 'line', from: { x: 25, y: 30 }, to: { x: 75, y: 30 }, ranks: 2 } }, { members: 'Guard', shape: { type: 'block', center: { x: 50, y: 8 }, columns: 11, interval: '3 steps' } }] });
+    await call('set_add', { session, counts: 16 });
+    const before = JSON.stringify(sessionProject(session).sets[2].positions);
+    const r = await call('feature_stage', { session, set: 3, members: 'Guard · flags', shape: { type: 'line', from: { x: 26, y: 30.4 }, to: { x: 74, y: 30.4 } } });
+    expect(r.worse?.length).toBeGreaterThan(0);
+    expect(JSON.stringify(sessionProject(session).sets[2].positions)).toBe(before);
+    const both = await fails('visual_cue', { session, set: 2, members: 'brass', cue: 'horns-up', start: 0, end: 8, ripple: .1, spread: 4 });
+    expect(both.message).toMatch(/not both/);
+    await call('visual_cue', { session, set: 2, members: 'brass', cue: 'horns-up', start: 0, end: 8 });
+    const replaced = await server.call('set_update', { session, set: 2, notes: 'Hold.\n\nVisual score:' }) as { content: { text: string }[] };
+    expect(replaced.content[0].text).toMatch(/1 cue line\(s\) replaced by 0/);
+  }, 60000);
+});
+
+describe('render, patch, diff and audio', () => {
+  it('renders deterministic PNGs', async () => {
+    const s = await call('project_open', { path: 'examples/tether-space-show.squid' });
+    const a = await server.call('render_set', { session: s.session, set: 12, width: 640 }) as Out, b = await server.call('render_set', { session: s.session, set: 12, width: 640 }) as Out;
+    expect(a.content[1].data).toBe(b.content[1].data);
+    expect(Buffer.from(a.content[1].data, 'base64').subarray(1, 4).toString()).toBe('PNG');
+    const box = await server.call('render_set', { session: s.session, set: 12, view: 'box', width: 640 }) as Out, box2 = await server.call('render_set', { session: s.session, set: 12, view: 'box', width: 640 }) as Out;
+    expect(box.content[1].data).toBe(box2.content[1].data);
+    expect(box.content[1].data).not.toBe(a.content[1].data);
+    const gif = path.join(tmp, 'move.gif');
+    await call('render_move', { session: s.session, set: 12, format: 'gif', frames: 6, width: 400, out: gif });
+    expect(fs.readFileSync(gif).subarray(0, 6).toString()).toBe('GIF89a');
+  });
+  it('applies atomic patches with inverses, refuses invalid ones and diffs stably', async () => {
+    const s = await call('project_open', { path: 'examples/tether-space-show.squid' });
+    const before = structuredClone(sessionProject(s.session));
+    const bad = await fails('project_patch', { session: s.session, operations: [{ op: 'replace', path: '/sets/3/name', value: 'Renamed' }, { op: 'replace', path: '/moves/2/counts', value: 0 }] });
+    expect(bad.details.errors.some((e: Out) => e.path === 'moves[2].counts')).toBe(true);
+    expect(sessionProject(s.session)).toEqual(before);
+    const ok = await call('project_patch', { session: s.session, operations: [{ op: 'replace', path: '/sets/3/name', value: 'Renamed' }, { op: 'replace', path: '/sets/3/positions/sop-01', value: { x: 40, y: 30 } }] });
+    const diff = await call('project_diff', { session: s.session, against: { path: 'examples/tether-space-show.squid' } });
+    expect(diff.sets.renamed[0]).toMatch(/Renamed/);
+    expect(diff.sets.moved[0].performers).toEqual(['S1']);
+    expect(diff.markdown).toMatch(/Renamed/);
+    await call('project_patch', { session: s.session, operations: ok.inverse });
+    expect(sessionProject(s.session)).toEqual(before);
+    await call('history_undo', { session: s.session, steps: 2 });
+    expect(sessionProject(s.session)).toEqual(before);
+  });
+  it('detects beats in a click track and builds a package that decodes', async () => {
+    const rate = 22050, seconds = 12, samples = new Int16Array(rate * seconds);
+    for (let beat = 0; beat < seconds * 2; beat++) { const at = Math.round((0.5 + beat * .5) * rate); for (let i = 0; i < 400; i++) samples[at + i] = Math.round(Math.sin(i / 3) * 20000 * Math.exp(-i / 120)); }
+    const wav = Buffer.alloc(44 + samples.byteLength);
+    wav.write('RIFF', 0); wav.writeUInt32LE(36 + samples.byteLength, 4); wav.write('WAVE', 8); wav.write('fmt ', 12); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(samples.byteLength, 40);
+    Buffer.from(samples.buffer).copy(wav, 44);
+    const file = path.join(tmp, 'click.wav'); fs.writeFileSync(file, wav);
+    const beats = await call('audio_detect_beats', { path: file });
+    expect(beats.bpm).toBeGreaterThan(116); expect(beats.bpm).toBeLessThan(124);
+    expect(beats.beats.length).toBeGreaterThan(18);
+    const s = await call('project_create', { title: 'Audio', preset: 'small-band-40', tempo: 120 });
+    await call('set_add', { session: s.session, counts: 8 });
+    await call('audio_attach', { session: s.session, path: file, offsetSeconds: .5 });
+    const check = await call('audio_check_alignment', { session: s.session });
+    expect(Math.abs(check.worst.driftMs)).toBeLessThan(40);
+    const pack = path.join(tmp, 'show.squidpack');
+    const built = await call('package_build', { session: s.session, out: pack });
+    expect(built.audio.mode).toBe('bundle');
+    expect(fs.existsSync(pack)).toBe(true);
+    void deflateSync;
+  });
+});
+
+describe('stdio transport', () => {
+  it('serves initialize, tools/list and a tool call over stdio through the launcher', async () => {
+    const { spawn } = await import('node:child_process');
+    const child = spawn(process.execPath, ['scripts/squidware-mcp.mjs'], { stdio: ['pipe', 'pipe', 'inherit'] });
+    const replies: Out[] = [];
+    let buffer = '';
+    child.stdout.on('data', chunk => { buffer += chunk; let i; while ((i = buffer.indexOf('\n')) >= 0) { replies.push(JSON.parse(buffer.slice(0, i))); buffer = buffer.slice(i + 1); } });
+    const send = (m: Out) => child.stdin.write(`${JSON.stringify(m)}\n`);
+    send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } });
+    send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'project_create', arguments: { title: 'Stdio', preset: 'small-band-40' } } });
+    send('not json' as unknown as Out);
+    await new Promise<void>((resolve, reject) => { const t = setTimeout(() => reject(new Error(`timed out with ${replies.length} replies`)), 60000); const check = setInterval(() => { if (replies.length >= 4) { clearInterval(check); clearTimeout(t); resolve(); } }, 20); });
+    child.stdin.end();
+    expect(replies.find(r => r.id === 1)!.result.serverInfo.name).toBe('squidware-mcp');
+    expect(replies.find(r => r.id === 2)!.result.tools.length).toBeGreaterThan(40);
+    expect(replies.find(r => r.id === 3)!.result.structuredContent.performers).toBe(40);
+    expect(replies.some(r => r.error?.code === -32700 || r.error?.code === -32600)).toBe(true);
+  }, 90000);
+});
