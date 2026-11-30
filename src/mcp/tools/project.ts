@@ -309,12 +309,12 @@ export const projectTools: Tool<Context>[] = [
     inputSchema: S.obj({ session, set: setRef(), name: S.str(), notes: S.str(), counts: S.int('New length of the incoming move.', { minimum: 1, maximum: 1024 }), tempo: S.num(), transition: S.enum(['linear', 'ease']) }, ['session', 'set']),
     run(args, ctx) {
       const s = sessionOf(ctx, args), i = setIndex(s.project, args.set);
-      let kept = 0;
+      let kept = 0, replaced: [number, number] | undefined;
       const { project } = edit(s, `Edit ${setLabel(s.project, i)}`, draft => {
         const set = draft.sets[i];
         if (args.name !== undefined) set.name = String(args.name);
         // Notes replace the set's text but keep its visual score, unless the text brings its own score block.
-        if (args.notes !== undefined) { const next = withPlainNotes(set.notes, String(args.notes)); set.notes = next.notes; kept = next.kept; }
+        if (args.notes !== undefined) { const next = withPlainNotes(set.notes, String(args.notes)); set.notes = next.notes; kept = next.kept; replaced = next.replaced; }
         if (args.counts !== undefined || args.tempo !== undefined || args.transition !== undefined) {
           if (i === 0) { if (args.tempo !== undefined) draft.openingTiming.tempo = Number(args.tempo); if (args.counts !== undefined) throw new ToolError('Set 1 is the opening picture and has no incoming counts.'); return; }
           const move = draft.moves[i - 1];
@@ -329,7 +329,7 @@ export const projectTools: Tool<Context>[] = [
           if (args.transition !== undefined) move.transition = args.transition as 'linear' | 'ease';
         }
       });
-      return { summary: `Updated ${setLabel(project, i)}.${kept ? ` Its visual score (${kept} cue line(s)) was kept; to edit cues use visual_cue, or include a "Visual score:" block in notes.` : ''}`, data: { set: setFacts(project, i) } };
+      return { summary: `Updated ${setLabel(project, i)}.${kept ? ` Its visual score (${kept} cue line(s)) was kept; to edit cues use visual_cue, or include a "Visual score:" block in notes.` : ''}${replaced ? ` The notes bring their own visual score: ${replaced[0]} cue line(s) replaced by ${replaced[1]} (lines start with "•"; others are not read as cues).` : ''}`, data: { set: setFacts(project, i) } };
     },
   },
   {

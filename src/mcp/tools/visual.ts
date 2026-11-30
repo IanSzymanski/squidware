@@ -239,7 +239,8 @@ ripple (counts) starts each performer that much after the previous, in order (or
       if (kind === 'equipment') { const key = String(args.equipment ?? '').trim().toLowerCase(); if (!key) throw new ToolError('equipment needs the new equipment, for example guard-rifle.'); entry.equipment = equipmentKey(key) ?? key; }
       if (kind === 'note') { if (!args.text) throw new ToolError('note needs text.'); entry.text = String(args.text).slice(0, 80); }
       // spread is the friendlier way to say it for big groups: the whole ripple takes that many counts.
-      if (args.spread !== undefined && args.ripple === undefined) { const spread = Number(args.spread); if (!(spread > 0)) throw new ToolError('spread must be a positive number of counts.'); args = { ...args, ripple: Math.round(spread / Math.max(1, people.length - 1) * 10000) / 10000 }; }
+      if (args.spread !== undefined && args.ripple !== undefined) throw new ToolError('Give ripple (counts between performers) or spread (counts from the first to the last), not both.');
+      if (args.spread !== undefined) { const spread = Number(args.spread); if (!(spread > 0)) throw new ToolError('spread must be a positive number of counts.'); args = { ...args, ripple: Math.round(spread / Math.max(1, people.length - 1) * 10000) / 10000 }; }
       if (args.ripple !== undefined) { entry.ripple = Number(args.ripple); entry.order = (args.order as ScoreCue['order']) ?? 'side1-to-side2'; if (!(entry.ripple > 0)) throw new ToolError('ripple must be a positive number of counts.'); }
       // start–end spans the whole ripple: each performer holds the cue for that span less the ripple's spread.
       const each = (end - start) - (entry.ripple ?? 0) * (people.length - 1);

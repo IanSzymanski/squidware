@@ -128,7 +128,7 @@ function structuralHints(project: Project, mi: number, issues: TransitionIssue[]
     if (a === b) within.set(a, (within.get(a) ?? 0) + 1); else { const key = [a, b].sort().join(' × '); across.set(key, (across.get(key) ?? 0) + 1); }
   }
   const inside = [...within].sort((x, y) => y[1] - x[1]).slice(0, 3);
-  if (inside.length) hints.push(`${inside.map(([k, n]) => `${k} (${n})`).join(', ')}: members of one placement cross each other on the way in. Place it again with assign: "keep-order" (everyone keeps their order along the form), or re-assign the section (repair_suggest strategies: ["section-reassign"]).`);
+  if (inside.length) hints.push(`${inside.map(([k, n]) => `${k} (${n})`).join(', ')}: members of one placement cross each other on the way in. Unless it already uses it, place it again with assign: "keep-order" (ranks keep their depth order and nobody crosses inside a rank); otherwise re-assign the section (repair_suggest strategies: ["section-reassign"]), stagger the sections (move_schedule late on one of them), or add a set halfway.`);
   const top = [...across].sort((x, y) => y[1] - x[1]).slice(0, 3);
   if (top.length && top.reduce((n, [, k]) => n + k, 0) * 2 >= pairs.length) hints.push(`${top.map(([k, n]) => `${k} (${n})`).join(', ')}: these groups' paths cross. Each placement assigns its own members, so swap which members take each form, make them one placement (a union shape assigned jointly), bring one group in from the other side, or start one group late or early with move_schedule so they pass at different times.`);
   const strides = issues.filter(i => i.type === 'stride').length;

@@ -475,7 +475,10 @@ describe('round 3: one stride model, staging lint and the visual score', () => {
       { members: 'Snares', shape: { type: 'line', from: { x: 46, y: 26 }, to: { x: 54, y: 26 } }, name: 'Feature' }] });
     const p0 = sessionProject(session), section = p0.sections.find(x => x.name === 'Trumpets')!.id;
     const before = p0.sets[1].positions, trumpets = p0.performers.filter(p => p.sectionId === section).map(p => p.id);
-    const r = await call('feature_stage', { session, set: 2, members: 'Snares' });
+    // The unplaced guard in this sketch already crosses everyone; force keeps the curtain so its geometry can be checked.
+    const refused = await call('feature_stage', { session, set: 2, members: 'Snares', preview: true });
+    expect(refused.moved.length).toBeGreaterThan(0);
+    const r = await call('feature_stage', { session, set: 2, members: 'Snares', force: true });
     expect(r.moved.length).toBeGreaterThan(0);
     const after = sessionProject(session).sets[1].positions, shift = trumpets.map(id => Math.round((after[id].x - before[id].x) * 100) / 100);
     // Each half of the front slides as one piece, so its intervals survive.
@@ -501,6 +504,28 @@ describe('round 3: one stride model, staging lint and the visual score', () => {
     const bass = p.performers.filter(x => x.label.startsWith('BD')).map(x => p.sets[1].positions[x.id].x);
     const sorted = [...bass].sort((u, v) => u - v);
     expect(sorted[sorted.length - 1] - sorted[0]).toBeLessThan(bass.length * 2.2);
+  }, 60000);
+  it('voices a drumline on a form centred on the 50, refuses a bad feature placement, and reports cue conflicts', async () => {
+    const { session } = await call('project_create', { title: 'Final', preset: 'dci-world-class-165' });
+    await call('form_place', { session, set: 1, placements: [{ members: 'battery', shape: { type: 'block', center: { x: 50, y: 20 }, columns: 6, interval: '2 steps' }, assign: 'battery' }] });
+    await call('set_add', { session, counts: 16 });
+    await call('form_place', { session, set: 2, placements: [{ members: 'battery', shape: { type: 'line', from: { x: 35, y: 18 }, to: { x: 65, y: 18 } }, assign: 'battery' }] });
+    const p = sessionProject(session), xs = (prefix: string) => p.performers.filter(x => x.label.startsWith(prefix)).map(x => p.sets[1].positions[x.id].x);
+    // The basses stand together, not split across the 50.
+    const bd = xs('BD'), others = [...xs('SD'), ...xs('TD'), ...xs('CY')];
+    expect(others.filter(x => x > Math.min(...bd) && x < Math.max(...bd))).toHaveLength(0);
+    // A feature placed straight through the band is refused, and nothing changes.
+    await call('form_place', { session, set: 2, placements: [{ members: 'brass', shape: { type: 'line', from: { x: 25, y: 30 }, to: { x: 75, y: 30 }, ranks: 2 } }, { members: 'Guard', shape: { type: 'block', center: { x: 50, y: 8 }, columns: 11, interval: '3 steps' } }] });
+    await call('set_add', { session, counts: 16 });
+    const before = JSON.stringify(sessionProject(session).sets[2].positions);
+    const r = await call('feature_stage', { session, set: 3, members: 'Guard · flags', shape: { type: 'line', from: { x: 26, y: 30.4 }, to: { x: 74, y: 30.4 } } });
+    expect(r.worse?.length).toBeGreaterThan(0);
+    expect(JSON.stringify(sessionProject(session).sets[2].positions)).toBe(before);
+    const both = await fails('visual_cue', { session, set: 2, members: 'brass', cue: 'horns-up', start: 0, end: 8, ripple: .1, spread: 4 });
+    expect(both.message).toMatch(/not both/);
+    await call('visual_cue', { session, set: 2, members: 'brass', cue: 'horns-up', start: 0, end: 8 });
+    const replaced = await server.call('set_update', { session, set: 2, notes: 'Hold.\n\nVisual score:' }) as { content: { text: string }[] };
+    expect(replaced.content[0].text).toMatch(/1 cue line\(s\) replaced by 0/);
   }, 60000);
 });
 
