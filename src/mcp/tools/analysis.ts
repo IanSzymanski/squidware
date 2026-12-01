@@ -199,17 +199,17 @@ export const analysisTools: Tool<Context>[] = [
   },
   {
     name: 'repair_suggest', title: 'Suggest repairs',
-    description: 'Proposes concrete, validated fixes for the findings in the move into a set. Strategies: stagger (hold-then-go or arrive-early for one performer of a pair), detour (bow one path ±1–3 yd), swap (exchange two same-section destinations), reassign (joint minimum-travel re-assignment of the cluster around the finding, same destination dots), clear-lane (stagger or bow a nearby third performer), wave (staggered departures for the whole group along its direction of travel, for systemic compression), regroup (a whole crossing form or section leaves late or arrives early, so two groups pass at different times), sequence (the sections in the findings leave in turn: "Tenors leave first; Bass drums hold 4", chosen within stride limits), revoice (a crossing placement re-assigned on its own dots with its sections kept together and the order and direction that pass fewest people, as form_place assign voiced), section-reassign (joint minimum-travel re-assignment of a whole section to its own dots), extend (add counts to the move: changes the show’s timing), combined (greedy sequence of the best fixes). Every suggestion is validated: it must lower the findings and may not add or worsen a step-size or close-pass lint warning in the move. Each suggestion lists the findings before and after and a diff; apply one with repair_apply.',
-    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to repair.' }, strategies: S.arr(S.enum(['stagger', 'detour', 'swap', 'reassign', 'clear-lane', 'wave', 'regroup', 'sequence', 'revoice', 'section-reassign', 'extend', 'combined'])), maxSuggestions: S.int('Default 8.') }, ['session', 'set']),
+    description: 'Proposes concrete, validated fixes for the findings in the move into a set. Strategies: stagger (hold-then-go or arrive-early for one performer of a pair), detour (bow one path ±1–3 yd), nudge (for the last few percent: a destination moved up to about half a yard, toward the start for a step just over the limit, or sideways for a pass just inside the passing distance; or a held start released a count or two sooner), swap (exchange two same-section destinations), reassign (joint minimum-travel re-assignment of the cluster around the finding, same destination dots), clear-lane (stagger or bow a nearby third performer), wave (staggered departures for the whole group along its direction of travel, for systemic compression), regroup (a whole crossing form or section leaves late or arrives early, so two groups pass at different times), sequence (the sections in the findings leave in turn: "Tenors leave first; Bass drums hold 4", chosen within stride limits), revoice (a crossing placement re-assigned on its own dots with its sections kept together and the order and direction that pass fewest people, as form_place assign voiced), section-reassign (joint minimum-travel re-assignment of a whole section to its own dots), extend (add counts to the move: changes the show’s timing), combined (greedy sequence of the best fixes). Every suggestion is validated: it must lower the findings and may not add or worsen a step-size or close-pass lint warning in the move. Each suggestion lists the findings before and after and a diff; apply one with repair_apply.',
+    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to repair.' }, strategies: S.arr(S.enum(['stagger', 'detour', 'nudge', 'swap', 'reassign', 'clear-lane', 'wave', 'regroup', 'sequence', 'revoice', 'section-reassign', 'extend', 'combined'])), maxSuggestions: S.int('Default 8.') }, ['session', 'set']),
     async run(args, ctx) {
       const s = sessionOf(ctx, args), base = s.project, index = setIndex(base, args.set);
       if (index === 0) throw new ToolError('Set 1 has no incoming move.');
-      const mi = index - 1, strategies = new Set((args.strategies as string[] | undefined) ?? ['stagger', 'detour', 'swap', 'reassign', 'clear-lane', 'regroup', 'sequence', 'revoice', 'section-reassign', 'combined']);
+      const mi = index - 1, strategies = new Set((args.strategies as string[] | undefined) ?? ['stagger', 'detour', 'nudge', 'swap', 'reassign', 'clear-lane', 'regroup', 'sequence', 'revoice', 'section-reassign', 'combined']);
       const before = await analyzeMove(base, index, undefined, undefined, s);
       if (before.error) throw new ToolError(`The move could not be analysed: ${before.error}`);
       if (!before.issues.length) return { summary: `No findings in the move into ${setLabel(base, index)}.`, data: { suggestions: [] } };
       const label = byLabel(base), t0 = performance.now(), tick: Record<string, number> = {};
-      type Candidate = { strategy: string; description: string; project: Project; focus?: Set<string> };
+      type Candidate = { strategy: string; description: string; project: Project; focus?: Set<string>; stride?: boolean };
       const candidates: Candidate[] = [];
       const counts = base.moves[mi].counts, grouped = new Set(base.moves[mi].groupMotions?.flatMap(g => g.members) ?? []);
       const free = (id: string) => !grouped.has(id) && !base.moves[mi].paths[id] && dist(base.sets[mi].positions[id], base.sets[index].positions[id]) > 1e-6;
@@ -220,12 +220,12 @@ export const analysisTools: Tool<Context>[] = [
         const travel = path!.segments.filter(seg => seg.kind === 'line');
         return travel.length === 1 ? [travel[0].startCount, travel[0].endCount] : undefined;
       };
-      let focusNow: Set<string> | undefined;
+      let focusNow: Set<string> | undefined, strideNow = false;
       const variantFull = (strategy: string, description: string, change: (d: Project) => void) => variant(strategy, description, change, true);
       // Candidates copy only what they change (this move's paths, the destination dots); a full copy for anything else.
       // They are validated when offered, so the many that rank poorly cost almost nothing.
       const light = (p: Project): Project => ({ ...p, sets: p.sets.map((st, k) => k === index ? { ...st, positions: { ...st.positions } } : st), moves: p.moves.map((m, k) => k === mi ? { ...m, paths: { ...m.paths } } : m) });
-      const variant = (strategy: string, description: string, change: (d: Project) => void, full = false) => { const d = full ? structuredClone(base) : light(base); try { change(d); candidates.push({ strategy, description, project: d, focus: focusNow }); } catch { /* invalid candidates are never offered */ } };
+      const variant = (strategy: string, description: string, change: (d: Project) => void, full = false) => { const d = full ? structuredClone(base) : light(base); try { change(d); candidates.push({ strategy, description, project: d, focus: focusNow, ...(strideNow ? { stride: true } : {}) }); } catch { /* invalid candidates are never offered */ } };
       // One pass per crossing pair: the lint's close passes first (the ship gate counts them), then the worst findings;
       // findings that repeat a pair add nothing new to try.
       const byLabelId = new Map(base.performers.map(x => [x.label, x.id]));
@@ -267,6 +267,17 @@ export const analysisTools: Tool<Context>[] = [
           }
         }
         const pa = base.performers.find(p => p.id === a)!, pb = base.performers.find(p => p.id === b)!;
+        // The last few percent: one destination moved sideways off the other's line, about half a yard at most.
+        if (strategies.has('nudge') && now > .5) for (const id of [a, b].filter(id => !grouped.has(id))) {
+          const p0 = base.sets[mi].positions[id], p1 = base.sets[index].positions[id], d = dist(p0, p1);
+          const side = d > 1e-6 ? { x: -(p1.y - p0.y) / d, y: (p1.x - p0.x) / d } : { x: 1, y: 0 };
+          for (const off of [.3, -.3, .6, -.6]) {
+            const to = { x: p1.x + side.x * off, y: p1.y + side.y * off };
+            const path = base.moves[mi].paths[id];
+            const sep = (() => { let m = Infinity; const other = id === a ? b : a; for (let t = 0; t <= counts + 1e-9; t += .25) m = Math.min(m, dist(sampleMovement(fromP[id], to, path, t, counts, transition), sampleMovement(fromP[other], toP[other], base.moves[mi].paths[other], t, counts, transition))); return m; })();
+            if (sep > now + .1 || (now < 1 && sep >= 1.02)) variant('nudge', `${label(id)}'s dot moves ${Math.abs(off)} yd to the ${off > 0 ? 'left' : 'right'} of travel`, q => { const before = { ...q.sets[index].positions }; q.sets[index].positions[id] = to; q.sets[index] = detachMoved(q.sets[index], before); });
+          }
+        }
         if (strategies.has('swap') && pa.sectionId === pb.sectionId && !grouped.has(a) && !grouped.has(b)) variant('swap', `${label(a)} and ${label(b)} exchange destinations`, p => { const before = { ...p.sets[index].positions }, t = p.sets[index].positions[a]; p.sets[index].positions[a] = p.sets[index].positions[b]; p.sets[index].positions[b] = t; p.sets[index] = detachMoved(p.sets[index], before); delete p.moves[mi].paths[a]; delete p.moves[mi].paths[b]; });
         if (strategies.has('reassign')) {
           const near = [...neighbourhood(base, mi, [a, b], 3)].filter(id => !grouped.has(id) && base.performers.find(p => p.id === id)!.sectionId === pa.sectionId);
@@ -305,6 +316,25 @@ export const analysisTools: Tool<Context>[] = [
       const jb = judged(s, mi, base), limitOf = (p: Project['performers'][number], a: Point, b: Point) => stepLimitFor(s, base, mi, p, a, b) ?? resolveAnalysisRules(jb, mi, p).maximumStride;
       // A group that holds d counts travels the same way in fewer counts: only holds that keep every step within its limit.
       const fitsIn = (ids: string[], time: number) => ids.every(id => { const p = base.performers.find(x => x.id === id)!, a = base.sets[mi].positions[id], b = base.sets[index].positions[id]; return dist(a, b) / time <= limitOf(p, a, b); });
+      // A step a few percent over the limit: the destination comes in along the travel line (half a yard at most), or a
+      // performer who holds then goes leaves a count or two sooner.
+      if (strategies.has('nudge')) for (const issue of before.issues.filter(i => i.type === 'stride' && i.performerIds.length === 1)) {
+        const id = issue.performerIds[0], person = base.performers.find(p => p.id === id)!, a0 = base.sets[mi].positions[id], b0 = base.sets[index].positions[id];
+        if (grouped.has(id) || (base.moves[mi].paths[id] && !windowOf(id))) continue;
+        const [w0, w1] = windowOf(id) ?? [0, counts], d = dist(a0, b0), lim = limitOf(person, a0, b0);
+        if (!(lim > 0) || d < 1e-6) continue;
+        focusNow = pathNeighbourhood(base, mi, [id], 3.5); strideNow = true;
+        const need = d - lim * (w1 - w0) * .995;
+        if (need > 0 && need <= .6) {
+          const to = { x: b0.x - (b0.x - a0.x) / d * (need + .05), y: b0.y - (b0.y - a0.y) / d * (need + .05) };
+          variant('nudge', `${label(id)}'s dot comes ${Math.round((need + .05) * 100) / 100} yd closer along the travel`, q => { const before = { ...q.sets[index].positions }; q.sets[index].positions[id] = to; q.sets[index] = detachMoved(q.sets[index], before); });
+        }
+        for (const k of [1, 2]) {
+          if (w0 - k >= 0 && d / (w1 - w0 + k) <= lim) { const path = windowPath(w0 - k, w1, counts); variant('nudge', `${label(id)} leaves ${k} count(s) sooner (travels counts ${w0 - k} to ${w1})`, q => { q.moves[mi].paths[id] = path; }); }
+          if (w1 + k <= counts && d / (w1 - w0 + k) <= lim) { const path = windowPath(w0, w1 + k, counts); variant('nudge', `${label(id)} arrives ${k} count(s) later (travels counts ${w0} to ${w1 + k})`, q => { q.moves[mi].paths[id] = path; }); }
+        }
+        strideNow = false;
+      }
       if (strategies.has('regroup') && collisions >= 2) for (const [name] of [...involved].sort((a, b) => b[1] - a[1]).slice(0, 2)) {
         const ids = groupIds(name); if (ids.length < 2) continue;
         focusNow = new Set([...around, ...ids]);
@@ -377,7 +407,8 @@ export const analysisTools: Tool<Context>[] = [
       for (const c of candidates) {
         const changed = changedBy(c.project); if (!changed.length) continue;
         const area = c.focus ?? new Set(everyone), local = fastScore(c.project, changed, area) - fastScore(base, changed, area);
-        if (local < 0) scored.push({ ...c, local });
+        // A stride fix changes no passes: it is kept if it makes none closer.
+        if (local < 0 || (c.stride && local <= 0)) scored.push({ ...c, local });
       }
       scored.sort((x, y) => x.local - y.local);
       tick.local = performance.now() - t0 - tick.generate;

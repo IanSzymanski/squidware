@@ -748,6 +748,19 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     const block = await call('form_preview', { session, set: 2, placements: [{ members: 'battery', shape: { type: 'block', center: { x: 50, y: 20 }, columns: 4, interval: '2 steps' }, assign: 'battery' }] });
     expect(block.placements[0].voicing).toMatch(/Bass drums straddle 2 rows \(5 on rows of 4\): place the bass line as its own line/);
   }, 60000);
+  it('closes the last few percent of a step with a nudge of the dot', async () => {
+    const { session } = await call('project_create', { title: 'Nudge', sections: [{ name: 'Trumpets', count: 2, label: 'T', kind: 'brass' }] });
+    await call('rules_set', { session, profile: 'high-school' });
+    await call('dots_set', { session, set: 1, dots: { T1: { x: 40, y: 10 }, T2: { x: 60, y: 10 } } });
+    await call('set_add', { session, counts: 16 });
+    await call('dots_set', { session, set: 2, dots: { T1: { x: 40, y: 24.8 }, T2: { x: 60, y: 10 } } });
+    expect((await call('analysis_run', { session, set: 2 })).counts.stride).toBe(1);
+    const r = await call('repair_suggest', { session, set: 2 });
+    const nudge = r.suggestions.find((x: Out) => x.strategy === 'nudge');
+    expect(nudge.description).toMatch(/T1's dot comes 0\.\d+ yd closer along the travel/);
+    await call('repair_apply', { session, suggestion: nudge.id });
+    expect((await call('analysis_run', { session, set: 2 })).counts.stride).toBe(0);
+  }, 60000);
   it('splits sections into mirrored halves on a symmetric form and picks the order from the centre out', async () => {
     const session = await corps();
     // Low brass in mirrored runs, from the centre out: euphoniums, tubas, trombones, baritones.
