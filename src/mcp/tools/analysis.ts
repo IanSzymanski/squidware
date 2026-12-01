@@ -16,7 +16,7 @@ import { sectionStrides, moveConflicts, stepText, pulseAt, longestGroupAt } from
 import { diffMarkdown, diffProjects } from '../patch';
 import { detachMoved, type FindingRecord, type Session } from '../session';
 import { judged, inferredIn } from '../strides';
-import { moveLintWarnings } from './lint';
+import { crampedPairs, moveLintWarnings } from './lint';
 import { remapLive, revoiceGroup } from './forms';
 import { applySequence, moversOf, planSequence, sequenceDelays, sequenceGroups, sequenceText, timingOnly, weight } from '../transit';
 import { stepLimitFor } from '../strides';
@@ -423,18 +423,24 @@ export const analysisTools: Tool<Context>[] = [
       const lintParts = (project: Project, k: number) => {
         const w = k < project.sets.length ? moveLintWarnings(s, project, k) : [], step = w.filter(x => x.rule === 'step-size'), pass = w.filter(x => x.rule === 'close-pass');
         const pairs = pass.flatMap(x => (x.data?.pairs as { yards: number }[] | undefined) ?? []);
-        return { step: step.length, stepPeople: step.reduce((a, x) => a + x.performers.length, 0), passes: pairs.length, closest: Math.min(1, ...pairs.map(x => x.yards)) };
+        // Every other rule (cramped dots, guard spacing at the set and in the move, ...) counted too: a nudge may not add one.
+        const other: Record<string, number> = {}; for (const x of w) if (x.rule !== 'step-size' && x.rule !== 'close-pass' && x.severity === 'warning') other[x.rule] = (other[x.rule] ?? 0) + Math.max(1, x.performers.length);
+        return { step: step.length, stepPeople: step.reduce((a, x) => a + x.performers.length, 0), passes: pairs.length, closest: Math.min(1, ...pairs.map(x => x.yards)), other };
       };
-      const worseLint = (a: ReturnType<typeof lintParts>, b: ReturnType<typeof lintParts>) => b.step > a.step || b.stepPeople > a.stepPeople || b.passes > a.passes || (b.passes === a.passes && b.closest < a.closest - 1e-6);
+      const worseLint = (a: ReturnType<typeof lintParts>, b: ReturnType<typeof lintParts>) => b.step > a.step || b.stepPeople > a.stepPeople || b.passes > a.passes || (b.passes === a.passes && b.closest < a.closest - 1e-6) || Object.entries(b.other).some(([rule, n]) => n > (a.other[rule] ?? 0));
       const lintBefore = lintParts(base, index), nextLintBefore = lintParts(base, index + 1);
       // A repair that moves destination dots also changes where the next move starts: it must not make that move worse.
       let nextBefore: number | undefined;
       const nextScore = async (project: Project) => { const r = await analyzeMove(project, index + 1, undefined, undefined, s); return r.error ? Infinity : score(r.issues); };
+      let crampedBefore: number | undefined;
       const offer = async (raw: Candidate) => {
         let c: Candidate; try { c = { ...raw, project: validateProject(raw.project) }; } catch { return; }
         // The lint checks are cheap, so they run before the full analysis.
         if (worseLint(lintBefore, lintParts(c.project, index))) return;
         const movesDots = index + 1 < base.sets.length && Object.keys(base.sets[index].positions).some(id => dist(base.sets[index].positions[id], c.project.sets[index].positions[id]) > 1e-9);
+        // A repair that moves dots may not leave anyone standing closer than the profile allows at the set.
+        const dotsMoved = Object.keys(base.sets[index].positions).some(id => dist(base.sets[index].positions[id], c.project.sets[index].positions[id]) > 1e-9);
+        if (dotsMoved && crampedPairs(s, c.project, index).length > (crampedBefore ??= crampedPairs(s, base, index).length)) return;
         if (movesDots && worseLint(nextLintBefore, lintParts(c.project, index + 1))) return;
         const full = await analyzeMove(c.project, index, undefined, undefined, s), lintAfter = lintParts(c.project, index);
         // Better means fewer findings, or as many with fewer close passes (the gate counts those).
