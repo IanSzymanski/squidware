@@ -87,7 +87,9 @@ await show('pulse', async call => {
   await add({ counts: 16, name: 'Scroll' });
   await transform(5, 'battery', 'translate', { side2: 4, unit: 'steps' });
   await call('move_schedule', { session, set: 5, members: 'battery', pattern: 'ripple', order: 'side2-to-side1', spread: 6 });
-  await notes(5, 'm21: the traces scroll toward Side 2, rippling from the leading edge.');
+  await cue(5, ['Snares', 'Tenors'], 'turn', { start: 6, end: 14, ripple: .3, order: 'side2-to-side1' });
+  await cue(5, 'Bass drums', 'lean', { start: 8, end: 16 });
+  await notes(5, 'm21: the traces scroll toward Side 2, rippling from the leading edge; the upper leads turn in a wave from Side 2 as they settle and the bass line leans into the scroll.');
 
   // 6–7. Arrhythmia (7/8): the snares come down for their feature Side 2 of centre; then one jagged trace.
   await add({ arriveAt: { mark: 'Arrhythmia' }, name: 'Fracture' });
@@ -160,7 +162,8 @@ await show('pulse', async call => {
     { members: 'Cymbals', shape: { type: 'points', points: [ft(20, 30), ft(74, 28)] }, name: 'Bloom ends' },
   ]);
   await face(11, 'battery', { face: 'front' });
-  await notes(11, 'Drive begins (152): the arcs bloom outward toward the audience and swing open toward Side 2.');
+  await cue(11, drums, 'lean-back', { start: 14, end: 24, ripple: .2, order: 'center-out' });
+  await notes(11, 'Drive begins (152): the arcs bloom outward toward the audience and swing open toward Side 2, everyone opening back from the centre out as the bloom lands.');
 
   // 12–14. Drive and hit.
   await add({ counts: 16, name: 'Engine' });
@@ -178,6 +181,8 @@ await show('pulse', async call => {
     { members: 'Tenors', shape: { type: 'points', points: [5, 6].flatMap(k => [arm(k, -1), arm(k, 1)]) }, name: 'Barbs' },
     { members: 'Cymbals', shape: { type: 'points', points: [ft(9, 26), ft(75, 26)] }, name: 'Tips' }]);
   await face(13, 'battery', { toward: 'box' });
+  await cue(13, ['Snares', 'Tenors'], 'lean', { start: 8, end: 16, ripple: .25, order: 'center-out' });
+  await cue(13, 'Bass drums', 'contract', { start: 12, end: 16 });
   await notes(13, 'Hit (168): the engine sharpens into a blunt arrowhead at the audience, the bass line its head in voice order, snares and tenors its swept-back arms; the cymbals at its tips.');
 
   await add({ counts: 8, name: 'Hit' });
