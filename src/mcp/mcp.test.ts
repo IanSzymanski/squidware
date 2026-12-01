@@ -643,6 +643,22 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     const bad = await fails('move_schedule', { session, set: 2, members: 'battery', pattern: 'sequence', sections: ['Snares', 'Tenors', 'Bass drums', 'Cymbals'], counts: 12 });
     expect(bad.message).toMatch(/would leave at count|over their limit/);
   }, 60000);
+  it('reads a placed guard form in front of the band as a feature, and a ring split into parts as a frame', async () => {
+    const session = await corps();
+    const front = Array.from({ length: 12 }, (_, k) => `F${k + 1}`), back = Array.from({ length: 12 }, (_, k) => `F${k + 13}`);
+    const band = [{ members: 'brass', shape: { type: 'arc', from: { x: 25, y: 30 }, to: { x: 75, y: 30 }, bulge: 2, ranks: 2, rankInterval: '2.6 steps' } },
+      { members: 'battery', shape: { type: 'block', center: { x: 50, y: 20 }, columns: 5, interval: '2 steps' } },
+      { members: ['Guard · rifles', 'Guard · sabres'], shape: { type: 'line', from: { x: 5, y: 10 }, to: { x: 5, y: 45 } } }];
+    await call('form_place', { session, set: 1, placements: [...band,
+      // Half the flags kneel front and centre while the other half frame the back: the front plate is a flag feature.
+      { members: front, shape: { type: 'arc', from: { x: 42, y: 42 }, to: { x: 58, y: 42 }, bulge: 1 }, name: 'Front plate' },
+      { members: back, shape: { type: 'line', from: { x: 15, y: 8 }, to: { x: 85, y: 8 } }, name: 'Back plate' }] });
+    await call('set_add', { session, counts: 16 });
+    await call('form_place', { session, set: 2, placements: [...band,
+      { members: 'Guard · flags', shape: { type: 'union', mirror: true, counts: [6, 6], parts: [{ type: 'arc', center: { x: 50, y: 25 }, radiusX: 34, radiusY: 20, startAngle: 100, endAngle: 160 }, { type: 'arc', center: { x: 50, y: 25 }, radiusX: 34, radiusY: 20, startAngle: 200, endAngle: 260 }] }, name: 'Ring' }] });
+    const c = await call('show_critique', { session });
+    expect(c.sets.map((m: Out) => m.guard)).toEqual(['feature', 'frame']);
+  }, 60000);
   it('splits sections into mirrored halves on a symmetric form and picks the order from the centre out', async () => {
     const session = await corps();
     // Low brass in mirrored runs, from the centre out: euphoniums, tubas, trombones, baritones.

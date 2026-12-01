@@ -62,7 +62,7 @@ function travelsFar(p: Project, m: number, ids: string[], yards: number): boolea
 }
 export const median = (v: number[]) => { const a = [...v].sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };
 /** Where the guard stands against the band in one set: featured (in front of it centrally, or inside it), framing (beside or behind it), or neither. */
-export function guardRole(pos: Record<string, { x: number; y: number }>, guard: string[], body: string[], _axis: number, sectionOf?: (id: string) => string): 'feature' | 'frame' | 'other' {
+export function guardRole(pos: Record<string, { x: number; y: number }>, guard: string[], body: string[], _axis: number, sectionOf?: (id: string) => string, forms?: string[][]): 'feature' | 'frame' | 'other' {
   const bx = body.map(id => pos[id].x), by = body.map(id => pos[id].y), x0 = Math.min(...bx), x1 = Math.max(...bx), y0 = Math.min(...by), y1 = Math.max(...by);
   const gs = guard.map(id => pos[id]), width = Math.max(1, x1 - x0), cx = (x0 + x1) / 2;
   // In front of the band means in front of the nearest members of the band, not merely forward of its middle.
@@ -81,8 +81,19 @@ export function guardRole(pos: Record<string, { x: number; y: number }>, guard: 
     const bySection = new Map<string, string[]>(); for (const id of guard) bySection.set(sectionOf(id), [...(bySection.get(sectionOf(id)) ?? []), id]);
     if ([...bySection.values()].some(ids => ids.length >= 4 && features(ids))) return 'feature';
   }
+  // Or any placed guard form of four or more: half the flags front and centre while the rest frame is still a feature.
+  if (forms?.some(ids => ids.length >= 4 && features(ids))) return 'feature';
   const out = gs.filter(q => q.x < x0 - 1 || q.x > x1 + 1 || q.y < y0 - 1).length;
   return out >= .7 * gs.length ? 'frame' : 'other';
+}
+/** Guard members of each live form in a set, parts of one union or mirror taken together (a split ring stays one frame). */
+export function guardForms(set: Project['sets'][number], guard: ReadonlySet<string>): string[][] {
+  const groups = new Map<string, string[]>();
+  for (const f of set.liveFormations ?? []) {
+    const ids = f.members.map(m => m.performerId).filter(id => guard.has(id)), base = f.name.replace(/\s+\d+$/, '');
+    if (ids.length) groups.set(base, [...(groups.get(base) ?? []), ...ids]);
+  }
+  return [...groups.values()].filter(ids => ids.length >= 4);
 }
 /** Whether dots taken in label order run in one direction along their main axis. */
 export function inVoiceOrder(pts: { x: number; y: number }[]): boolean {
@@ -334,14 +345,15 @@ export function lint(s: Session, profile: LintProfile, options: { sets?: number[
   const body = windsAll.length >= 4 ? windsAll : batteryAll;
   if (guardPeople.length >= 4 && body.length >= 4 && p.sets.length >= 6) {
     const sectionOfId = (id: string) => p.performers.find(x => x.id === id)!.sectionId;
-    const roles = p.sets.map(set => guardRole(set.positions, guardPeople.map(x => x.id), body.map(x => x.id), p.field.width / 2, sectionOfId));
+    const guardIds = new Set(guardPeople.map(x => x.id));
+    const roles = p.sets.map(set => guardRole(set.positions, [...guardIds], body.map(x => x.id), p.field.width / 2, sectionOfId, guardForms(set, guardIds)));
     const featured = roles.filter(r => r === 'feature').length, framing = roles.filter(r => r === 'frame').length;
     const share = profile.staging?.guardFrameShare ?? .7;
-    if (!featured && framing >= share * p.sets.length) out.push({ rule: 'guard-frame', severity: 'warning', set: p.sets.length, performers: [], rationale: `The guard frames the band (flanks, corners or behind it) in ${framing} of ${p.sets.length} sets and never reads as featured: no guard section of four or more stands mostly inside an opening of the form, or in front of the band near the middle of the picture without spanning most of it (a front line across the band or two flanking groups count as framing). Give the guard (or one of its sections) staged features phrased to the music: front and centre with the band behind it, or inside an opening in the form.`, data: { framing, featured, sets: p.sets.length } });
+    if (!featured && framing >= share * p.sets.length) out.push({ rule: 'guard-frame', severity: 'warning', set: p.sets.length, performers: [], rationale: `The guard frames the band (flanks, corners or behind it) in ${framing} of ${p.sets.length} sets and never reads as featured: no guard section or placed guard form of four or more stands mostly inside an opening of the form, or in front of the band near the middle of the picture without spanning most of it (a front line across the band or two flanking groups count as framing). Give the guard (or one of its sections) staged features phrased to the music: front and centre with the band behind it, or inside an opening in the form.`, data: { framing, featured, sets: p.sets.length } });
     // Each guard section of four or more needs its own feature: rifles featured once do not make the flags more than a frame.
     const sections = [...new Set(guardPeople.map(x => x.sectionId))].map(id => ({ id, ids: guardPeople.filter(x => x.sectionId === id).map(x => x.id) })).filter(x => x.ids.length >= 4);
     if (featured && sections.length > 1) for (const sec of sections) {
-      const r = p.sets.map(set => guardRole(set.positions, sec.ids, body.map(x => x.id), p.field.width / 2));
+      const own = new Set(sec.ids), r = p.sets.map(set => guardRole(set.positions, sec.ids, body.map(x => x.id), p.field.width / 2, undefined, guardForms(set, own)));
       const f = r.filter(x => x === 'feature').length, fr = r.filter(x => x === 'frame').length, name = p.sections.find(x => x.id === sec.id)?.name ?? 'A guard section';
       if (!f && fr >= share * p.sets.length) out.push({ rule: 'guard-frame', severity: 'warning', set: p.sets.length, performers: p.performers.filter(x => x.sectionId === sec.id).map(x => x.label).slice(0, 12), rationale: `${name} frame the band in ${fr} of ${p.sets.length} sets and are never featured: not in front of the band near the middle of the picture, nor inside an opening of the form. Give them a moment: front and centre with the band opened behind them (feature_stage), or inside the form.` });
     }

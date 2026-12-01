@@ -237,7 +237,8 @@ export const analysisTools: Tool<Context>[] = [
         const [a, b] = issue.performerIds;
         // Score local fixes among the people whose travel passes near the pair's (bows reach 2 yd); the whole move confirms them.
         focusNow = pathNeighbourhood(base, mi, issue.performerIds, 3.5);
-        const now = separation(a, b), helps = (id: string, path: Project['moves'][number]['paths'][string]) => (id === a ? separation(a, b, path) : separation(a, b, undefined, path)) > now + .1;
+        // A change helps when it separates the pair clearly, or just enough to clear the widest passing distance (1 yd).
+        const now = separation(a, b), helps = (id: string, path: Project['moves'][number]['paths'][string]) => { const sep = id === a ? separation(a, b, path) : separation(a, b, undefined, path); return sep > now + .1 || (now < 1 && sep >= 1.02); };
         for (const id of [a, b].filter(id => !free(id) && windowOf(id))) {
           // Re-time a member who already holds then goes: hold longer, or arrive sooner.
           const [w0, w1] = windowOf(id)!;
