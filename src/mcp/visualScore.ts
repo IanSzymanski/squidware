@@ -138,13 +138,18 @@ export function towardFacing(toward: string | undefined): number | undefined {
 }
 
 /** Every performer's pose at a show count: facings, equipment state (silk and equipment changes so far) and the cues active now. */
-export function posesAt(project: Project, count: number, facings?: Readonly<Record<string, number>>): Record<string, Pose> {
+/** The score read once, with each cue's start count and ripple, for posing many frames of one project. */
+export interface ScoreTimeline { cues: ScoreCue[]; starts: number[]; ripples: Map<string, number>[] }
+export function scoreTimeline(project: Project): ScoreTimeline {
+  const cues = readScore(project);
+  return { cues, starts: cues.map(c => setStartCount(project, c.set - 1)), ripples: cues.map(c => rippleOffsets(project, c)) };
+}
+export function posesAt(project: Project, count: number, facings?: Readonly<Record<string, number>>, timeline: ScoreTimeline = scoreTimeline(project)): Record<string, Pose> {
   const kinds = new Map(project.sections.map(s => [s.id, sectionKind(s)])), equip = new Map(project.sections.map(s => [s.id, s.equipment]));
   const out: Record<string, Pose> = {};
   for (const p of project.performers) out[p.id] = { kind: kinds.get(p.sectionId) ?? 'other', facing: facings?.[p.id], equipment: p.appearance?.equipment ?? equip.get(p.sectionId), silk: p.appearance?.flagColor };
-  const cues = readScore(project);
-  for (const c of cues) {
-    const start = setStartCount(project, c.set - 1), local = count - start, ripple = rippleOffsets(project, c);
+  for (let k = 0; k < timeline.cues.length; k++) {
+    const c = timeline.cues[k], local = count - timeline.starts[k], ripple = timeline.ripples[k];
     for (const id of c.performers) {
       const pose = out[id]; if (!pose) continue;
       const t0 = c.start + (ripple.get(id) ?? 0), t1 = Math.max(t0, t0 + span(c));

@@ -14,7 +14,7 @@ import { encodePng, type Canvas } from '../render/raster';
 import { encodeGif } from '../render/gif';
 import { measureOf, members, sessionOf, type Context } from '../context';
 import { point, setIndex } from '../resolve';
-import { posesAt, readScore, cueText, labelRanges } from '../visualScore';
+import { posesAt, readScore, cueText, labelRanges, scoreTimeline } from '../visualScore';
 import type { Point, Project } from '../../types';
 
 const session = S.str('Session ID.');
@@ -148,13 +148,13 @@ export const renderTools: Tool<Context>[] = [
       // Strips land on whole counts (beats a reader can count); animations keep their even spacing.
       const counts = Array.from({ length: n }, (_, k) => { const t = move.counts * k / (n - 1); return strip && k > 0 && k < n - 1 ? Math.round(t) : t; });
       const boxZoom = args.zoom === undefined ? 1 : Number(args.zoom), boxFocus = boxZoom > 1 ? focusPoint(s, p.sets[index].positions, args.focus) : undefined;
-      const history: Record<string, Point[]> = {};
+      const history: Record<string, Point[]> = {}, timeline = args.view === 'box' ? scoreTimeline(p) : undefined;
       const frames = counts.map((local, k) => {
         const sample = sampleProject(p, start + local), m = measureOf(p, start + local);
         const trails = args.trails ? Object.fromEntries(Object.entries(history).map(([id, pts]) => [id, pts.slice(-6)])) : undefined;
         for (const [id, q] of Object.entries(sample.positions)) (history[id] ??= []).push(q);
         const heading = `Set ${index + 1} · ct ${Math.round(local * 100) / 100}/${move.counts}${m ? ` · m${m.measure}.${m.beat}` : ''}`;
-        if (args.view === 'box') return drawBoxView(p, { width, title: heading, subtitle: k === 0 ? 'start' : k === n - 1 ? 'arrival' : ' ', positions: sample.positions, highlight, legend: !strip, poses: posesAt(p, start + local, sample.facings), zoom: boxZoom, focus: boxFocus, props: sample.staging });
+        if (args.view === 'box') return drawBoxView(p, { width, title: heading, subtitle: k === 0 ? 'start' : k === n - 1 ? 'arrival' : ' ', positions: sample.positions, highlight, legend: !strip, poses: posesAt(p, start + local, sample.facings, timeline), zoom: boxZoom, focus: boxFocus, props: sample.staging });
         return drawChart(p, { width, compact: strip, title: heading, subtitle: k === 0 ? 'start' : k === n - 1 ? 'arrival' : ' ', positions: sample.positions, labels: strip ? 'none' : 'auto', highlight, trails, legend: !strip, facings: sample.facings });
       });
       let bytes: Uint8Array, mime = 'image/png';

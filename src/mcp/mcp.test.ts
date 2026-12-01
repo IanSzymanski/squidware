@@ -541,6 +541,12 @@ describe('render, patch, diff and audio', () => {
     const gif = path.join(tmp, 'move.gif');
     await call('render_move', { session: s.session, set: 12, format: 'gif', frames: 6, width: 400, out: gif });
     expect(fs.readFileSync(gif).subarray(0, 6).toString()).toBe('GIF89a');
+    // Six frames; after the first, each writes only what changed, with the rest transparent.
+    const boxGif = path.join(tmp, 'move-box.gif');
+    await call('render_move', { session: s.session, set: 12, format: 'gif', view: 'box', frames: 6, width: 400, out: boxGif });
+    const bytes = fs.readFileSync(boxGif), controls = [...bytes.keys()].filter(i => bytes[i] === 0x21 && bytes[i + 1] === 0xf9 && bytes[i + 2] === 4);
+    expect(controls).toHaveLength(6);
+    expect(controls.slice(1).every(i => (bytes[i + 3] & 1) === 1 && bytes[i + 6] === 255)).toBe(true);
   });
   it('applies atomic patches with inverses, refuses invalid ones and diffs stably', async () => {
     const s = await call('project_open', { path: 'examples/tether-space-show.squid' });

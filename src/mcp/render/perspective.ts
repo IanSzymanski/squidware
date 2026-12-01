@@ -29,6 +29,8 @@ const PROP_COLOURS: Record<string, RGB> = { marimba: [128, 84, 46], xylophone: [
 const SILK: RGB = [235, 70, 120], METAL: RGB = [224, 196, 120], POLE: RGB = [235, 235, 230];
 const parseHex = (h?: string): RGB | undefined => h && /^#[0-9a-f]{6}$/i.test(h) ? hex(h) : undefined;
 
+// Recently drawn empty fields, by camera and frame.
+const FIELDS = new Map<string, Canvas>();
 /** Field coordinates are x to Side 2, y toward the audience, z up; the camera sits behind the front sideline at the 50. */
 export function drawBoxView(project: Project, o: BoxViewOptions): Canvas {
   const field = project.field, fw = field.width, fh = field.height, custom = isCustomSurface(field);
@@ -46,7 +48,9 @@ export function drawBoxView(project: Project, o: BoxViewOptions): Canvas {
   const s = (width - 2 * margin) / (maxX - minX);
   const legendRows = o.legend === false ? 0 : Math.ceil(project.sections.length / Math.max(1, Math.floor(width / 170)));
   const height = Math.round(title + (maxY - minY) * s + 2 * margin + legendRows * 16 + (legendRows ? 6 : 0));
-  const c = new Canvas(width, height, PAPER);
+  // The field depends only on the camera and the frame, so frames of one animation start from a copy of it.
+  const fieldKey = JSON.stringify([field, zoom, fx, fy, width, height, title, o.distance, o.elevation]), cached = FIELDS.get(fieldKey);
+  const c = cached ? cached.copy() : new Canvas(width, height, PAPER);
   const at = (x: number, y: number, z = 0): [number, number] => { const p = raw(x, y, z); return [margin + (p.x - minX) * s, title + margin + (p.y - minY) * s]; };
   // Nothing at or behind the camera's own depth is drawn (a zoomed camera stands over the front of the field).
   const yLimit = cam[1] - 2, clampY = (y: number) => Math.min(y, yLimit);
@@ -54,6 +58,8 @@ export function drawBoxView(project: Project, o: BoxViewOptions): Canvas {
   // Line widths shrink with distance; scale is pixels per yard at that depth.
   const pxPerYard = (y: number) => s / raw(fw / 2, y).depth;
   const seg = (x0: number, y0: number, x1: number, y1: number, w: number, alpha: number) => { if (y0 > yLimit && y1 > yLimit) return; y0 = clampY(y0); y1 = clampY(y1); const a = at(x0, y0), b = at(x1, y1); c.line(a[0], a[1], b[0], b[1], Math.max(.8, w * pxPerYard((y0 + y1) / 2)), LINE, alpha); };
+  if (!cached) drawField();
+  function drawField() {
   quad(-pad, -pad, fw + pad, fh + pad, mixRGB(GRASS, INK, .25));
   quad(0, 0, fw, fh, GRASS);
   if (!custom) {
@@ -68,6 +74,9 @@ export function drawBoxView(project: Project, o: BoxViewOptions): Canvas {
     }
   } else {
     seg(0, 0, fw, 0, .15, .9); seg(0, fh, fw, fh, .15, .9); seg(0, 0, 0, fh, .15, .9); seg(fw, 0, fw, fh, .15, .9); seg(fw / 2, 0, fw / 2, fh, .1, .5);
+  }
+  FIELDS.set(fieldKey, c.copy());
+  if (FIELDS.size > 8) FIELDS.delete(FIELDS.keys().next().value!);
   }
   // Performers back to front: a body stroke from the feet to the shoulders and a head, sized by distance.
   const color = new Map(project.sections.map(x => [x.id, hex(x.color)])), sectionOf = new Map(project.performers.map(p => [p.id, p.sectionId]));

@@ -14,10 +14,13 @@ const clamp01 = (v: number) => v < 0 ? 0 : v > 1 ? 1 : v;
 
 export class Canvas {
   readonly data: Uint8Array;
-  constructor(readonly width: number, readonly height: number, background: RGB = [255, 255, 255]) {
+  constructor(readonly width: number, readonly height: number, background: RGB = [255, 255, 255], from?: Uint8Array) {
     this.data = new Uint8Array(width * height * 3);
+    if (from) { this.data.set(from); return; }
     for (let i = 0; i < width * height; i++) { this.data[i * 3] = background[0]; this.data[i * 3 + 1] = background[1]; this.data[i * 3 + 2] = background[2]; }
   }
+  /** A copy of this canvas. */
+  copy(): Canvas { return new Canvas(this.width, this.height, undefined, this.data); }
   blend(x: number, y: number, c: RGB, a: number) {
     if (a <= 0 || x < 0 || y < 0 || x >= this.width || y >= this.height) return;
     const i = (y * this.width + x) * 3, d = this.data;
@@ -69,16 +72,15 @@ export class Canvas {
     }
   }
   triangle(a: [number, number], b: [number, number], c3: [number, number], c: RGB, alpha = 1) {
-    const ax = Math.floor(Math.min(a[0], b[0], c3[0])), bx = Math.ceil(Math.max(a[0], b[0], c3[0])), ay = Math.floor(Math.min(a[1], b[1], c3[1])), by = Math.ceil(Math.max(a[1], b[1], c3[1]));
+    const ax = Math.max(0, Math.floor(Math.min(a[0], b[0], c3[0]))), bx = Math.min(this.width - 1, Math.ceil(Math.max(a[0], b[0], c3[0])));
+    const ay = Math.max(0, Math.floor(Math.min(a[1], b[1], c3[1]))), by = Math.min(this.height - 1, Math.ceil(Math.max(a[1], b[1], c3[1])));
     const edge = (p: [number, number], q: [number, number], x: number, y: number) => (q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0]);
     const area = edge(a, b, c3[0], c3[1]);
     if (Math.abs(area) < 1e-9) return;
+    // Four samples per pixel; a sample counts when it is on the inner side of all three edges.
+    const inside = (px: number, py: number) => { const w0 = edge(b, c3, px, py), w1 = edge(c3, a, px, py), w2 = edge(a, b, px, py); return area > 0 ? w0 >= 0 && w1 >= 0 && w2 >= 0 : w0 <= 0 && w1 <= 0 && w2 <= 0; };
     for (let y = ay; y <= by; y++) for (let x = ax; x <= bx; x++) {
-      let hits = 0;
-      for (const [ox, oy] of [[.25, .25], [.75, .25], [.25, .75], [.75, .75]]) {
-        const px = x + ox, py = y + oy, w0 = edge(b, c3, px, py), w1 = edge(c3, a, px, py), w2 = edge(a, b, px, py);
-        if ((w0 >= 0 && w1 >= 0 && w2 >= 0 && area > 0) || (w0 <= 0 && w1 <= 0 && w2 <= 0 && area < 0)) hits++;
-      }
+      const hits = (inside(x + .25, y + .25) ? 1 : 0) + (inside(x + .75, y + .25) ? 1 : 0) + (inside(x + .25, y + .75) ? 1 : 0) + (inside(x + .75, y + .75) ? 1 : 0);
       if (hits) this.blend(x, y, c, hits / 4 * alpha);
     }
   }
