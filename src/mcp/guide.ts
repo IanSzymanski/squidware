@@ -8,6 +8,7 @@ export const GUIDE = `# Writing drill with Squidware MCP
 
 ## Conventions
 - Field: x = 0 at the Side 1 goal line, 100 at Side 2; y = 0 at the back sideline, 53.33 at the front sideline (audience). College hashes are 20 yd from each sideline; high school hashes 17.78 yd.
+- Read a result's "Notice:" (and data.notices): a value that changed meaning in an update, or a parameter the tool ignored for the options you chose.
 - Steps are 8 to 5: 1 step = 0.625 yd. Step size reads "6 to 5" = 6 steps per 5 yards (0.83 yd per count). Bigger numbers are smaller steps.
 - Lengths: bare numbers are yards in shapes and points, but move_transform translate and dots_shift count steps unless you pass unit: "yards". Text works everywhere: "4 steps", "2.5 yd", "30 ft". On an indoor floor give points in feet as {x, y, unit: "ft"}.
 - Counts are the meter's denominator beats (6/8 counts eighth notes). Tempo is counts per minute.

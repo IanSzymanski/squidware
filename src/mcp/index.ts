@@ -20,8 +20,9 @@ import { audioTools } from './tools/audio';
 import { visualTools } from './tools/visual';
 import { critiqueTools } from './tools/critique';
 import { phraseTools } from './tools/phrase';
+import { parameterAdvice } from './advice';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.5.0';
 export const allTools: Tool<Context>[] = [...projectTools, ...formTools, ...motionTools, ...renderTools, ...analysisTools, ...lintTools, ...queryTools, ...visualTools, ...phraseTools, ...critiqueTools, ...audioTools];
 
 function root() { return process.env.SQUIDWARE_ROOT ?? process.cwd(); }
@@ -50,5 +51,5 @@ export const prompts: Prompt[] = [
 ];
 
 export function createServer(cwd = process.cwd(), log: (m: string) => void = () => {}) {
-  return new McpServer({ name: 'squidware-mcp', title: 'Squidware drill writing', version: VERSION, instructions: INSTRUCTIONS }, allTools, resources(), prompts, createContext(cwd), log);
+  return new McpServer({ name: 'squidware-mcp', title: 'Squidware drill writing', version: VERSION, instructions: INSTRUCTIONS }, allTools, resources(), prompts, createContext(cwd), log, parameterAdvice());
 }

@@ -702,6 +702,27 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     expect(c.sets[0].forms).toEqual(expect.arrayContaining(['line', 'arc', 'zig-zag']));
     expect(c.sets[0].forms).not.toContain('free (text or points)');
   }, 60000);
+  it('says once when a value changed meaning, and every time a parameter is ignored', async () => {
+    const fresh = createServer(process.cwd());
+    const run = async (name: string, args: Record<string, unknown>) => { const r = await fresh.call(name, args) as { content: { text: string }[]; structuredContent: Out; isError?: boolean }; return { text: r.content[0].text.split('\n')[0], data: r.structuredContent }; };
+    const session = (await run('project_create', { title: 'Notices', preset: 'dci-open-class-80' })).data.session;
+    await run('set_add', { session, counts: 16 });
+    const keep = { members: 'Trumpets', shape: { type: 'line', center: '50, front hash', length: 16 }, assign: 'keep-order', sectionOrder: ['Trumpets'] };
+    const first = await run('form_preview', { session, set: 2, placements: [keep] });
+    expect(first.data.notices.join(' ')).toMatch(/"keep-order" changed meaning/);
+    expect(first.data.notices.join(' ')).toMatch(/placements\[0\]: assign "keep-order" does not read "sectionOrder"/);
+    expect(first.text).toMatch(/Notice: /);
+    // The meaning change is told once per connection; the ignored parameter every time.
+    const again = await run('form_preview', { session, set: 2, placements: [keep] });
+    expect(again.data.notices.join(' ')).not.toMatch(/changed meaning/);
+    expect(again.data.notices).toHaveLength(1);
+    const turn = await run('move_transform', { session, set: 2, members: 'Trumpets', op: 'translate', forward: 2, degrees: 30 });
+    expect(turn.data.notices[0]).toMatch(/op "translate" does not read "degrees"/);
+    const wave = await run('move_schedule', { session, set: 2, members: 'Trumpets', pattern: 'ripple', counts: 1, spread: 4 });
+    expect(wave.data.notices.join(' ')).toMatch(/counts and spread both given: spread .* was used/);
+    const clean = await run('move_schedule', { session, set: 2, members: 'Trumpets', pattern: 'late', counts: 2 });
+    expect(clean.data.notices).toBeUndefined();
+  }, 60000);
   it('splits sections into mirrored halves on a symmetric form and picks the order from the centre out', async () => {
     const session = await corps();
     // Low brass in mirrored runs, from the centre out: euphoniums, tubas, trombones, baritones.

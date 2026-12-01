@@ -24,7 +24,9 @@ export class McpServer<C> {
   private readonly byName: Map<string, Tool<C>>;
   constructor(private readonly info: { name: string; title: string; version: string; instructions: string },
     readonly tools: Tool<C>[], private readonly resources: Resource[], private readonly prompts: Prompt[], private readonly context: C,
-    private readonly log: (message: string) => void = () => {}) {
+    private readonly log: (message: string) => void = () => {},
+    /** Notices about a call's parameters (meaning changes, ignored or conflicting parameters), added to its result. */
+    private readonly advise?: (name: string, args: Record<string, unknown>) => string[]) {
     this.byName = new Map(tools.map(t => [t.name, t]));
     if (this.byName.size !== tools.length) throw new Error('Duplicate tool names.');
   }
@@ -86,13 +88,16 @@ export class McpServer<C> {
     if (!tool) throw new RpcError(-32602, `Unknown tool ${name}. Call tools/list for the ${this.tools.length} available tools.`);
     const problems = check(tool.inputSchema, args);
     if (problems.length) return this.failure(`Invalid arguments for ${name}: ${problems.slice(0, 8).map(p => `${p.path} ${p.message}`).join('; ')}`, { problems });
+    const notices = this.advise?.(name, args) ?? [];
     try {
-      const out = await tool.run(args, this.context);
+      const raw = await tool.run(args, this.context);
+      // Notices lead the summary's tail and travel in the data, so a reader of either sees them.
+      const out = !notices.length ? raw : { ...raw, summary: `${raw.summary} Notice: ${notices.join(' ')}`, data: raw.data !== undefined && typeof raw.data === 'object' && !Array.isArray(raw.data) ? { ...(raw.data as object), notices } : raw.data ?? { notices } };
       const content: unknown[] = [{ type: 'text', text: out.data === undefined ? out.summary : `${out.summary}\n${JSON.stringify(out.data)}` }];
       for (const image of out.images ?? []) content.push({ type: 'image', data: image.data, mimeType: image.mimeType });
       return { content, ...(out.data !== undefined && typeof out.data === 'object' && !Array.isArray(out.data) ? { structuredContent: out.data } : {}) };
     } catch (e) {
-      if (e instanceof ToolError) return this.failure(e.message, e.details);
+      if (e instanceof ToolError) return this.failure(notices.length ? `${e.message} Notice: ${notices.join(' ')}` : e.message, e.details);
       this.log(`tool ${name} failed: ${(e as Error).stack ?? e}`);
       return this.failure(`${name} failed: ${(e as Error).message}`);
     }

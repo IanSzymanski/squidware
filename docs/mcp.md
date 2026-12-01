@@ -40,6 +40,7 @@ Without an MCP client, `scripts/mcp-client.mjs` drives the server from a shell o
 | Step size | "6 to 5" means 6 steps per 5 yards (0.83 yd per step). Compound meters step on the beat group (6/8 steps every 3 counts). |
 | Sets | Numbered from 1; Set 1 is the opening picture. Each later set owns its incoming move (counts, tempo, paths, group movement). `arriveAt: {mark: "B", measure: 5}` is the fifth bar of B. |
 | Counts | The meter's denominator beats (6/8 counts eighth notes). Tempo is counts per minute. Odd meters state their grouping: `"7/8:3+2+2"` or `"7/8 (2+2+3)"`. |
+| Notices | A result may end its summary with `Notice:` and carry `notices` in its data: a value whose meaning changed in a server update (told once per connection: `assign: "keep-order"`, `assign: "battery"`, `fit: true`), or a parameter the call gave that the tool does not read for the options chosen (an op's or pattern's fields given to another op or pattern, `counts` with `spread`, `sectionOrder` or `rankSections` on an assignment that ignores them). |
 
 ### Choosing performers
 
