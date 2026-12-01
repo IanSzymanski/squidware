@@ -642,8 +642,9 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     const a = await call('analysis_run', { session, set: 2 });
     expect(a.counts.danger).toBe(0);
     // move_schedule sequence: given sections leave in turn, or the tool picks the order.
-    const s2 = await call('move_schedule', { session, set: 2, members: 'battery', pattern: 'sequence', sections: ['Snares', 'Tenors', 'Bass drums', 'Cymbals'], counts: 2 });
-    expect(s2.steps.map((x: Out) => `${x.group} ${x.counts}`)).toEqual(['Tenors 2', 'Bass drums 4', 'Cymbals 6']);
+    // A sequence that would make the move worse than the timing it has now is not written, even when asked for by name.
+    const s2 = await fails('move_schedule', { session, set: 2, members: 'battery', pattern: 'sequence', sections: ['Snares', 'Tenors', 'Bass drums', 'Cymbals'], counts: 2 });
+    expect(s2.message).toMatch(/would make the move into Set 2 worse \(close passes \d+ → \d+/);
     const auto = await call('move_schedule', { session, set: 2, members: 'battery', pattern: 'sequence' });
     expect(auto.closePassesAfter ?? auto.closePassesBefore).toBeLessThanOrEqual(auto.closePassesBefore);
     const bad = await fails('move_schedule', { session, set: 2, members: 'battery', pattern: 'sequence', sections: ['Snares', 'Tenors', 'Bass drums', 'Cymbals'], counts: 12 });
@@ -901,7 +902,11 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     expect(a.counts.danger).toBe(0);
     // A form grows member by member from its centre out.
     await call('set_add', { session, counts: 24, name: 'Star' });
-    const g = await call('staggered_development', { session, set: dest + 2, placements: [{ members: ['Sopranos', 'Mellophones'], shape: { type: 'circle', center: { x: 50, y: 30 }, radius: 10 }, name: 'Star' }], style: 'grow' });
+    const star = [{ members: ['Sopranos', 'Mellophones'], shape: { type: 'circle', center: { x: 50, y: 30 }, radius: 10 }, name: 'Star' }];
+    // Growing it adds close passes against everyone arriving together, so it is refused unless forced.
+    const refused = await fails('staggered_development', { session, set: dest + 2, placements: star, style: 'grow' });
+    expect(refused.message).toMatch(/would make the move worse than everyone travelling together .*force: true develops anyway/);
+    const g = await call('staggered_development', { session, set: dest + 2, placements: star, style: 'grow', force: true });
     expect(g.by).toBe('member');
     expect(g.groups).toHaveLength(40);
     await expect(call('staggered_development', { session, set: dest + 2, members: 'Tubas' })).rejects.toThrow(/Nobody to develop/);

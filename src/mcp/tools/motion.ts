@@ -13,7 +13,7 @@ import { S } from '../schema';
 import { ToolError, type Tool } from '../server';
 import { edit, labels, members, placeDots, sessionOf, setFacts, type Context } from '../context';
 import { angle, describe, length, point, setIndex, setLabel, type PointInput } from '../resolve';
-import { moveReport } from './forms';
+import { moveLintCount, moveReport, withMoveCopy } from './forms';
 import { pulseAt, strideText } from '../metrics';
 import { setStartCount } from '../../domain';
 import { resolveAnalysisRules } from '../../analysis/rules';
@@ -116,6 +116,16 @@ function sequenceMove(s: Parameters<typeof members>[0], index: number, people: P
   // Before: the members as they travel now (their current timing); after: as sequenced.
   const before = tally(moversOf(jp, index, new Set(others.map(o => o.id))), others), after = scheduleTally(C, groups, steps, others);
   if (!steps.length) return { summary: `No sequence of ${groups.map(g => g.name).join(', ')} clears close passes in the move into ${setLabel(p, index)} (${before.danger + before.close} now); nothing changed.`, data: { closePassesBefore: before.danger + before.close } };
+  // Never keep a sequence that adds dangers or close passes against the timing these members have now, or that the lint
+  // finds worse on the move as written.
+  const trial = withMoveCopy(p, mi); for (const g of groups) for (const m of g.members) delete trial.moves[mi].paths[m.id]; applySequence(trial, index, groups, steps);
+  const was = moveLintCount(s, p, index), now = moveLintCount(s, trial, index);
+  const worse = after.danger > before.danger || after.danger + after.close > before.danger + before.close || now.passes > was.passes || now.steps > was.steps;
+  if (worse) {
+    const what = `close passes ${before.danger + before.close} → ${after.danger + after.close}${after.danger || before.danger ? ` (danger ${before.danger} → ${after.danger})` : ''}, lint close passes ${was.passes} → ${now.passes}${now.steps > was.steps ? `, step-size warnings for ${was.steps} → ${now.steps} performer(s)` : ''}`;
+    if (args.sections) throw new ToolError(`That sequence would make the move into ${setLabel(p, index)} worse (${what}); nothing changed. Leave sections out, use fewer counts between them, or write single holds with pattern late or early.`);
+    return { summary: `No sequence of ${groups.map(g => g.name).join(', ')} improves on the timing they have now in the move into ${setLabel(p, index)} (the best found: ${what}); nothing changed.`, data: { closePassesBefore: before.danger + before.close, best: { steps, closePassesAfter: after.danger + after.close } } };
+  }
   const { project } = edit(s, `Sequence ${groups.map(g => g.name).join(', ')} into ${setLabel(p, index)}`, draft => { for (const g of groups) for (const m of g.members) delete draft.moves[mi].paths[m.id]; applySequence(draft, index, groups, steps); });
   return { summary: `Sequenced the move into ${setLabel(project, index)}: ${sequenceText(steps, groups.map(g => g.name))} (close passes ${before.danger + before.close} → ${after.danger + after.close}${after.danger ? `, ${after.danger} danger` : ''}).`,
     data: { steps, closePassesBefore: before.danger + before.close, closePassesAfter: after.danger + after.close, incomingMove: moveReport(project, index, new Set(groups.flatMap(g => g.members.map(m => m.id))), s) } };

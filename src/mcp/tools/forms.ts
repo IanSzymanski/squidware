@@ -653,6 +653,15 @@ function report(project: Project, index: number, plans: Planned[]) {
 }
 
 /** Staggers the placed sections (who leaves first, who holds) when that clears close passes; writes into the draft. */
+/** The lint's verdict on one move, to judge a re-timing on the move as written: close-pass pairs and the performers in
+ * step-size warnings. A tool that re-times a move keeps the result only if neither goes up. */
+export function moveLintCount(s: Session, project: Project, index: number): { passes: number; steps: number } {
+  const w = moveLintWarnings(s, project, index);
+  return { passes: w.filter(x => x.rule === 'close-pass').reduce((a, x) => a + ((x.data?.pairs as unknown[] | undefined)?.length ?? 0), 0), steps: w.filter(x => x.rule === 'step-size').reduce((a, x) => a + x.performers.length, 0) };
+}
+/** The project with one move's paths copied, so a re-timing can be tried on it. */
+export const withMoveCopy = (project: Project, mi: number): Project => ({ ...project, moves: project.moves.map((m, k) => k === mi ? { ...m, paths: { ...m.paths } } : m) });
+
 export function sequencePlaced(s: Session, draft: Project, index: number, ids: string[], names?: Map<string, string>) {
   const mi = index - 1, jp = judged(s, mi, draft), label = new Map(draft.performers.map(p => [p.id, p]));
   const keyOf = (p: Performer) => names?.get(p.id) ?? draft.sections.find(x => x.id === p.sectionId)?.name ?? p.sectionId;
@@ -665,11 +674,17 @@ export function sequencePlaced(s: Session, draft: Project, index: number, ids: s
   const others = moversOf(jp, index, new Set(found.groups.flatMap(g => g.members.map(m => m.id))));
   const plan = refineMembers(draft.moves[mi].counts, found.groups, found.plan, others), all = { groups: found.groups };
   const before = plan.before.danger + plan.before.close, after = plan.after.danger + plan.after.close;
-  const applied = weight(plan.after) < weight(plan.before) && (plan.steps.length > 0 || !!plan.members);
+  // Kept only when it adds neither dangers nor close passes, by the plan's own count and by the lint on the move as written.
+  let applied = plan.after.danger <= plan.before.danger && after <= before && weight(plan.after) < weight(plan.before) && (plan.steps.length > 0 || !!plan.members), lintWorse = false;
+  if (applied) {
+    const trial = withMoveCopy(draft, mi); applySequence(trial, index, all.groups, plan.steps, plan.members);
+    const was = moveLintCount(s, draft, index), now = moveLintCount(s, trial, index);
+    if (now.passes > was.passes || now.steps > was.steps) { applied = false; lintWorse = true; }
+  }
   if (process.env.SQUIDWARE_DEBUG_SEQ) process.stderr.write(`sequence ${index + 1}: groups ${found.groups.map(g => `${g.name}(${g.members.length})`).join(' ')} steps ${JSON.stringify(plan.steps)} members ${JSON.stringify(plan.members ?? {})} before ${JSON.stringify(plan.before)} after ${JSON.stringify({ ...plan.after, pairs: plan.after.pairs?.slice(0, 6) })}\n`);
   if (applied) applySequence(draft, index, all.groups, plan.steps, plan.members);
   const extra = plan.members ? Object.entries(plan.members).map(([id, [a, b]]) => `${label.get(id)!.label} travels counts ${a} to ${b}`) : [];
-  const text = applied ? [plan.steps.length ? sequenceText(plan.steps, all.groups.map(g => g.name)) : '', ...extra].filter(Boolean).join('; ') : before ? 'no stagger of these sections lowers the close passes' : 'no close passes to clear';
+  const text = applied ? [plan.steps.length ? sequenceText(plan.steps, all.groups.map(g => g.name)) : '', ...extra].filter(Boolean).join('; ') : lintWorse ? 'the best stagger found would add close passes or step-size warnings on the move as written, so the timing is unchanged' : before ? 'no stagger of these sections lowers the close passes without adding others' : 'no close passes to clear';
   return { applied, text, closePassesBefore: before, closePassesAfter: applied ? after : before, ...(applied ? { calls: [...plan.steps.map(st => ({ tool: 'move_schedule', args: { set: index + 1, members: all.groups.find(g => g.name === st.group)!.members.map(m => label.get(m.id)!.label), pattern: st.mode, counts: st.counts } })), ...Object.entries(plan.members ?? {}).map(([id, [a, b]]) => ({ tool: 'move_schedule', args: { set: index + 1, members: label.get(id)!.label, pattern: 'window', start: a, end: b } }))] } : {}) };
 }
 

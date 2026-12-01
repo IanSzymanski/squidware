@@ -16,7 +16,7 @@ import { judged, stepLimitFor } from '../strides';
 import { moversOf, tally, timedTrack, type Mover } from '../transit';
 import { sectionKind } from '../cast';
 import { RIPPLE_ORDERS, cueText, notesWith, readScore, type ScoreCue, type ScoreKind } from '../visualScore';
-import { applyPlans, moveReport, planPlacements } from './forms';
+import { applyPlans, moveLintCount, moveReport, planPlacements } from './forms';
 import { guardRole, moveLintWarnings } from './lint';
 import { renumber, uniqueSetId } from './project';
 import { renderSetImage } from './render';
@@ -147,7 +147,14 @@ async function develop(args: Record<string, unknown>, ctx: Context) {
   const straight = tally(movers.map(p => ({ id: p.id, spacing: spacing(p.id), track: timedTrack(from[p.id], to[p.id], C, 0, C) })), others);
   const windowOf = new Map<string, [number, number]>(); groups.forEach((g, k) => g.ids.forEach(id => windowOf.set(id, windows[k])));
   const developed = tally(movers.map(p => { const [a, b] = windowOf.get(p.id)!; return { id: p.id, spacing: spacing(p.id), track: timedTrack(from[p.id], to[p.id], C, a, b) }; }), others);
+  const was = moveLintCount(s, draft, index);
   for (const p of movers) { const [a, b] = windowOf.get(p.id)!; if (a > 1e-9 || b < C - 1e-9) move.paths[p.id] = windowPath(a, b, C); else delete move.paths[p.id]; }
+  // A development is kept only if it adds no dangers or close passes against everyone travelling together, by the plan's
+  // count and by the lint on the move as written (force writes it anyway).
+  const now = moveLintCount(s, draft, index), together = straight.danger + straight.close, apart = developed.danger + developed.close;
+  if (!args.force && (developed.danger > straight.danger || apart > together || now.passes > was.passes || now.steps > was.steps)) {
+    throw new ToolError(`Developing ${groups.length} group(s) in turn into ${setLabel(s.project, index)} would make the move worse than everyone travelling together (close passes ${together} → ${apart}${developed.danger || straight.danger ? `, danger ${straight.danger} → ${developed.danger}` : ''}; lint close passes ${was.passes} → ${now.passes}${now.steps > was.steps ? `, step-size warnings for ${was.steps} → ${now.steps} performer(s)` : ''}); nothing changed. ${orderArg !== 'clear' ? 'Try order: "clear" (the order that passes fewest people), ' : 'Try '}by: "form" or fewer groups, a smaller gap, or a picture whose sections do not cross on the way; force: true develops anyway.`);
+  }
   // sets: a set at each arrival so the development reads in the drill book (the move is split there, motion unchanged).
   let written: { name: string; at: number }[] = [];
   if (args.sets) {
@@ -333,7 +340,7 @@ export const phraseTools: Tool<Context>[] = [
   {
     name: 'staggered_development', title: 'Staggered development',
     description: 'Develops a picture over a phrase, as drill writers stage a build: the sections (or forms, or single members) reach the new picture in turn instead of all at once. Give placements to place the picture first (as form_place), or develop the move into a set already placed. style: "arrive" (everyone leaves together and the groups land in turn, default), "leave" (the groups peel off in turn and land together), "canon" (equal travel, staggered), "grow" (the form builds member by member, from its centre out unless order says otherwise). by: section (default), form or member. order: clear (default for sections and forms: the order that passes fewest people), nearest-first, farthest-first, front-to-back, back-to-front, side1-to-side2, side2-to-side1, center-out, outside-in, or a list of group names. The counts between arrivals are as wide as every group’s stride limit allows (gap asks for fewer). sets: true writes a set at each arrival, so the development reads in the drill book and on the dot sheets. Reports each group’s window, the close passes travelling together and developed, and the move’s lint.',
-    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to develop.' }, placements: placementsS, members: { description: 'Who develops (default: the placed members, or everyone who moves).' }, style: S.enum(['arrive', 'leave', 'canon', 'grow']), by: S.enum(['section', 'form', 'member']), order: { description: 'Order of the groups: a keyword or a list of group names.' }, gap: S.num('Counts between successive arrivals (or departures); default as wide as strides allow.'), sets: S.bool('Write a set at each arrival.'), name: S.str('Base name for the arrival sets.'), image: S.bool(), imageWidth: S.int() }, ['session', 'set']),
+    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to develop.' }, placements: placementsS, members: { description: 'Who develops (default: the placed members, or everyone who moves).' }, style: S.enum(['arrive', 'leave', 'canon', 'grow']), by: S.enum(['section', 'form', 'member']), order: { description: 'Order of the groups: a keyword or a list of group names.' }, gap: S.num('Counts between successive arrivals (or departures); default as wide as strides allow.'), sets: S.bool('Write a set at each arrival.'), force: S.bool('Develop even when it adds close passes or dangers against everyone travelling together (refused otherwise).'), name: S.str('Base name for the arrival sets.'), image: S.bool(), imageWidth: S.int() }, ['session', 'set']),
     run: (args, ctx) => develop(args, ctx),
   },
   {
