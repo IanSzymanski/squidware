@@ -744,7 +744,7 @@ function quickScore(s: Session, project: Project, index: number): number {
       if (s.fixed.has(p.id)) continue;
       const a = project.sets[k - 1].positions[p.id], b = project.sets[k].positions[p.id]; if (!a || !b || project.moves[k - 1].paths[p.id]) continue;
       const lim = stepLimitFor(s, project, k - 1, p, a, b) ?? resolveAnalysisRules(jp, k - 1, p).maximumStride;
-      if (dist(a, b) / C > lim * 1.02) total += 2;
+      if (dist(a, b) / C > lim) total += 2;
     }
   }
   return total;

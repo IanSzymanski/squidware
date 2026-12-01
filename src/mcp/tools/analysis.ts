@@ -297,7 +297,7 @@ export const analysisTools: Tool<Context>[] = [
       const delays = sequenceDelays(base, index, 6);
       const jb = judged(s, mi, base), limitOf = (p: Project['performers'][number], a: Point, b: Point) => stepLimitFor(s, base, mi, p, a, b) ?? resolveAnalysisRules(jb, mi, p).maximumStride;
       // A group that holds d counts travels the same way in fewer counts: only holds that keep every step within its limit.
-      const fitsIn = (ids: string[], time: number) => ids.every(id => { const p = base.performers.find(x => x.id === id)!, a = base.sets[mi].positions[id], b = base.sets[index].positions[id]; return dist(a, b) / time <= limitOf(p, a, b) * 1.02; });
+      const fitsIn = (ids: string[], time: number) => ids.every(id => { const p = base.performers.find(x => x.id === id)!, a = base.sets[mi].positions[id], b = base.sets[index].positions[id]; return dist(a, b) / time <= limitOf(p, a, b); });
       if (strategies.has('regroup') && collisions >= 2) for (const [name] of [...involved].sort((a, b) => b[1] - a[1]).slice(0, 2)) {
         const ids = groupIds(name); if (ids.length < 2) continue;
         focusNow = new Set([...around, ...ids]);

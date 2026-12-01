@@ -119,6 +119,7 @@ async function develop(args: Record<string, unknown>, ctx: Context) {
   // How long each group needs to travel within its stride limit at this move's tempo.
   const jp = judged(s, mi, draft), person = new Map(draft.performers.map(p => [p.id, p]));
   const limit = (id: string) => stepLimitFor(s, draft, mi, person.get(id)!, from[id], to[id]) ?? resolveAnalysisRules(jp, mi, person.get(id)!).maximumStride;
+  // Counts each group needs at its stride limit (timing written here never goes over it: analysis_run flags any step that does).
   const needs = groups.map(g => Math.max(...g.ids.map(id => dist(from[id], to[id]) / limit(id))));
   const tooLong = groups.filter((_, k) => needs[k] > C + 1e-6);
   if (tooLong.length) throw new ToolError(`${tooLong.map(g => g.name).slice(0, 6).join(', ')} cannot reach the new picture in ${C} counts even moving the whole time (they need about ${Math.ceil(Math.max(...needs))}). Give the move more counts or bring the picture closer (form_place fit).`);

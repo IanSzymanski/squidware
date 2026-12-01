@@ -275,7 +275,7 @@ export function voicedAssign(input: VoicedInput): VoicedResult {
     const movers = people.map((p, i) => ({ id: p.id, spacing: input.spacing[i], track: straightTrack(from[i], points[slotOf[i]], counts) }));
     const t = tally(movers, input.others);
     let overs = 0, travel = 0;
-    people.forEach((_, i) => { const d = dist(from[i], points[slotOf[i]]), lim = input.limit(i, points[slotOf[i]]); travel += d * d; if (lim !== undefined && d / counts > lim * 1.02) overs++; });
+    people.forEach((_, i) => { const d = dist(from[i], points[slotOf[i]]), lim = input.limit(i, points[slotOf[i]]); travel += d * d; if (lim !== undefined && d / counts > lim) overs++; });
     return { tally: t, overs, travel, key: [weight(t) + 2 * overs, t.crossings, travel] as const };
   };
   const better = (a: readonly number[], b: readonly number[]) => a[0] < b[0] - 1e-9 || (Math.abs(a[0] - b[0]) <= 1e-9 && (a[1] < b[1] || (a[1] === b[1] && a[2] < b[2] - 1e-6)));
@@ -352,7 +352,7 @@ export function planSequence(counts: number, groups: SeqGroup[], others: Mover[]
     const list: (SeqStep | undefined)[] = [undefined];
     for (const d of delays) {
       if (!(d > 0 && d < counts)) continue;
-      const fits = g.members.every(m => m.limit === undefined || dist(m.from, m.to) / (counts - d) <= m.limit * 1.02);
+      const fits = g.members.every(m => m.limit === undefined || dist(m.from, m.to) / (counts - d) <= m.limit);
       if (!fits) continue;
       list.push({ group: g.name, mode: 'late', counts: d });
       if (options.early !== false) list.push({ group: g.name, mode: 'early', counts: d });
@@ -451,7 +451,7 @@ export function scheduleTally(counts: number, groups: SeqGroup[], steps: SeqStep
 }
 /** Members whose steps would go over their limit with this schedule. */
 export function scheduleOvers(counts: number, groups: SeqGroup[], steps: SeqStep[]): string[] {
-  return groups.flatMap(g => { const c = steps.find(x => x.group === g.name), time = counts - (c?.counts ?? 0); return g.members.filter(m => m.limit !== undefined && dist(m.from, m.to) / time > m.limit * 1.02).map(m => m.id); });
+  return groups.flatMap(g => { const c = steps.find(x => x.group === g.name), time = counts - (c?.counts ?? 0); return g.members.filter(m => m.limit !== undefined && dist(m.from, m.to) / time > m.limit).map(m => m.id); });
 }
 
 /** The groups that take part in close passes now, with everyone else as fixed movers: what is worth sequencing. */
@@ -494,7 +494,7 @@ export function refineMembers(counts: number, groups: SeqGroup[], plan: SeqPlan,
     for (const id of ids) {
       const m = member.get(id)!, [a, b] = window.get(id)!;
       for (const d of [1, 2, 3, 4]) for (const w of [[a + d, b], [a, b - d]] as [number, number][]) {
-        if (w[1] - w[0] < 1 || (m.limit !== undefined && dist(m.from, m.to) / (w[1] - w[0]) > m.limit * 1.02)) continue;
+        if (w[1] - w[0] < 1 || (m.limit !== undefined && dist(m.from, m.to) / (w[1] - w[0]) > m.limit)) continue;
         window.set(id, w); const t = tally(movers(), others, true); window.set(id, [a, b]);
         if (weight(t) < weight(pick?.t ?? best)) pick = { id, w, t };
       }
