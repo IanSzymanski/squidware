@@ -211,6 +211,14 @@ export function voicedAssign(input: VoicedInput): VoicedResult {
       for (const o of [base, [...base].reverse()]) for (let i = 0; i < o.length; i++) for (let j = 0; j < o.length; j++) if (i !== j) { const m = [...o]; const [x] = m.splice(i, 1); m.splice(j, 0, x); set.set(m.join('|'), m); }
       orders = [...set.values()];
     }
+    // Mirrored halves split every section in two except the one at the centre: a voice section (the bass line) takes the
+    // centre, so it stays one run in voice order (first from the centre out, last from the outside in).
+    const voiced = input.symmetric && pr.seqs.some(sq => sq.kind === 'symmetric') ? secs.find(sec => input.voice.has(sec) && (bySection.get(sec)?.length ?? 0) > 1) : undefined;
+    if (voiced) {
+      const atCentre = (o: string[]) => (input.symmetric === 'outside-in' ? o[o.length - 1] : o[0]) === voiced;
+      const kept = orders.filter(atCentre), rest = secs.filter(sec => sec !== voiced);
+      orders = kept.length ? kept : [input.symmetric === 'outside-in' ? [...rest, voiced] : [voiced, ...rest]];
+    }
     pr.seqs.forEach((sq, si) => {
       const N = sq.slots.length, px = [0], py = [0];
       const ring = sq.closed ? [...sq.slots, ...sq.slots] : sq.slots;

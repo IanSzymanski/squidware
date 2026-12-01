@@ -454,8 +454,18 @@ function voicedPlanner(s: Session, index: number, people: Performer[], spec: Sha
   };
 }
 /** "Bass drums, Snares, Tenors, Cymbals, Side 2 to Side 1: 0 close passes in the move (next best of 4 voicings: 3)". */
-function voicingText(project: Project, points: Point[], r: VoicedResult): string {
+function voicingText(project: Project, points: Point[], r: VoicedResult, people?: Performer[]): string {
   const name = (id: string) => project.sections.find(x => x.id === id)?.name ?? id;
+  // On a block the layers fill rows in turn, so a bass line can straddle two rows: say so, and how to keep it whole.
+  const straddle: string[] = [];
+  if (people) for (const l of r.lanes.filter(x => x.kind === 'layers')) {
+    const rowOf = (k: number) => Math.round(points[k].y * 4) / 4, rows = [...new Set(l.slots.map(rowOf))], width = Math.max(...rows.map(y => l.slots.filter(k => rowOf(k) === y).length));
+    let at = 0;
+    for (const sec of l.sections) {
+      const n = people.filter(p => p.sectionId === sec).length, run = l.slots.slice(at, at + n), spans = new Set(run.map(rowOf)).size; at += n;
+      if (spans > 1 && /bass drum|basses/i.test(name(sec))) straddle.push(`${name(sec)} straddle ${spans} rows (${n} on rows of ${width}): place the bass line as its own line behind the block, or give the block files so the rows before it fill exactly`);
+    }
+  }
   const way = (l: VoicedResult['lanes'][number]) => {
     if (l.kind === 'symmetric') return ' from the centre out';
     if (l.kind === 'ring') return ' round the ring';
@@ -470,7 +480,7 @@ function voicingText(project: Project, points: Point[], r: VoicedResult): string
   const here = passes(r.tally.danger + r.tally.close, r.tally.danger) + (r.overs ? `, ${r.overs} over the stride limit` : '');
   // When sections mixed would pass clearly fewer people, say what keeping them together costs here.
   const p = r.plain, cleaner = p && (p.danger < r.tally.danger || (p.danger === r.tally.danger && p.passes + 2 < r.tally.danger + r.tally.close)) && p.overs <= r.overs;
-  return `${lanes}: ${here} in the move${r.nextBest ? `; the next best of ${r.tried} voicings: ${passes(r.nextBest.passes, r.nextBest.danger)}${r.nextBest.overs ? `, ${r.nextBest.overs} over the stride limit` : ''}` : ''}${cleaner ? `; sections free to mix (nearest dot${r.lanes.length > 1 ? ' inside each rank, as section-ranks' : ', as min-travel'}) would pass ${passes(p!.passes, p!.danger)}: they stand split now, so keeping each section in one run costs crossings here` : ''}`;
+  return `${lanes}: ${here} in the move${straddle.length ? `; ${straddle.join('; ')}` : ''}${r.nextBest ? `; the next best of ${r.tried} voicings: ${passes(r.nextBest.passes, r.nextBest.danger)}${r.nextBest.overs ? `, ${r.nextBest.overs} over the stride limit` : ''}` : ''}${cleaner ? `; sections free to mix (nearest dot${r.lanes.length > 1 ? ' inside each rank, as section-ranks' : ', as min-travel'}) would pass ${passes(p!.passes, p!.danger)}: they stand split now, so keeping each section in one run costs crossings here` : ''}`;
 }
 
 /** Halfway placements of one call share one fraction of the way to their forms: the largest the stride allows at which the
@@ -575,7 +585,7 @@ export function planPlacements(s: Session, index: number, placements: Record<str
       try { validateLiveFormations([live], { ...project.sets[index].positions, ...positions }, project.field, project.performers, project.sections.map(x => x.id)); forms.push(live); }
       catch (e) { noLive.push(`${part.name}: ${(e as Error).message}`); }
     });
-    plans.push({ name: baseName, people, points: shape.points, slotOf, description: halfway ? `halfway toward ${shape.description}` : shape.description, forms, noLive, strategy, ...(fitNote ? { fit: fitNote } : {}), ...(fitOptions ? { fitOptions } : {}), ...(halfwayOf ? { halfway: halfwayOf } : {}), ...(voicedResult ? { voicing: voicingText(project, shape.points, voicedResult) } : {}), parts: shape.parts.map(part => ({ slots: part.slots, rank: part.rank ?? 0 })) });
+    plans.push({ name: baseName, people, points: shape.points, slotOf, description: halfway ? `halfway toward ${shape.description}` : shape.description, forms, noLive, strategy, ...(fitNote ? { fit: fitNote } : {}), ...(fitOptions ? { fitOptions } : {}), ...(halfwayOf ? { halfway: halfwayOf } : {}), ...(voicedResult ? { voicing: voicingText(project, shape.points, voicedResult, people) } : {}), parts: shape.parts.map(part => ({ slots: part.slots, rank: part.rank ?? 0 })) });
   });
   halfwayPlans(s, index, plans);
   return plans;

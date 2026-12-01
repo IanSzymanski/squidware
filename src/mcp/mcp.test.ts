@@ -734,6 +734,20 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     const r = await call('form_preview', { session, set: 2, placements: [{ members: 'brass', shape: { type: 'line', from: { x: 35, y: 30 }, to: { x: 65, y: 30 } }, assign: 'voiced' }] });
     expect(r.placements[0].voicing).toMatch(/sections free to mix \(nearest dot, as min-travel\) would pass 0 close pass/);
   }, 60000);
+  it('keeps the bass line whole from the centre out, and says when a block splits it over rows', async () => {
+    const session = await corps();
+    await call('form_place', { session, set: 1, placements: [{ members: 'battery', shape: { type: 'block', center: { x: 50, y: 15 }, columns: 6, interval: '2 steps' }, assign: 'battery' }] });
+    await call('set_add', { session, counts: 32 });
+    const r = await call('form_preview', { session, set: 2, placements: [{ members: 'battery', shape: { type: 'line', from: { x: 35, y: 25 }, to: { x: 65, y: 25 } }, assign: 'voiced', order: 'center-out' }] });
+    expect(r.placements[0].voicing).toMatch(/Bass drums/);
+    await call('form_place', { session, set: 2, placements: [{ members: 'battery', shape: { type: 'line', from: { x: 35, y: 25 }, to: { x: 65, y: 25 } }, assign: 'voiced', order: 'center-out' }] });
+    const line = along(session, 2, /^(SD|TD|BD|CY)\d/).sort((a, b) => a.x - b.x).map(x => x.label);
+    const bd = line.map((l, k) => [l, k] as const).filter(([l]) => l.startsWith('BD'));
+    expect(bd[bd.length - 1][1] - bd[0][1]).toBe(bd.length - 1);
+    expect(bd.map(([l]) => l).join()).toMatch(/^(BD1,BD2,BD3,BD4,BD5|BD5,BD4,BD3,BD2,BD1)$/);
+    const block = await call('form_preview', { session, set: 2, placements: [{ members: 'battery', shape: { type: 'block', center: { x: 50, y: 20 }, columns: 4, interval: '2 steps' }, assign: 'battery' }] });
+    expect(block.placements[0].voicing).toMatch(/Bass drums straddle 2 rows \(5 on rows of 4\): place the bass line as its own line/);
+  }, 60000);
   it('splits sections into mirrored halves on a symmetric form and picks the order from the centre out', async () => {
     const session = await corps();
     // Low brass in mirrored runs, from the centre out: euphoniums, tubas, trombones, baritones.
