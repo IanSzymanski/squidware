@@ -1,10 +1,10 @@
 # MCP drill-writing tools: independent review
 
-An independent reviewer agent, briefed as an expert drum corps visual designer, scored the Squidware MCP tools four
-times: 5.0, 5.5, 6.2 and 6.4 out of 10. The target was 8.5, "on par with an expert drum corps visual designer writing an
-extremely effective drill and visual production". It was not reached. The checks and feedback are the strongest part
-(7.8 in round 4). The weakest is the drill the tools let an agent write: the test shows score 5.2 to 6.0, "competent
-regional-level drill, not world class".
+An independent reviewer agent, briefed as an expert drum corps visual designer, scored the Squidware MCP tools five
+times: 5.0, 5.5, 6.2, 6.4 and 6.8 out of 10. The target is 8.5, "on par with an expert drum corps visual designer writing
+an extremely effective drill and visual production". The checks and feedback are the strongest part (8.2 in round 5).
+The weakest is still the drill the tools let an agent write: the test shows score 5.8 to 6.2, better, but "regional to
+good in design".
 
 Each score rates the tools as an instrument for an agent writing drill: how good a drill and visual production they let
 an agent make, and how well their feedback, checks and renders get it there. In each round the reviewer re-checked the
@@ -19,9 +19,11 @@ with the tools.
 | [2](round-2.md) | 5.5 | 6.5 | 7.0 | 4.5 | 5.0 | 5.5 | 4.0 | 6.5 |
 | [3](round-3.md) | 6.2 | 6.5 | 7.5 | 5.5 | 5.0 | 5.5 | 6.0 | 5.5 |
 | [4](round-4.md) | 6.4 | 6.6 | 7.8 | 5.7 | 5.2 | 5.7 | 6.0 | 6.0 |
+| [5](round-5.md) | 6.8 | 7.0 | 8.2 | 6.0 | 5.8 | 6.2 | 6.2 | 6.5 |
 
-The reports are reproduced as the reviewer returned them. [brief-round-4.md](brief-round-4.md) is the brief for the last
-round: persona, scale, the claims to verify and the report format.
+The reports are reproduced as the reviewer returned them. [brief-round-4.md](brief-round-4.md) and
+[brief-round-5.md](brief-round-5.md) are the briefs for the last two rounds: persona, scale, the claims to verify and the
+report format.
 
 ## What changed between rounds
 
@@ -66,52 +68,59 @@ repairs took 50 to 68 s and could add warnings):
 - `set_update` says when notes bring their own visual score, `visual_cue` refuses ripple with spread, and `render_set`
   takes `paths` as a boolean.
 
-## State at adb353e
+**For round 5** (6.4 → 6.8), working down round 4's list:
+- voiced, crossing-aware transitions: `assign: "voiced"` (sections in runs, the order and direction that pass fewest
+  people, the cost of keeping split sections together), `battery` rebuilt on it, `sequence: true` and
+  `move_schedule {pattern: "sequence"}`, and `sequence` and `revoice` repairs;
+- refusals with a way through: `feature_stage` searches entrances, assignments and offsets and applies the closest option
+  that adds nothing, `fit` offers counts and a halfway picture, `set_add {after, arriveAt}` splits a move; The Keeper
+  ships clean by following the messages ([the-keeper/build-advised.mjs](the-keeper/build-advised.mjs));
+- phrase-level tools: `staggered_development` and `guard_phrase`;
+- the four shows restaged (guard featured in 11, 7 and 7 sets instead of 5, 1 and 2; battery in front in 2, 2 and 4;
+  cues on every phrase);
+- checks that agree: strides in one unit in both tools, lint strict at any overstride, riding counted for the guard,
+  guard features judged per placed form, point forms read by geometry;
+- press box GIFs about 7 times faster; notices when a value changed meaning or a parameter is ignored.
 
-All 1,175 unit tests pass (`pnpm test`). All four test shows pass the ship gate: 0 dangers, 0 step-size findings, no lint
-warnings beyond documented exceptions, and no visual cue lost. Gridiron Classic has the only exception: its woodwinds hold
-the centre files from the swing through the fight song.
+## State at round 5 (5183f6d)
 
-| Show | Ensemble | Sets | `show_critique` at round 4 |
+All 1,188 unit tests pass (`pnpm test`). All four test shows pass the ship gate: 0 dangers, 0 step-size findings, no lint
+warnings beyond documented exceptions, and every cue a `visual_cue` call wrote still on the cue sheet. Gridiron Classic
+still has its one exception: its woodwinds hold the centre files from the swing through the fight song.
+
+| Show | Ensemble | Sets | `show_critique`, round 4 → round 5 |
 |---|---|---|---|
-| Fault Lines | DCI corps, 165 | 20 | 12 of 20 symmetric; guard featured in 5; battery in front of the winds in 1 |
-| Glass City | high school band, 72 | 18 | 16 of 18 symmetric; guard featured in 1; battery never in front |
-| Gridiron Classic | college show band, 220 | 16 | 14 of 16 symmetric; battery on the 50 in every set; guard featured in 2 |
-| Pulse | indoor percussion, 32 | 14 | 5 of 14 symmetric |
+| Fault Lines | DCI corps, 165 | 20 | symmetric 12 → 10 of 20; guard featured 5 → 11; battery in front of the winds 1 → 2 |
+| Glass City | high school band, 72 | 18 | symmetric 16 → 9 of 18; guard featured 1 → 7; battery in front 0 → 2 |
+| Gridiron Classic | college show band, 220 | 16 | symmetric 14 → 11 of 16; guard featured 2 → 7; battery in front 1 → 4 |
+| Pulse | indoor percussion, 32 | 14 | 5 of 14 symmetric; cues on every move |
 
-Contact sheets of the four shows as built at adb353e are in [images/](images/), with the reviewer's final contact sheet of
-its own segment at 702c1f6 (`the-keeper-702c1f6.png`). The segment itself, The Keeper, is in [the-keeper/](the-keeper/). Rerun on adb353e it ends worse than the reviewer left it (4 dangers and 11 lint warnings,
-against 2 and 2), because the tools now refuse what they used to accept. Its README explains.
+Contact sheets of the four shows are in [images/](images/): `<show>.png` as built for round 5 and `<show>-r4.png` as built
+for round 4. The reviewer's segment, The Keeper, is in [the-keeper/](the-keeper/): its round 4 build (`build.mjs`), the
+round 5 rebuild by following the tools' messages (`build-advised.mjs`), and the reviewer's own round 5 build
+(`build-r5.mjs`, contact sheet `images/the-keeper-r5-review.png`).
 
-## Remaining shortcomings, most important first
+## Remaining shortcomings after round 5, most important first
 
-1. **Drill quality.** The test shows are regional-level. Most sets are symmetric, and the guard frames the band: it is
-   featured in only 5 of 20, 1 of 18 and 2 of 16 sets. The battery is parked behind the 50, and the visual score is
-   sparse at 10 to 18 cues per show. The Fault Lines flags ride one ellipse for most of the show, and no show has a climax
-   that comes forward. This is what holds the score near 6.
-2. **Transitions.** No assignment keeps sections voiced and also avoids crossings. keep-order is crossing-free inside a
-   rank but lets sections share one ("TD1 BD1 BD2 TD2 BD3"), and going from section-layers to section-runs transposes. Nothing
-   sequences sections automatically ("tenors first, basses hold 4"). Repairs are local, and on crossings between
-   placements they stall at "no local fix helps".
-3. **The tools refuse without offering a way through.** `feature_stage` refuses The Keeper's Set 7 drum feature ("dangers
-   0 → 3") with generic advice, and `fit` leaves its Set 6 bay where asked ("needs about 38 counts"). Both answers are
-   right, but neither proposes a schedule, an assignment, a nearby position or an intermediate set that works.
-4. **No phrase-level tools.** Nothing stages development across sections over a phrase or writes guard phrasing: equipment
-   and body work as phrases, not single cues.
-5. **Checks.** The engine's stride message mixes units ("19.8 steps per 5 yards ... (minimum 21 steps per 5 yd)" beside
-   "6.6 to 5"). Lint says a profile "allows 5.5-to-5 or smaller" when it means steps no larger than 5.5-to-5. Riding is
-   judged leniently: 12 flags riding a circle one interval a set for 128 counts passed. guard-frame missed rifles front
-   and centre in the reviewer's Sets 4 and 5.
-6. **Renders.** A press box GIF of 165 performers takes about 27 s.
-7. **Surface.** An enum that changes meaning between versions, as keep-order did, gives no warning.
+1. **The advised split route breaks with props.** `set_add {after, arriveAt}` and `staggered_development {sets: true}`
+   fail in any show with a prop ("sets[1].staging must be an object").
+2. **Tools that can make things worse.** `sequence: true` kept "close passes 79 → 89"; `staggered_development` kept a
+   development that added a danger.
+3. **Mechanical phrase tools.** Guard phrases are generated four-count cells, not phrased to the music, the hits and the
+   picture; developments collapse into ripples at the end of a move.
+4. **Drill quality.** The winds stay mirrored in most sets (the asymmetry is mostly the battery off the 50), the sabres sit
+   on the back sideline, and the endings are flat (Fault Lines Sets 18 to 20 are three similar lines).
+5. **The last few percent.** Strides 1 to 3% over and passes at 0.95 yd get "no local fix helps".
+6. **Voicing.** `voiced` with `order: "center-out"` splits the bass line in two; a 4-file block splits the basses over
+   two rows.
+7. **Surface.** `move_transform` silently replaces forms placed earlier in the same set, and `fit` offers "lengthen the
+   move" and a halfway picture on the last set.
 
-What an 8.5 needs, from round 4: "A test show that DCI or BOA judges would place near the top on visual: asymmetric
-development with several ideas at once, transitions that read as visual events, the guard as a primary voice, a battery
-that is integrated and travels, and body and equipment work on every phrase. An agent can reach that in a few iterations,
-because assignment respects voicing and plans the transition, repairs resolve structural crossings, the checks agree,
-and the box-view renders show the production convincingly."
+What an 8.5 needs, from round 5: test shows that DCI or BOA judges would place near the top on visual, reached by an agent
+in a few iterations, with "tools that never make things worse, advised routes that work in every show, repairs that close
+the last few percent, and phrase tools that write at a designer's level".
 
-[next-steps-prompt.md](next-steps-prompt.md) is a prompt for a new session that starts on this list.
+[next-steps-prompt.md](next-steps-prompt.md) is the prompt that started the round 5 work.
 
 ## Running things
 
@@ -122,4 +131,5 @@ and the box-view renders show the production convincingly."
   through MCP calls only and writes `node_modules/.cache/mcp-shows/<show>/`: the .squid file, report.md, the contact
   sheet and renders. `STOP_AT=n` stops after Set n, `NO_REPAIR=1` skips repairs, `GATE=0` reports without failing, and
   `VERBOSE=1` logs each call.
-- The reviewer's segment: `node docs/mcp-review/the-keeper/build.mjs` (`REPAIR=n` adds n repair rounds).
+- The reviewer's segment: `node docs/mcp-review/the-keeper/build.mjs` (`REPAIR=n` adds n repair rounds); the round 5
+  builds are `build-advised.mjs` (`REPAIR=3`) and `build-r5.mjs`.
