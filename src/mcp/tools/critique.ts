@@ -71,7 +71,7 @@ export function measureShow(project: Project, fixed: ReadonlySet<string>, profil
       ...(guard.length >= 4 && body.length >= 4 ? { guard: guardRole(pos, guard.map(p => p.id), (winds.length >= 4 ? winds : battery).map(p => p.id), axis, id => project.performers.find(x => x.id === id)!.sectionId, guardForms(set, new Set(guard.map(p => p.id)))) } : {}),
       ...(battery.length >= 3 ? { batteryX: Math.round(centroid(battery.map(p => pos[p.id])).x * 10) / 10, batteryOffCentre: Math.round(Math.abs(centroid(battery.map(p => pos[p.id])).x - axis) / Math.min(1, project.field.width / 100) * 10) / 10, ...(winds.length >= 4 ? { batteryForward: median(battery.map(p => pos[p.id].y)) > median(winds.map(p => pos[p.id].y)) + 1 } : {}) } : {}),
       ...(basses.length >= 3 ? { bassOrder: inVoiceOrder(basses.map(p => pos[p.id])) } : {}),
-      forms: formKinds(set, body.map(p => p.id)),
+      forms: formKinds(set, body.map(p => p.id), id => project.performers.find(x => x.id === id)!.sectionId, axis),
     };
   });
 }
@@ -80,7 +80,68 @@ export function measureShow(project: Project, fixed: ReadonlySet<string>, profil
  * The vocabulary a set uses, read from its live formations: lines meeting at an angle are a wedge, a two-anchor curve
  * that bows off its chord is an arc, and a body mostly outside any live form is free (text or points).
  */
-function formKinds(set: Project['sets'][number], body: string[]): string[] {
+/**
+ * What a group of free dots reads as, by geometry: a line, an arc, a ring, two lines meeting at an angle, a zig-zag (a
+ * jagged trace), a curve, a block or a scatter. Dots placed as points or letters leave no live form to read.
+ */
+export function readDots(pts: Point[]): string | undefined {
+  const n = pts.length; if (n < 3) return undefined;
+  const c = centroid(pts);
+  let sxx = 0, syy = 0, sxy = 0; for (const q of pts) { const dx = q.x - c.x, dy = q.y - c.y; sxx += dx * dx; syy += dy * dy; sxy += dx * dy; }
+  const a = Math.atan2(2 * sxy, sxx - syy) / 2, u = { x: Math.cos(a), y: Math.sin(a) };
+  const along = pts.map(q => (q.x - c.x) * u.x + (q.y - c.y) * u.y), across = pts.map(q => (q.y - c.y) * u.x - (q.x - c.x) * u.y);
+  const length = Math.max(...along) - Math.min(...along); if (length < 1) return undefined;
+  const tol = Math.max(.3, .04 * length);
+  if (Math.max(...across.map(Math.abs)) <= tol) return 'line';
+  // A circle through the dots (least squares on x² + y² + Dx + Ey + F = 0): an arc, or a ring when the dots go round it evenly.
+  if (n >= 4) {
+    let s11 = 0, s12 = 0, s13 = 0, s22 = 0, s23 = 0, s33 = 0, b1 = 0, b2 = 0, b3 = 0;
+    for (const q of pts) { const x = q.x - c.x, y = q.y - c.y, z = -(x * x + y * y); s11 += x * x; s12 += x * y; s13 += x; s22 += y * y; s23 += y; s33 += 1; b1 += x * z; b2 += y * z; b3 += z; }
+    const det = (m: number[][]) => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    const M = [[s11, s12, s13], [s12, s22, s23], [s13, s23, s33]], d = det(M);
+    if (Math.abs(d) > 1e-9) {
+      const col = (k: number, v: number[]) => M.map((row, i) => row.map((x, j) => j === k ? v[i] : x));
+      const D = det(col(0, [b1, b2, b3])) / d, E = det(col(1, [b1, b2, b3])) / d, F = det(col(2, [b1, b2, b3])) / d;
+      const o = { x: c.x - D / 2, y: c.y - E / 2 }, r2 = D * D / 4 + E * E / 4 - F;
+      if (r2 > 0) {
+        const r = Math.sqrt(r2), off = Math.sqrt(pts.reduce((t, q) => t + (dist(q, o) - r) ** 2, 0) / n);
+        if (off <= Math.max(.25, .06 * r) && r < 4 * length) {
+          const angles = pts.map(q => Math.atan2(q.y - o.y, q.x - o.x)).sort((x, y) => x - y);
+          const gaps = angles.map((x, i) => (i ? x - angles[i - 1] : x + 2 * Math.PI - angles[n - 1])), widest = Math.max(...gaps);
+          if (widest <= 1.6 * 2 * Math.PI / n) return 'ring';
+          if (2 * Math.PI - widest >= 35 * Math.PI / 180) return 'arc';
+        }
+      }
+    }
+  }
+  // A thin set (along a curve each dot has two close neighbours, the third much farther) reads as two straight runs at an
+  // angle, a trace that turns back and forth along its axis, or a curve; an area of dots as a block (even spacing) or a scatter.
+  const nearest = pts.map((q, i) => pts.filter((_, j) => j !== i).map(w => dist(q, w)).sort((x, y) => x - y));
+  const median = (v: number[]) => [...v].sort((x, y) => x - y)[Math.floor(v.length / 2)];
+  const spreadRatio = Math.sqrt(Math.max(0, (sxx + syy) / 2 - Math.sqrt(((sxx - syy) / 2) ** 2 + sxy * sxy)) / Math.max(1e-9, (sxx + syy) / 2 + Math.sqrt(((sxx - syy) / 2) ** 2 + sxy * sxy)));
+  const thin = n < 5 || spreadRatio < .25 || median(nearest.map(d => d[2] / Math.max(1e-6, d[1]))) >= 1.4;
+  if (!thin) {
+    const nn = nearest.map(d => d[0]), mean = nn.reduce((x, y) => x + y, 0) / n, sd = Math.sqrt(nn.reduce((x, y) => x + (y - mean) ** 2, 0) / n);
+    return sd / mean < .15 ? 'block' : 'scatter';
+  }
+  const seq = pts.map((_, i) => i).sort((i, j) => along[i] - along[j]).map(i => ({ t: along[i], d: across[i] }));
+  // Along the axis the dots must follow on from each other (a curve that doubles back is read as a curve).
+  const next = seq.slice(1).reduce((t, q, i) => t + Math.hypot(q.t - seq[i].t, q.d - seq[i].d), 0) / (n - 1);
+  if (next > 1.4 * nearest.reduce((t, d) => t + d[0], 0) / n) return 'curve';
+  const straight = (part: { t: number; d: number }[]) => {
+    const m = part.length, mt = part.reduce((x, q) => x + q.t, 0) / m, md = part.reduce((x, q) => x + q.d, 0) / m;
+    const stt = part.reduce((x, q) => x + (q.t - mt) ** 2, 0), std = part.reduce((x, q) => x + (q.t - mt) * (q.d - md), 0), k = stt > 1e-9 ? std / stt : 0;
+    return { slope: k, worst: Math.max(...part.map(q => Math.abs(q.d - md - k * (q.t - mt)))) };
+  };
+  for (let k = 3; k <= n - 2; k++) {
+    const l = straight(seq.slice(0, k)), rr = straight(seq.slice(k - 1));
+    if (l.worst <= tol && rr.worst <= tol && Math.abs(Math.atan(l.slope) - Math.atan(rr.slope)) > 20 * Math.PI / 180) return 'wedge/angle';
+  }
+  let turns = 0, dir = 0;
+  for (let i = 1; i < seq.length; i++) { const step = seq[i].d - seq[i - 1].d; if (Math.abs(step) <= tol / 2) continue; const sgn = Math.sign(step); if (dir && sgn !== dir) turns++; dir = sgn; }
+  return turns >= 2 ? 'zig-zag' : 'curve';
+}
+function formKinds(set: Project['sets'][number], body: string[], sectionOf: (id: string) => string, axis: number): string[] {
   const live = set.liveFormations ?? [], out = new Set<string>(), groups = new Map<string, typeof live>();
   for (const f of live) { const base = f.name.replace(/\s+\d+$/, ''); groups.set(base, [...(groups.get(base) ?? []), f]); }
   for (const forms of groups.values()) for (const f of forms) {
@@ -94,13 +155,23 @@ function formKinds(set: Project['sets'][number], body: string[]): string[] {
       out.add(Math.max(off(a.outgoing), off(b.incoming)) > .1 * chord ? 'arc' : 'line');
     } else out.add(f.kind);
   }
+  // Dots outside live forms (points, letters, nudged dots) are read section by section from where they stand; the plain
+  // half of a mirrored scatter (each dot the mirror image of a live scatter's dot) is that scatter.
   const inForms = new Set(live.flatMap(f => f.members.map(m => m.performerId)));
-  if (body.length && body.filter(id => !inForms.has(id)).length >= .3 * body.length) out.add('free (text or points)');
+  const scattered = live.filter(f => f.scatter).flatMap(f => f.members.map(m => set.positions[m.performerId]).filter(Boolean));
+  const mirrorOfScatter = (q: Point) => scattered.some(w => Math.abs(w.x - (2 * axis - q.x)) < .5 && Math.abs(w.y - q.y) < .5);
+  let free = body.filter(id => !inForms.has(id) && set.positions[id]);
+  if (scattered.length && free.some(id => mirrorOfScatter(set.positions[id]))) { out.add('scatter'); free = free.filter(id => !mirrorOfScatter(set.positions[id])); }
+  const bySection = new Map<string, string[]>(); for (const id of free) bySection.set(sectionOf(id), [...(bySection.get(sectionOf(id)) ?? []), id]);
+  let unread = 0;
+  for (const ids of bySection.values()) { const kind = readDots(ids.map(id => set.positions[id])); if (kind) out.add(kind); else unread += ids.length; }
+  if (body.length && unread >= .3 * body.length) out.add('free (text or points)');
   return [...out];
 }
 
 /** Observations about the arc: contrast, depth, symmetry, motion, climax and variety. */
-export function critique(metrics: SetMetrics[], climax?: number, centre = 'the 50'): string[] {
+/** scale: the floor's width against a football field (clamped to .4–1), so an indoor floor's motion is judged at its own size. */
+export function critique(metrics: SetMetrics[], climax?: number, centre = 'the 50', scale = 1): string[] {
   const notes: string[] = [], n = metrics.length;
   if (n < 3) return ['Too few sets to judge an arc.'];
   const areas = metrics.map(m => Math.max(1, m.footprint));
@@ -113,14 +184,14 @@ export function critique(metrics: SetMetrics[], climax?: number, centre = 'the 5
   notes.push(`Symmetry: ${sym} of ${n} sets are mirror-symmetric across ${centre}${sym === n ? '; consider an asymmetric moment for contrast' : sym === 0 ? '; impacts usually read best symmetric' : ''}.`);
   const moving = metrics.filter(m => m.motion !== undefined);
   if (moving.length) {
-    const calm = moving.filter(m => m.motion! < .15).map(m => m.set);
+    const calm = moving.filter(m => m.motion! < .15 * scale).map(m => m.set);
     notes.push(`Motion: mean travel ${Math.round(moving.reduce((a, m) => a + m.motion!, 0) / moving.length * 100) / 100} yd per count per performer${calm.length ? `; nearly still into sets ${calm.slice(0, 12).join(', ')}` : ''}.`);
   }
   const wide = metrics.reduce((b, m) => m.width * (.5 + m.frontness) > b.width * (.5 + b.frontness) ? m : b);
   const at = Math.round((wide.set - 1) / Math.max(1, n - 1) * 100);
   notes.push(`Biggest picture: Set ${wide.set}${wide.name && wide.name !== String(wide.set) ? ` (${wide.name})` : ''}, ${wide.width} yd wide at ${Math.round(wide.frontness * 100)}% depth, ${at}% through the show${climax ? climax === wide.set ? ', on the declared climax' : `; the declared climax is Set ${climax}` : at < 60 ? '; the largest picture usually belongs near the musical climax, late in the show' : ''}.`);
   const kinds = new Set(metrics.flatMap(m => m.forms));
-  notes.push(`Vocabulary: ${kinds.size ? [...kinds].join(', ') : 'no live forms'} across ${n} sets (read from the live forms: lines meeting at an angle count as wedge/angle, bowed curves as arc).`);
+  notes.push(`Vocabulary: ${kinds.size ? [...kinds].join(', ') : 'no live forms'} across ${n} sets (read from the live forms, and from where the dots stand for points and letters: lines meeting at an angle count as wedge/angle, bowed curves as arc, jagged traces as zig-zag).`);
   const mixed = metrics.filter(m => m.cohesion !== undefined && m.cohesion < .35).map(m => m.set);
   if (mixed.length) notes.push(`Sections mixed together in sets ${mixed.slice(0, 15).join(', ')}${mixed.length > 15 ? '…' : ''}.`);
   const far = metrics.filter(m => m.batteryGap !== undefined && m.phaseLimit !== undefined && m.batteryGap > m.phaseLimit).map(m => m.set);
@@ -216,7 +287,7 @@ export const critiqueTools: Tool<Context>[] = [
       const only = args.members === undefined ? undefined : new Set(members(s, args.members).map(x => x.id));
       const fixed = new Set([...s.fixed, ...(only ? p.performers.filter(x => !only.has(x.id)).map(x => x.id) : [])]);
       const metrics = measureShow(p, fixed, profileFor(s, p)), climax = args.climax === undefined ? undefined : Number(String(args.climax).replace(/\D+/g, '')) || undefined;
-      const notes = critique(metrics, climax, isCustomSurface(p.field) ? 'the centre line' : 'the 50'), ideas = proposals(metrics, p, climax);
+      const notes = critique(metrics, climax, isCustomSurface(p.field) ? 'the centre line' : 'the 50', Math.max(.4, Math.min(1, p.field.width / 100))), ideas = proposals(metrics, p, climax);
       const images = args.image ? [{ data: Buffer.from(encodePng(arcChart(metrics, `${p.title} · arc`))).toString('base64'), mimeType: 'image/png' }] : undefined;
       return { summary: [...notes, ...(ideas.length ? ['Proposals:', ...ideas.map(x => `- ${x}`)] : [])].join('\n'), data: { notes, proposals: ideas, sets: metrics }, images };
     },

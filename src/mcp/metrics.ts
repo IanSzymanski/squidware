@@ -26,9 +26,9 @@ export function longestGroupAt(project: Project, count: number): number {
   } catch { return 1; }
 }
 /** Step size of a stride (yards per count) as drill writers say it, per marching step. */
-export const stepText = (ydPerCount: number, pulse = 1) => strideText(ydPerCount * pulse);
+export const stepText = (ydPerCount: number, pulse = 1, digits = 1) => strideText(ydPerCount * pulse, digits);
 
-export const strideText = (ydPerCount: number) => ydPerCount <= 1e-6 ? 'hold' : `${(Math.round(5 / ydPerCount * 10) / 10).toString()} to 5`;
+export const strideText = (ydPerCount: number, digits = 1) => ydPerCount <= 1e-6 ? 'hold' : `${(Math.round(5 / ydPerCount * 10 ** digits) / 10 ** digits).toString()} to 5`;
 export interface TrackStats { id: string; distance: number; peakStride: number; averageStride: number; peakAt: number; direction: 'forward' | 'backward' | 'sideways' | 'hold' | 'mixed' }
 
 /** Positions of every performer at `samples + 1` evenly spaced moments of a move. */

@@ -492,7 +492,7 @@ export const projectTools: Tool<Context>[] = [
             const back = at('backward'), side = at('sideways');
             entries.push({ sectionId: sec.id, maximumStride: 5 / fwd, ...(kind === 'guard' ? { minimumSpacing: prof.guard.moveMinimumYards } : {}),
               ...(kind !== 'guard' && (back || side) ? { directions: { ...(back ? { backward: { maximumStride: 5 / back } } : {}), ...(side ? { sideways: { maximumStride: 5 / side } } : {}) } } : {}) });
-            notes.push(`${sec.name} ${fwd}-to-5${back && kind !== 'guard' ? ` (backward ${back}, sideways ${side ?? fwd})` : ''}`);
+            notes.push(`${sec.name} ${fwd} to 5${back && kind !== 'guard' ? ` (backward ${back}, sideways ${side ?? fwd})` : ''}`);
           }
           draft.analysisRules = { defaults: base.defaults, ...(base.directions ? { directions: base.directions } : {}), sections: entries };
           seeded = `Stride profile ${prof.name}: every check (analysis_run, form_place fit, repair_suggest, drill_lint, show_critique) now judges each move at that move's own tempo and pulse, with the profile's limits by section and direction (declared, from authored facing, else inferred from travel). Saved with the file. The app's own Problems panel gets the median-tempo rules (${Math.round(tempo)} counts/min): ${notes.join('; ')}.`;

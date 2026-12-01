@@ -79,12 +79,18 @@ export function findingRecord(project: Project, moveIndex: number, issue: Transi
     performers: issue.performerIds.map(label), sections, atCount: Math.round(at * 100) / 100, localCount: Math.round(m.local * 100) / 100,
     ...(pos ? { measure: pos.measure, beat: Math.round(pos.beat * 100) / 100 } : {}),
     ...(m.distance !== undefined ? { distanceYards: Math.round(m.distance * 1000) / 1000, distanceSteps: steps(m.distance), minimumYards: Math.max(...rules.map(r => r.minimumSpacing)) } : {}),
-    ...(m.stride !== undefined ? (() => { const at = start + project.moves[moveIndex].counts / 2, pulse = pulseAt(project, at), group = longestGroupAt(project, at); return { strideYardsPerCount: Math.round(m.stride! * 1000) / 1000, stepSize: stepText(m.stride!, group), maximumYardsPerCount: rules[0].maximumStride, allowedStepSize: stepText(rules[0].maximumStride, group), ...(pulse !== 1 ? { countsPerStep: Math.round(pulse * 100) / 100, longestStepCounts: group } : {}) }; })() : {}),
+    ...(m.stride !== undefined ? (() => { const at = start + project.moves[moveIndex].counts / 2, pulse = pulseAt(project, at), group = longestGroupAt(project, at); const digits = stepText(m.stride!, group) === stepText(rules[0].maximumStride, group) ? 2 : 1; return { strideYardsPerCount: Math.round(m.stride! * 1000) / 1000, stepSize: stepText(m.stride!, group, digits), maximumYardsPerCount: rules[0].maximumStride, allowedStepSize: stepText(rules[0].maximumStride, group, digits), ...(pulse !== 1 ? { countsPerStep: Math.round(pulse * 100) / 100, longestStepCounts: group } : {}) }; })() : {}),
     ...(issue.countRange ? { countRange: issue.countRange.map(c => Math.round(c * 100) / 100) } : {}),
     ...(issue.propIds?.length ? { props: issue.propIds } : {}),
     rule: rules.map(r => r.context).filter(Boolean).join('; ') || 'production defaults',
     message: issue.message,
   };
+  // The engine words strides in counts per 5 yards; say it in step sizes on the longest step, as drill_lint does.
+  if (issue.type === 'stride' && data.stepSize) {
+    const group = (data.longestStepCounts as number | undefined) ?? 1;
+    data.message = issue.message.replace(/; (peak )?[\d.]+ steps per 5 yards\. Limit ([\d.]+) yd\/count \(minimum [\d.]+ steps per 5 yd\); /, (_m, peak: string | undefined, max: string) =>
+      `; ${peak ? 'peak ' : ''}step ${data.stepSize}, over the ${data.allowedStepSize} allowed (${Math.round(Number(max) * 1000) / 1000} yd per count${group !== 1 ? ` on ${group}-count steps` : ''}); `);
+  }
   return { id: data.id as string, moveIndex, issue, data };
 }
 

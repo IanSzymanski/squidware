@@ -659,6 +659,43 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     const c = await call('show_critique', { session });
     expect(c.sets.map((m: Out) => m.guard)).toEqual(['feature', 'frame']);
   }, 60000);
+  it('words strides in one unit in both tools, catches a guard riding a ring, and reads forms placed as points', async () => {
+    // A 6/8 move: analysis_run and drill_lint both speak in step sizes on the three-count step.
+    const units = (await call('project_create', { title: 'Units', preset: 'dci-open-class-80' })).session;
+    await call('timing_import', { session: units, source: { kind: 'sections', sections: [{ measures: 8, tempo: 72, meter: '4/4' }, { measures: 8, tempo: 168, meter: '6/8' }] } });
+    await call('rules_set', { session: units, profile: 'dci-world-class' });
+    await call('set_add', { session: units, counts: 32 });
+    await call('form_place', { session: units, set: 2, placements: [{ members: 'Trumpets', shape: { type: 'line', from: { x: 40, y: 10 }, to: { x: 60, y: 10 } } }] });
+    await call('set_add', { session: units, counts: 12 });
+    await call('form_place', { session: units, set: 3, placements: [{ members: 'Trumpets', shape: { type: 'line', from: { x: 40, y: 22 }, to: { x: 60, y: 22 } } }] });
+    const a = await call('analysis_run', { session: units, sets: [3] }), stride = a.findings.find((f: Out) => f.type === 'stride');
+    expect(stride.message).not.toMatch(/steps per 5 yards/);
+    expect(stride.message).toContain(`step ${stride.stepSize}, over the ${stride.allowedStepSize} allowed`);
+    expect(stride.message).toMatch(/on 3-count steps/);
+    const lint = (await call('drill_lint', { session: units, sets: [3] })).warnings.find((w: Out) => w.rule === 'step-size');
+    expect(lint.severity).toBe('warning');
+    expect(lint.rationale).toMatch(/take up to [\d.]+ to 5 .*allows steps up to [\d.]+ to 5 \([\d.]+ or more steps per 5 yards\)/);
+    // Flags riding one ring round one interval a set for 128 counts are parked, as wind blocks nudged in place are.
+    const { session } = await call('project_create', { title: 'Ride', sections: [{ name: 'Trumpets', count: 8, kind: 'brass' }, { name: 'Tubas', count: 8, kind: 'brass' }, { name: 'Snares', count: 8, kind: 'battery' }, { name: 'Flags', count: 12, kind: 'guard' }] });
+    await call('rules_set', { session, profile: 'high-school' });
+    const zig = Array.from({ length: 8 }, (_, k) => ({ x: 30 + 3 * k, y: k % 2 ? 22.5 : 20 }));
+    await call('form_place', { session, set: 1, placements: [
+      { members: 'Trumpets', shape: { type: 'points', points: Array.from({ length: 8 }, (_, k) => ({ x: 30 + 3 * k, y: 30 })) } },
+      { members: 'Tubas', shape: { type: 'points', points: Array.from({ length: 8 }, (_, k) => { const t = (30 + k * 120 / 7) * Math.PI / 180; return { x: 40 + 8 * Math.cos(t), y: 10 + 8 * Math.sin(t) }; }) } },
+      { members: 'Snares', shape: { type: 'points', points: zig } },
+      { members: 'Flags', shape: { type: 'circle', center: { x: 75, y: 30 }, radius: 8 } }] });
+    for (let k = 2; k <= 9; k++) {
+      await call('set_add', { session, counts: 16 });
+      await call('move_transform', { session, set: k, members: 'Flags', op: 'rotate', degrees: 30, pivot: { x: 75, y: 30 } });
+      await call('move_transform', { session, set: k, members: ['Trumpets', 'Tubas', 'Snares'], op: 'translate', side2: k % 2 ? -4 : 4 });
+    }
+    const ride = (await call('drill_lint', { session })).warnings.filter((w: Out) => w.rule === 'section-static' && /Flags ride/.test(w.rationale));
+    expect(ride).toHaveLength(1);
+    // Dots placed as points have no live form; the critique reads them from where they stand.
+    const c = await call('show_critique', { session });
+    expect(c.sets[0].forms).toEqual(expect.arrayContaining(['line', 'arc', 'zig-zag']));
+    expect(c.sets[0].forms).not.toContain('free (text or points)');
+  }, 60000);
   it('splits sections into mirrored halves on a symmetric form and picks the order from the centre out', async () => {
     const session = await corps();
     // Low brass in mirrored runs, from the centre out: euphoniums, tubas, trombones, baritones.

@@ -322,7 +322,7 @@ function fitShape(s: Session, project: Project, index: number, people: Performer
     const m = typeof fit === 'number' ? [String(fit), String(fit)] : /^\s*(\d+(?:\.\d+)?)\s*(?:to|-|:)\s*5\s*$/i.exec(String(fit));
     const n = m ? Number(m[1]) : NaN;
     if (!(n > 0)) throw new ToolError('fit must be true, "halfway", a step size such as "6 to 5", or steps per 5 yards (6).');
-    perCount = () => 5 / n / pulse; label = `${n}-to-5`;
+    perCount = () => 5 / n / pulse; label = `${n} to 5`;
   }
   const worst = (sh: ShapeResult) => { const slot = assignTo(sh); return Math.max(...people.map((p, i) => { const to = sh.points[slot[i]]; return dist(start[p.id], to) / move.counts / perCount(p, to); })); };
   const w0 = worst(shape);
