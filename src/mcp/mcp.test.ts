@@ -723,6 +723,16 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     const clean = await run('move_schedule', { session, set: 2, members: 'Trumpets', pattern: 'late', counts: 2 });
     expect(clean.data.notices).toBeUndefined();
   }, 60000);
+  it('says what keeping sections together costs when they stand split', async () => {
+    const { session } = await call('project_create', { title: 'Split', sections: [{ name: 'Trumpets', count: 8, label: 'T', kind: 'brass' }, { name: 'Tubas', count: 8, label: 'B', kind: 'brass' }] });
+    // Trumpets and tubas alternate along one line; moving straight forward into a line keeps everyone clear.
+    const dots: Record<string, unknown> = {};
+    for (let k = 0; k < 16; k++) dots[k % 2 ? `B${(k + 1) / 2}` : `T${k / 2 + 1}`] = { x: 35 + 2 * k, y: 20 };
+    await call('dots_set', { session, set: 1, dots });
+    await call('set_add', { session, counts: 16 });
+    const r = await call('form_preview', { session, set: 2, placements: [{ members: 'brass', shape: { type: 'line', from: { x: 35, y: 30 }, to: { x: 65, y: 30 } }, assign: 'voiced' }] });
+    expect(r.placements[0].voicing).toMatch(/sections free to mix \(nearest dot, as min-travel\) would pass 0 close pass/);
+  }, 60000);
   it('splits sections into mirrored halves on a symmetric form and picks the order from the centre out', async () => {
     const session = await corps();
     // Low brass in mirrored runs, from the centre out: euphoniums, tubas, trombones, baritones.

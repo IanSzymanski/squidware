@@ -141,7 +141,9 @@ export interface VoicedInput {
   /** Take the best candidate by the cheap proxy without judging close passes (for fit's slide search). */
   quick?: boolean;
 }
-export interface VoicedResult { slotOf: number[]; lanes: { sections: string[]; slots: number[]; kind: string }[]; tally: Tally; overs: number; travel: number; tried: number; nextBest?: { passes: number; danger: number; crossings: number; overs: number } }
+export interface VoicedResult { slotOf: number[]; lanes: { sections: string[]; slots: number[]; kind: string }[]; tally: Tally; overs: number; travel: number; tried: number; nextBest?: { passes: number; danger: number; crossings: number; overs: number }
+  /** The same dots taken by nearest travel with sections free to mix (inside each rank on ranked shapes), for comparison. */
+  plain?: { passes: number; danger: number; overs: number } }
 
 const permutations = <T,>(list: T[]): T[][] => list.length <= 1 ? [list] : list.flatMap((x, i) => permutations([...list.slice(0, i), ...list.slice(i + 1)]).map(rest => [x, ...rest]));
 
@@ -304,7 +306,14 @@ export function voicedAssign(input: VoicedInput): VoicedResult {
       }
     });
   }
-  return { slotOf, lanes: laneList(), tally: best.tally, overs: best.overs, travel: best.travel, tried, ...(second ? { nextBest: { passes: second.tally.danger + second.tally.close, danger: second.tally.danger, crossings: second.tally.crossings, overs: second.overs } } : {}) };
+  // What keeping sections together costs: the same dots by nearest travel, sections free to mix inside each rank.
+  const plainSlots = Array<number>(n).fill(-1); pinned.forEach((slot, i) => { plainSlots[i] = slot; });
+  for (const pr of problems) {
+    const who = pr.sections.flatMap(sec => bySection.get(sec)!), slots = pr.seqs[0].slots, m = minTravelAssignment(who.map(i => from[i]), slots.map(k => points[k]));
+    who.forEach((i, j) => { plainSlots[i] = slots[m[j]]; });
+  }
+  const plain = plainSlots.every(k => k >= 0) ? evaluate(plainSlots) : undefined;
+  return { slotOf, lanes: laneList(), tally: best.tally, overs: best.overs, travel: best.travel, tried, ...(plain ? { plain: { passes: plain.tally.danger + plain.tally.close, danger: plain.tally.danger, overs: plain.overs } } : {}), ...(second ? { nextBest: { passes: second.tally.danger + second.tally.close, danger: second.tally.danger, crossings: second.tally.crossings, overs: second.overs } } : {}) };
 }
 
 /** Lanes of a shape: each rank is one ordered lane (parts chained end to end, mirrored halves joined at the 50). */
