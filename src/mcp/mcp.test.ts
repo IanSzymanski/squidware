@@ -775,6 +775,21 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     expect(options).toMatch(/a set added after this one/);
     expect(options).toMatch(/the show runs \d+ counts longer/);
   }, 60000);
+  it('borrows counts from the move before so a development has room', async () => {
+    const session = await corps();
+    await call('form_place', { session, set: 1, placements: [{ members: 'brass', shape: { type: 'line', from: { x: 15, y: 10 }, to: { x: 85, y: 10 }, ranks: 2 } }] });
+    await call('set_add', { session, counts: 32 });
+    await call('set_add', { session, counts: 16 });
+    const place = [{ members: 'brass', shape: { type: 'line', from: { x: 15, y: 29.5 }, to: { x: 85, y: 29.5 }, ranks: 2 } }];
+    const refused = await fails('staggered_development', { session, set: 3, placements: place });
+    expect(refused.message).toMatch(/No room to develop in turn.*borrow: N takes them from the move before/);
+    const r = await call('staggered_development', { session, set: 3, placements: place, borrow: 8 });
+    expect(r.groups.length).toBeGreaterThan(2);
+    expect(sessionProject(session).moves.map(m => m.counts)).toEqual([24, 24]);
+    const ends = r.groups.map((g: Out) => Number(String(g.travels).split('–')[1]));
+    expect(new Set(ends).size).toBe(ends.length);
+    expect((await call('analysis_run', { session })).counts.stride).toBe(0);
+  }, 60000);
   it('splits sections into mirrored halves on a symmetric form and picks the order from the centre out', async () => {
     const session = await corps();
     // Low brass in mirrored runs, from the centre out: euphoniums, tubas, trombones, baritones.

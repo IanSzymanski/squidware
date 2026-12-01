@@ -17,7 +17,7 @@ import { moversOf, tally, timedTrack, type Mover } from '../transit';
 import { sectionKind } from '../cast';
 import { RIPPLE_ORDERS, cueText, notesWith, readScore, type ScoreCue, type ScoreKind } from '../visualScore';
 import { applyPlans, moveLintCount, moveReport, planPlacements } from './forms';
-import { guardRole, moveLintWarnings } from './lint';
+import { guardForms, guardRole, moveLintWarnings } from './lint';
 import { renumber, uniqueSetId } from './project';
 import { renderSetImage } from './render';
 import type { ChoreographyCue, Performer, Point, Project } from '../../types';
@@ -97,10 +97,29 @@ function windowsFor(style: string, needs: number[], C: number, gapWanted: number
 async function develop(args: Record<string, unknown>, ctx: Context) {
   const s = sessionOf(ctx, args), index = setIndex(s.project, args.set);
   if (index === 0) throw new ToolError('Set 1 is the opening picture; develop the move into a later set.');
-  const mi = index - 1, C = s.project.moves[mi].counts;
+  const mi = index - 1;
   const plans = args.placements ? planPlacements(s, index, args.placements as Record<string, unknown>[]) : undefined;
   const draft = structuredClone(s.project);
   if (plans) applyPlans(draft, index, plans, false);
+  // borrow: the set before arrives that many counts earlier, so the development has them too (the show keeps its length).
+  const borrow = args.borrow === undefined ? 0 : Number(args.borrow);
+  if (borrow) {
+    if (!(Number.isInteger(borrow) && borrow > 0)) throw new ToolError('borrow is a whole number of counts to take from the move before.');
+    if (mi < 1) throw new ToolError(`borrow takes counts from the move into ${setLabel(s.project, mi)}, and Set 1 has no move into it.`);
+    const prev = draft.moves[mi - 1], cur = draft.moves[mi];
+    if (prev.counts - borrow < 2) throw new ToolError(`The move into ${setLabel(s.project, mi)} has ${prev.counts} counts; it can lend at most ${Math.max(0, prev.counts - 2)}.`);
+    if (prev.groupMotions?.length || cur.groupMotions?.length) throw new ToolError('borrow changes the counts of two moves, and one of them has group movement; develop without borrowing, or remove the group movement first.');
+    const cued = readScore(draft).filter(c => c.set === mi || c.set === index).length + (draft.choreography ?? []).filter(c => c.moveId === prev.id || c.moveId === cur.id).length;
+    if (cued) throw new ToolError(`borrow changes when the moves into ${setLabel(s.project, mi)} and ${setLabel(s.project, index)} start and end, and they already have ${cued} visual cue(s) timed in them: develop first and write the cues after.`);
+    // The move before must still be marchable in fewer counts.
+    const jprev = judged(s, mi - 1, draft), was = draft.sets[mi - 1].positions, at = draft.sets[mi].positions, shorter = prev.counts - borrow;
+    const over = draft.performers.filter(p => !s.fixed.has(p.id) && was[p.id] && at[p.id] && dist(was[p.id], at[p.id]) / shorter > (stepLimitFor(s, draft, mi - 1, p, was[p.id], at[p.id]) ?? resolveAnalysisRules(jprev, mi - 1, p).maximumStride) + 1e-9);
+    if (over.length) throw new ToolError(`Taking ${borrow} counts from the move into ${setLabel(s.project, mi)} would put ${over.length} performer(s) over their step limit there (${over.slice(0, 6).map(p => p.label).join(', ')}): borrow fewer counts.`);
+    const rescale = (m: typeof prev, k: number) => { for (const path of Object.values(m.paths)) for (const seg of path.segments) { seg.startCount = round(seg.startCount * k, 1e6); seg.endCount = round(seg.endCount * k, 1e6); } };
+    rescale(prev, shorter / prev.counts); rescale(cur, (cur.counts + borrow) / cur.counts);
+    prev.counts = shorter; cur.counts += borrow;
+  }
+  const C = draft.moves[mi].counts;
   const from = draft.sets[mi].positions, to = draft.sets[index].positions, move = draft.moves[mi];
   const grouped = new Set(move.groupMotions?.flatMap(g => g.members) ?? []);
   const pool = args.members !== undefined ? members(s, args.members, 'members', from) : plans ? plans.flatMap(p => p.people) : s.project.performers.filter(p => !s.fixed.has(p.id));
@@ -142,7 +161,7 @@ async function develop(args: Record<string, unknown>, ctx: Context) {
     needs.splice(0, needs.length, ...groups.map(g => needOf.get(g.name)!));
   }
   const { windows, gap, gapMax } = windowsFor(style, needs, C, args.gap === undefined ? undefined : Number(args.gap), grid);
-  if (gap < .25) throw new ToolError(`No room to develop in turn: the slowest groups need nearly the whole move (${round(Math.max(...needs), 10)} of ${C} counts). Give the move more counts, develop fewer groups (by: "section" or "form"), or bring the picture closer.`);
+  if (gap < .25) throw new ToolError(`No room to develop in turn: the slowest groups need nearly the whole move (${round(Math.max(...needs), 10)} of ${C} counts). Give the move more counts (borrow: N takes them from the move before, which then arrives N counts earlier), develop fewer groups (by: "section" or "form"), or bring the picture closer.`);
   // Close passes with everyone travelling straight, and as developed.
   const straight = tally(movers.map(p => ({ id: p.id, spacing: spacing(p.id), track: timedTrack(from[p.id], to[p.id], C, 0, C) })), others);
   const windowOf = new Map<string, [number, number]>(); groups.forEach((g, k) => g.ids.forEach(id => windowOf.set(id, windows[k])));
@@ -173,7 +192,7 @@ async function develop(args: Record<string, unknown>, ctx: Context) {
   const text = by === 'member' && style !== 'leave' && style !== 'canon' ? `${groups.length} members land one by one ${span}, ${String(orderArg).replace(/-/g, ' ')}` : style === 'leave' ? `${groups.map(g => g.name).slice(0, 8).join(', ')}${groups.length > 8 ? '…' : ''} leave ${round(gap)} count(s) apart and land together` : style === 'canon' ? `${groups.length} groups travel in canon, ${round(gap)} count(s) apart` : `${groups.slice(0, 8).map((g, k) => `${g.name} ${k === groups.length - 1 ? 'land' : 'in'} at ${round(windows[k][1])}`).join(', ')}${groups.length > 8 ? '…' : ''}`;
   const images = args.image ? [await renderSetImage(project, dest, { paths: 'incoming', width: Number(args.imageWidth ?? 1100) })] : undefined;
   return {
-    summary: `${style === 'grow' ? 'The picture grows' : 'Developed'} in ${setLabel(project, dest)}: ${text}${gap < gapMax - 1e-6 && args.gap !== undefined && Number(args.gap) > gap ? ` (gap ${args.gap} would push someone over the stride limit; used ${round(gap)})` : ''}. Close passes ${straight.danger + straight.close} travelling together → ${developed.danger + developed.close} developed${developed.danger ? ` (${developed.danger} danger)` : ''}.${written.length ? ` Wrote ${written.length} set(s) on the arrivals: ${written.map(w => `“${w.name}” at count ${round(w.at)}`).join(', ')}.` : ''}${lint.length ? ` Lint: ${lint.length} warning(s) in the move.` : ''}`,
+    summary: `${style === 'grow' ? 'The picture grows' : 'Developed'} in ${setLabel(project, dest)}: ${text}${borrow ? ` (over ${C} counts: ${setLabel(project, mi)} now arrives ${borrow} counts earlier)` : ''}${gap < gapMax - 1e-6 && args.gap !== undefined && Number(args.gap) > gap ? ` (gap ${args.gap} would push someone over the stride limit; used ${round(gap)})` : ''}. Close passes ${straight.danger + straight.close} travelling together → ${developed.danger + developed.close} developed${developed.danger ? ` (${developed.danger} danger)` : ''}.${written.length ? ` Wrote ${written.length} set(s) on the arrivals: ${written.map(w => `“${w.name}” at count ${round(w.at)}`).join(', ')}.` : ''}${lint.length ? ` Lint: ${lint.length} warning(s) in the move.` : ''}`,
     data: { style, by, gap: round(gap), gapMax: round(gapMax), groups: rows, closePasses: { together: straight.danger + straight.close, developed: developed.danger + developed.close, danger: developed.danger }, ...(written.length ? { sets: written } : {}), ...(lint.length ? { lint } : {}), incomingMove: moveReport(project, dest, ids, s) },
     images,
   };
@@ -230,24 +249,66 @@ function splitMove(draft: Project, index: number, breaks: number[], groups: Grou
 type Step = { cue: string; counts?: number; toss?: string; ripple?: string; spread?: number; color?: string; text?: string };
 const GUARD_CUES = ['spin', 'toss', 'drop', 'flag-up', 'silk', 'kneel', 'lunge', 'lean', 'lean-back', 'contract', 'jump', 'turn', 'note'];
 
-/** A phrase that suits the move: tempo and length, the equipment, and whether the section is featured in the set it lands in. */
-function autoPhrase(kind: 'flag' | 'rifle' | 'sabre' | 'other', tempo: number, bar: number, C: number, featured: boolean, seed: number, style: string, size = 1): Step[] {
-  const slow = tempo < 90 || style === 'ballad', fast = tempo >= 140 || style === 'drive';
-  const unit = Math.max(2, Math.min(bar, C / 2));
-  const big = featured || style === 'feature' || style === 'impact';
-  const flag = kind === 'flag';
-  const body = ['lunge', 'lean', 'contract', 'turn'][seed % 4];
-  let steps: Step[];
-  if (slow) steps = flag ? [{ cue: 'flag-up', counts: 2 * unit }, { cue: body, counts: unit }, { cue: 'toss', toss: 'single', counts: unit }, { cue: 'spin', counts: unit }]
-    : [{ cue: 'spin', counts: unit }, { cue: body, counts: unit }, { cue: 'toss', toss: 'single', counts: unit }, { cue: 'lean', counts: unit }];
-  else if (fast) steps = [{ cue: 'spin', counts: unit }, { cue: 'toss', toss: big ? 'double' : 'single', counts: unit }, { cue: 'drop', counts: unit }, { cue: body, counts: unit }];
-  else steps = [{ cue: 'spin', counts: unit }, { cue: body, counts: unit }, { cue: 'toss', toss: 'single', counts: unit }, { cue: 'drop', counts: unit }];
-  // A big section ripples its toss across the line; turn the pattern a step every set so neighbouring sets differ.
-  if (size >= 8) steps = steps.map(st => st.cue === 'toss' ? { ...st, ripple: seed % 2 ? 'side1-to-side2' : 'center-out', spread: Math.min(2, unit / 2) } : st);
-  const r = seed % steps.length; steps = [...steps.slice(r), ...steps.slice(0, r)];
-  // The arrival: a feature throws big and rippled from the centre; a frame lands with flags up or a spin.
-  const last: Step = big ? { cue: 'toss', toss: slow ? 'double' : fast ? 'double' : 'triple', counts: unit, ripple: 'center-out', spread: Math.min(2, unit / 2) } : flag && !slow ? { cue: 'flag-up', counts: unit } : { cue: 'spin', counts: unit };
-  return [...steps, { ...last, text: 'arrival' }];
+type Laid = { step: Step; start: number; end: number };
+/**
+ * A guard phrase composed to the music rather than laid out in one-bar cells. The move is cut into musical phrases of four
+ * bars (two when short). Each phrase states its equipment in bar 1 with a body gesture across the bar line, works it in
+ * bar 2 (a named move, or on a feature a drop with body work while the equipment is down and a written pick-up), throws in
+ * bar 3 to catch on the downbeat of bar 4 (or on a wind hit inside the phrase), and lands bar 4 with an accent. Ballads
+ * sustain flag work and throw singles. The arrival is the biggest moment: a rippled double or triple for a feature, flags
+ * up and a lunge for a frame.
+ */
+const WORK: Record<string, string[]> = {
+  flag: ['flag swings across the body', 'figure-eights', 'fan pass overhead', 'flag spins low to the floor'],
+  rifle: ['flat spins', 'spin to the shoulder', 'parade rest to present', 'one-hand spins'],
+  sabre: ['flourish', 'salute', 'slices', 'blade spins'],
+  other: ['equipment work', 'equipment work', 'equipment work', 'equipment work'],
+};
+function composePhrase(kind: 'flag' | 'rifle' | 'sabre' | 'other', tempo: number, bar: number, C: number, featured: boolean, seed: number, style: string, size: number, hits: number[]): Laid[] {
+  const slow = tempo < 90 || style === 'ballad', fast = tempo >= 140 || style === 'drive', big = featured || style === 'feature' || style === 'impact';
+  const flag = kind === 'flag', out: Laid[] = [];
+  const put = (step: Step, start: number, end: number) => { const a = round(Math.max(0, start)), b = round(Math.min(C, end)); if (b - a >= .99) out.push({ step, start: a, end: b }); };
+  const bodies = ['lean', 'turn', 'contract', 'lean-back'], accents = big ? ['lunge', 'jump', 'kneel'] : ['lunge', 'contract', 'lean'];
+  const rippleOf = (k: number) => size >= 8 ? { ripple: (seed + k) % 2 ? 'side1-to-side2' : 'center-out', spread: Math.min(2, bar / 2) } : {};
+  const plen = C >= 4 * bar ? 4 * bar : Math.max(2 * bar, Math.min(C, 4 * bar));
+  const starts: number[] = []; for (let t = 0; t < C - 1e-6; t += plen) starts.push(t);
+  if (starts.length > 1 && C - starts[starts.length - 1] < 2 * bar) starts.pop();
+  starts.forEach((P, k) => {
+    const end = k + 1 < starts.length ? starts[k + 1] : C, L = end - P, last = k === starts.length - 1, s2 = seed + k;
+    const body = bodies[s2 % bodies.length], accent = accents[s2 % accents.length], work = WORK[kind][s2 % 4];
+    const gesture = () => put({ cue: body }, P + bar / 2, P + bar + bar / 2);
+    if (L < 2 * bar) { put({ cue: last && big ? 'toss' : 'spin', ...(last && big ? { toss: 'double', ...rippleOf(k) } : {}) }, P, end); return; }
+    if (L < 4 * bar) {
+      // A short phrase: state the equipment, then throw (a feature) or show the flags (a frame) to the end.
+      put({ cue: 'spin' }, P, P + bar); gesture();
+      if (big) put({ cue: 'toss', toss: last ? 'double' : 'single', ...rippleOf(k) }, P + bar, end);
+      else { put(flag ? { cue: 'flag-up' } : { cue: 'note', text: work }, P + bar, end); put({ cue: accent }, end - Math.min(2, bar / 2), end); }
+      return;
+    }
+    // The catch: a wind hit in the second half of the phrase, else the downbeat of its last bar (the arrival on the last).
+    const hit = hits.filter(h => h >= P + 2 * bar && h <= end - (last ? 0 : 1)).pop();
+    const catchAt = hit ?? (last && big ? C : P + 3 * bar), tossLen = Math.min(bar, catchAt - P - 2 * bar + bar);
+    if (slow) {
+      put(flag ? { cue: 'flag-up' } : { cue: 'spin' }, P, P + 2 * bar); gesture();
+      put({ cue: 'note', text: work }, P + 2 * bar, catchAt - tossLen);
+      put({ cue: 'toss', toss: last && big ? 'double' : 'single', ...(last || big ? rippleOf(k) : {}) }, catchAt - tossLen, catchAt);
+      if (catchAt < end - 1) put({ cue: last ? 'kneel' : 'lean-back' }, catchAt, end);
+      return;
+    }
+    put({ cue: 'spin' }, P, P + bar); gesture();
+    if (big && L >= 4 * bar && s2 % 2 === 0 && catchAt - tossLen >= P + 2 * bar) {
+      // The feature puts the equipment down for a bar: body work while it is down, then the pick-up.
+      put({ cue: 'drop' }, P + bar, P + 2 * bar);
+      put({ cue: accent === 'kneel' ? 'kneel' : 'jump' }, P + bar + .5, P + 2 * bar - 1);
+      put({ cue: 'note', text: `pick up the ${kind === 'other' ? 'equipment' : kind}` }, P + 2 * bar - 1, P + 2 * bar);
+    } else put({ cue: 'note', text: work }, P + bar, catchAt - tossLen);
+    put({ cue: 'toss', toss: big ? (last ? (fast ? 'double' : 'triple') : 'double') : 'single', ...(big || last ? rippleOf(k) : {}) }, catchAt - tossLen, catchAt);
+    if (catchAt < end - .5) {
+      put({ cue: accent }, catchAt, Math.min(end, catchAt + Math.max(1, bar / 2)));
+      put(flag ? { cue: 'flag-up' } : { cue: 'spin' }, catchAt + Math.max(1, bar / 2), end);
+    }
+  });
+  return out.sort((x, y) => x.start - y.start || x.end - y.end);
 }
 
 /** Lays steps over a move: in order from count 0, repeating, with the arrival step (if marked) on the last counts. */
@@ -291,8 +352,26 @@ function guardPhrase(args: Record<string, unknown>, ctx: Context) {
       const move = draft.moves[index - 1], C = move.counts, mid = setStartCount(draft, index - 1) + C / 2, { bar, tempo } = barAt(draft, mid);
       let score = readScore(draft).filter(c => c.set === index);
       const chor = draft.choreography ?? [];
+      // A section split across placed forms that play different parts (half the flags featured in front, half framing)
+      // is phrased form by form; otherwise as one section.
+      const units: { sec: string; people: Performer[]; form?: string }[] = [];
       for (const [sec, people] of bySection) {
-        const ids = people.map(p => p.id), name = draft.sections.find(x => x.id === sec)?.name ?? sec;
+        const own = new Set(people.map(p => p.id)), forms = guardForms(draft.sets[index], own);
+        const roles = forms.map(f => bodyIds.length >= 4 ? guardRole(draft.sets[index].positions, f, bodyIds, draft.field.width / 2) : 'other');
+        const covered = new Set(forms.flat()), rest = people.filter(p => !covered.has(p.id));
+        // Members in no placed form (moved by a transform, say) are phrased together as the rest of the section.
+        const parts = rest.length >= 4 ? [...forms, rest.map(p => p.id)] : forms.map(f => [...f]), partRoles = rest.length >= 4 ? [...roles, 'other'] : roles;
+        // A few strays join the first part that is not featured.
+        const host = partRoles.findIndex(r => r !== 'feature');
+        if (rest.length && rest.length < 4 && host >= 0) parts[host].push(...rest.map(p => p.id));
+        if (parts.length > 1 && partRoles.includes('feature') && new Set(partRoles).size > 1 && (rest.length >= 4 || !rest.length || host >= 0)) parts.forEach((f, k) => {
+          const name = k < forms.length ? (draft.sets[index].liveFormations ?? []).find(lf => lf.members.some(m => m.performerId === f[0]))?.name.replace(/\s+\d+$/, '') : 'the rest';
+          units.push({ sec, people: people.filter(p => f.includes(p.id)), form: name });
+        });
+        else units.push({ sec, people });
+      }
+      for (const { sec, people, form } of units) {
+        const ids = people.map(p => p.id), name = `${draft.sections.find(x => x.id === sec)?.name ?? sec}${form ? ` (${form})` : ''}`;
         const has = score.some(c => c.performers.some(id => ids.includes(id))) || chor.some(c => c.moveId === move.id && c.performerIds.some(id => ids.includes(id)));
         if (has && !args.replace) { skipped.push(`${setLabel(draft, index)} ${name}`); continue; }
         if (has) {
@@ -303,8 +382,9 @@ function guardPhrase(args: Record<string, unknown>, ctx: Context) {
         const flags = incompatibleFlagPerformers(draft, ids).length === 0;
         const kind = flags ? 'flag' : /rifle/i.test(name) ? 'rifle' : /sabre|saber/i.test(name) ? 'sabre' : 'other';
         const featured = bodyIds.length >= 4 && guardRole(draft.sets[index].positions, ids, bodyIds, draft.field.width / 2) === 'feature';
-        const steps = given ?? autoPhrase(kind, tempo, bar, C, featured, index + [...bySection.keys()].indexOf(sec), style, ids.length);
-        const laid = layOut(given ? given.map(x => ({ ...x })) : steps, C), cues: string[] = [];
+        // Wind hits in this move: where a horns-up or horn swing lands.
+        const hits = [...new Set(score.filter(c => (c.kind === 'horns-up' || c.kind === 'horn-swing') && !c.performers.some(id => ids.includes(id))).map(c => round(c.end)))].sort((x, y) => x - y);
+        const laid = given ? layOut(given.map(x => ({ ...x })), C) : composePhrase(kind, tempo, bar, C, featured, index + units.findIndex(u => u.people === people), style, ids.length, hits), cues: string[] = [];
         for (const { step, start, end } of laid) {
           let cue = step.cue;
           if ((cue === 'flag-up' || cue === 'silk') && !flags) cue = cue === 'flag-up' ? 'spin' : '';
@@ -340,7 +420,7 @@ export const phraseTools: Tool<Context>[] = [
   {
     name: 'staggered_development', title: 'Staggered development',
     description: 'Develops a picture over a phrase, as drill writers stage a build: the sections (or forms, or single members) reach the new picture in turn instead of all at once. Give placements to place the picture first (as form_place), or develop the move into a set already placed. style: "arrive" (everyone leaves together and the groups land in turn, default), "leave" (the groups peel off in turn and land together), "canon" (equal travel, staggered), "grow" (the form builds member by member, from its centre out unless order says otherwise). by: section (default), form or member. order: clear (default for sections and forms: the order that passes fewest people), nearest-first, farthest-first, front-to-back, back-to-front, side1-to-side2, side2-to-side1, center-out, outside-in, or a list of group names. The counts between arrivals are as wide as every group’s stride limit allows (gap asks for fewer). sets: true writes a set at each arrival, so the development reads in the drill book and on the dot sheets. Reports each group’s window, the close passes travelling together and developed, and the move’s lint.',
-    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to develop.' }, placements: placementsS, members: { description: 'Who develops (default: the placed members, or everyone who moves).' }, style: S.enum(['arrive', 'leave', 'canon', 'grow']), by: S.enum(['section', 'form', 'member']), order: { description: 'Order of the groups: a keyword or a list of group names.' }, gap: S.num('Counts between successive arrivals (or departures); default as wide as strides allow.'), sets: S.bool('Write a set at each arrival.'), force: S.bool('Develop even when it adds close passes or dangers against everyone travelling together (refused otherwise).'), name: S.str('Base name for the arrival sets.'), image: S.bool(), imageWidth: S.int() }, ['session', 'set']),
+    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to develop.' }, placements: placementsS, members: { description: 'Who develops (default: the placed members, or everyone who moves).' }, style: S.enum(['arrive', 'leave', 'canon', 'grow']), by: S.enum(['section', 'form', 'member']), order: { description: 'Order of the groups: a keyword or a list of group names.' }, gap: S.num('Counts between successive arrivals (or departures); default as wide as strides allow.'), sets: S.bool('Write a set at each arrival.'), borrow: S.int('Counts to take from the move before: the set before arrives that much earlier and the development starts sooner (the show keeps its length).', { minimum: 1 }), force: S.bool('Develop even when it adds close passes or dangers against everyone travelling together (refused otherwise).'), name: S.str('Base name for the arrival sets.'), image: S.bool(), imageWidth: S.int() }, ['session', 'set']),
     run: (args, ctx) => develop(args, ctx),
   },
   {
