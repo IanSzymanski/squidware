@@ -85,12 +85,15 @@ export function findingRecord(project: Project, moveIndex: number, issue: Transi
     rule: rules.map(r => r.context).filter(Boolean).join('; ') || 'production defaults',
     message: issue.message,
   };
-  // The engine words strides in counts per 5 yards; say it in step sizes on the longest step, as drill_lint does.
+  // The engine words strides in counts per 5 yards (or yards per count on curved paths); say it in step sizes on the
+  // longest step, as drill_lint does, and say "inferred from travel" where the direction was inferred, as the rule does.
   if (issue.type === 'stride' && data.stepSize) {
-    const group = (data.longestStepCounts as number | undefined) ?? 1;
-    data.message = issue.message.replace(/; (peak )?[\d.]+ steps per 5 yards\. Limit ([\d.]+) yd\/count \(minimum [\d.]+ steps per 5 yd\); /, (_m, peak: string | undefined, max: string) =>
-      `; ${peak ? 'peak ' : ''}step ${data.stepSize}, over the ${data.allowedStepSize} allowed (${Math.round(Number(max) * 1000) / 1000} yd per count${group !== 1 ? ` on ${group}-count steps` : ''}); `);
+    const group = (data.longestStepCounts as number | undefined) ?? 1, limit = (max: string) => `over the ${data.allowedStepSize} allowed (${Math.round(Number(max) * 1000) / 1000} yd per count${group !== 1 ? ` on ${group}-count steps` : ''})`;
+    data.message = issue.message
+      .replace(/; (peak )?[\d.]+ steps per 5 yards\. Limit ([\d.]+) yd\/count \(minimum [\d.]+ steps per 5 yd\); /, (_m, peak: string | undefined, max: string) => `; ${peak ? 'peak ' : ''}step ${data.stepSize}, ${limit(max)}; `)
+      .replace(/(possible )?peak stride bounded [\d.]+–[\d.]+ yd\/count\. Limit ([\d.]+) yd\/count \(minimum [\d.]+ steps per 5 yd\); /, (_m, possible: string | undefined, max: string) => `${possible ?? ''}peak step ${data.stepSize}, ${limit(max)}; `);
   }
+  if (people.length && people.every(p => inferred?.has(p.id))) data.message = String(data.message).replace(/ declared(?=[.;/ ]|$)/g, ' inferred from travel');
   return { id: data.id as string, moveIndex, issue, data };
 }
 

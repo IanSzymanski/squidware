@@ -761,6 +761,20 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     await call('repair_apply', { session, suggestion: nudge.id });
     expect((await call('analysis_run', { session, set: 2 })).counts.stride).toBe(0);
   }, 60000);
+  it('says when a transform replaces placed dots, voices Set 1 without a move, and fits the last set honestly', async () => {
+    const session = await corps();
+    const opening = await call('form_place', { session, set: 1, placements: [{ members: 'battery', shape: { type: 'line', from: { x: 35, y: 15 }, to: { x: 65, y: 15 } }, assign: 'battery' }] });
+    expect(opening.placements[0].voicing).toMatch(/in the order the sections stand \(Set 1 has no move into it\)/);
+    await call('set_add', { session, counts: 16 });
+    await call('form_place', { session, set: 2, placements: [{ members: 'battery', shape: { type: 'arc', from: { x: 38, y: 22 }, to: { x: 62, y: 22 }, bulge: 3 } }] });
+    const moved = await call('move_transform', { session, set: 2, members: 'battery', op: 'translate', forward: 2 });
+    expect(JSON.stringify(moved)).toMatch(/replaced the dots 24 of them had in Set 2 .*use dots_shift/);
+    // The last set has no next set: the halfway option lands the form in a set added after it.
+    const far = await call('form_preview', { session, set: 2, placements: [{ members: 'battery', shape: { type: 'line', from: { x: 35, y: 50 }, to: { x: 65, y: 50 } }, fit: true }] });
+    const options = JSON.stringify(far.placements[0].fitOptions);
+    expect(options).toMatch(/a set added after this one/);
+    expect(options).toMatch(/the show runs \d+ counts longer/);
+  }, 60000);
   it('splits sections into mirrored halves on a symmetric form and picks the order from the centre out', async () => {
     const session = await corps();
     // Low brass in mirrored runs, from the centre out: euphoniums, tubas, trombones, baritones.

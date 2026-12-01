@@ -200,8 +200,11 @@ export const motionTools: Tool<Context>[] = [
       if (off.length) throw new ToolError(`The transform takes ${off.length} performer(s) off the field: ${off.slice(0, 6).join('; ')}. Move the pivot or reduce the angle/scale.`);
       const rigid = motions.every(m => m.rigid), mirrorOp = single?.op.startsWith('mirror') ?? false;
       const forms = rigid ? transformForms(p, index - 1, new Set(ids), turning ? 'rotate' : 'scale', f, degrees, factor, mirrorOp) : [];
+      // A transform moves people from where they stand in the set before: dots already placed in this set are replaced.
+      const replaced = ids.filter(id => p.sets[index].positions[id] && from[id] && dist(p.sets[index].positions[id], from[id]) > 1e-6 && dist(p.sets[index].positions[id], updates[id] ?? from[id]) > 1e-6);
       const { project, notes } = edit(s, `${op} ${people.length} performer(s) into ${setLabel(p, index)}`, draft => {
         const n = placeDots(draft, index, updates);
+        if (replaced.length) n.push(`It replaced the dots ${replaced.length} of them had in ${setLabel(p, index)} (placed there earlier, e.g. by form_place): move_transform starts from where people stand in ${setLabel(p, index - 1)}. To move what is placed in ${setLabel(p, index)}, use dots_shift (translate) or transform the next set.`);
         const move = draft.moves[index - 1];
         for (const id of ids) delete move.paths[id];
         Object.assign(move.paths, pathsOut);
@@ -214,7 +217,7 @@ export const motionTools: Tool<Context>[] = [
         return n;
       });
       const pivot = pivots[0] ?? pivotOf(p, list[0].pivot ?? args.pivot, ids, from, s), what = motions.map(m => m.op).join(' + ');
-      return { summary: `${what} of ${people.length} performer(s) into ${setLabel(project, index)}${Object.keys(pathsOut).length ? ` on ${Object.keys(pathsOut).length} ${single?.op === 'spiral' ? 'spiral' : 'curved'} path(s)` : ''}${!rigid ? '; intervals kept, so live formations became dots' : ''}.`, data: { pivot: { x: pivot.x, y: pivot.y, drill: describe(project, pivot) }, forms: forms.length, incomingMove: moveReport(project, index, new Set(ids), s), ...(notes.length ? { notes } : {}) } };
+      return { summary: `${what} of ${people.length} performer(s) into ${setLabel(project, index)}${Object.keys(pathsOut).length ? ` on ${Object.keys(pathsOut).length} ${single?.op === 'spiral' ? 'spiral' : 'curved'} path(s)` : ''}${!rigid ? '; intervals kept, so live formations became dots' : ''}.${replaced.length ? ` It replaced the dots ${replaced.length} of them had in ${setLabel(project, index)}: a transform starts from ${setLabel(project, index - 1)}; to move what is placed in ${setLabel(project, index)}, use dots_shift.` : ''}`, data: { pivot: { x: pivot.x, y: pivot.y, drill: describe(project, pivot) }, forms: forms.length, incomingMove: moveReport(project, index, new Set(ids), s), ...(notes.length ? { notes } : {}) } };
     },
   },
   {

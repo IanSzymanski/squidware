@@ -303,10 +303,11 @@ interface FitOption { change: string; calls: { tool: string; args: Record<string
 function fitOptionsFor(project: Project, index: number, pl: Record<string, unknown>, spec: ShapeSpec, r: FitResult): FitOption[] {
   const set = index + 1, C = project.moves[index - 1].counts, extra = r.need! - C, next = project.moves[index];
   const { fit: _f, ...plain } = pl;
-  const out: FitOption[] = [{ change: `lengthen the move to ${r.need} counts`, calls: [{ tool: 'set_update', args: { set, counts: r.need } }], note: `every later set arrives ${extra} counts later` }];
+  const out: FitOption[] = [{ change: `lengthen the move to ${r.need} counts`, calls: [{ tool: 'set_update', args: { set, counts: r.need } }], note: next ? `every later set arrives ${extra} counts later` : `the show runs ${extra} counts longer: only if the music has them` }];
+  const landing = next ? 'the next set' : `a set added after this one (${Math.max(4, extra)} counts; the music must allow it)`;
   if (next && next.counts - extra >= Math.min(4, next.counts / 2)) out.push({ change: `take ${extra} counts from the move into Set ${set + 1}`, calls: [{ tool: 'set_update', args: { set, counts: r.need } }, { tool: 'set_update', args: { set: set + 1, counts: next.counts - extra } }], note: `Set ${set} arrives ${extra} counts later; Set ${set + 1} and later keep their arrival, and the move into Set ${set + 1} has ${next.counts - extra} counts` });
-  if (r.slide) out.push({ change: `a halfway picture: the ${spec.type} ${Math.round(Math.hypot(r.slide.x, r.slide.y) * 10) / 10} yd toward where the group stands, which this move reaches; the form as asked lands in the next set`, calls: [{ tool: 'form_place', args: { set, placements: [{ ...plain, shape: shiftSpec(project, spec, r.slide) }] } }, ...(project.sets[set] ? [] : [{ tool: 'set_add', args: { counts: Math.max(4, extra) } }]), { tool: 'form_place', args: { set: set + 1, placements: [plain] } }] });
-  out.push({ change: 'a halfway picture: each member as far toward their dot as their stride allows; the form lands in the next set', calls: [{ tool: 'form_place', args: { set, placements: [{ ...plain, fit: 'halfway' }] } }, ...(project.sets[set] ? [] : [{ tool: 'set_add', args: { counts: Math.max(4, extra) } }]), { tool: 'form_place', args: { set: set + 1, placements: [plain] } }] });
+  if (r.slide) out.push({ change: `a halfway picture: the ${spec.type} ${Math.round(Math.hypot(r.slide.x, r.slide.y) * 10) / 10} yd toward where the group stands, which this move reaches; the form as asked lands in ${landing}`, calls: [{ tool: 'form_place', args: { set, placements: [{ ...plain, shape: shiftSpec(project, spec, r.slide) }] } }, ...(project.sets[set] ? [] : [{ tool: 'set_add', args: { counts: Math.max(4, extra) } }]), { tool: 'form_place', args: { set: set + 1, placements: [plain] } }] });
+  out.push({ change: `a halfway picture: each member as far toward their dot as their stride allows; the form lands in ${landing}`, calls: [{ tool: 'form_place', args: { set, placements: [{ ...plain, fit: 'halfway' }] } }, ...(project.sets[set] ? [] : [{ tool: 'set_add', args: { counts: Math.max(4, extra) } }]), { tool: 'form_place', args: { set: set + 1, placements: [plain] } }] });
   return out;
 }
 /** Slides a shape toward the group's current centre by the least fraction that keeps every straight-line step within the
@@ -454,7 +455,7 @@ function voicedPlanner(s: Session, index: number, people: Performer[], spec: Sha
   };
 }
 /** "Bass drums, Snares, Tenors, Cymbals, Side 2 to Side 1: 0 close passes in the move (next best of 4 voicings: 3)". */
-function voicingText(project: Project, points: Point[], r: VoicedResult, people?: Performer[]): string {
+function voicingText(project: Project, points: Point[], r: VoicedResult, people?: Performer[], opening = false): string {
   const name = (id: string) => project.sections.find(x => x.id === id)?.name ?? id;
   // On a block the layers fill rows in turn, so a bass line can straddle two rows: say so, and how to keep it whole.
   const straddle: string[] = [];
@@ -477,10 +478,12 @@ function voicingText(project: Project, points: Point[], r: VoicedResult, people?
   };
   const lanes = r.lanes.map((l, k) => `${r.lanes.length > 1 ? `rank ${k + 1} ` : ''}${l.sections.map(name).join(', ')}${way(l)}`).join('; ');
   const passes = (n: number, d: number) => `${n} close pass(es)${d ? ` (${d} danger)` : ''}`;
+  // Set 1 has no move into it: the order follows where the sections stand, and there are no passes to count.
+  if (opening) return `${lanes}: in the order the sections stand (Set 1 has no move into it)${straddle.length ? `; ${straddle.join('; ')}` : ''}`;
   const here = passes(r.tally.danger + r.tally.close, r.tally.danger) + (r.overs ? `, ${r.overs} over the stride limit` : '');
   // When sections mixed would pass clearly fewer people, say what keeping them together costs here.
   const p = r.plain, cleaner = p && (p.danger < r.tally.danger || (p.danger === r.tally.danger && p.passes + 2 < r.tally.danger + r.tally.close)) && p.overs <= r.overs;
-  return `${lanes}: ${here} in the move${straddle.length ? `; ${straddle.join('; ')}` : ''}${r.nextBest ? `; the next best of ${r.tried} voicings: ${passes(r.nextBest.passes, r.nextBest.danger)}${r.nextBest.overs ? `, ${r.nextBest.overs} over the stride limit` : ''}` : ''}${cleaner ? `; sections free to mix (nearest dot${r.lanes.length > 1 ? ' inside each rank, as section-ranks' : ', as min-travel'}) would pass ${passes(p!.passes, p!.danger)}: they stand split now, so keeping each section in one run costs crossings here` : ''}`;
+  return `${lanes}: ${here} in the move as planned${straddle.length ? `; ${straddle.join('; ')}` : ''}${r.nextBest ? `; the next best of ${r.tried} voicings: ${passes(r.nextBest.passes, r.nextBest.danger)}${r.nextBest.overs ? `, ${r.nextBest.overs} over the stride limit` : ''}` : ''}${cleaner ? `; sections free to mix (nearest dot${r.lanes.length > 1 ? ' inside each rank, as section-ranks' : ', as min-travel'}) would pass ${passes(p!.passes, p!.danger)}: they stand split now, so keeping each section in one run costs crossings here` : ''}`;
 }
 
 /** Halfway placements of one call share one fraction of the way to their forms: the largest the stride allows at which the
@@ -585,7 +588,7 @@ export function planPlacements(s: Session, index: number, placements: Record<str
       try { validateLiveFormations([live], { ...project.sets[index].positions, ...positions }, project.field, project.performers, project.sections.map(x => x.id)); forms.push(live); }
       catch (e) { noLive.push(`${part.name}: ${(e as Error).message}`); }
     });
-    plans.push({ name: baseName, people, points: shape.points, slotOf, description: halfway ? `halfway toward ${shape.description}` : shape.description, forms, noLive, strategy, ...(fitNote ? { fit: fitNote } : {}), ...(fitOptions ? { fitOptions } : {}), ...(halfwayOf ? { halfway: halfwayOf } : {}), ...(voicedResult ? { voicing: voicingText(project, shape.points, voicedResult, people) } : {}), parts: shape.parts.map(part => ({ slots: part.slots, rank: part.rank ?? 0 })) });
+    plans.push({ name: baseName, people, points: shape.points, slotOf, description: halfway ? `halfway toward ${shape.description}` : shape.description, forms, noLive, strategy, ...(fitNote ? { fit: fitNote } : {}), ...(fitOptions ? { fitOptions } : {}), ...(halfwayOf ? { halfway: halfwayOf } : {}), ...(voicedResult ? { voicing: voicingText(project, shape.points, voicedResult, people, index === 0) } : {}), parts: shape.parts.map(part => ({ slots: part.slots, rank: part.rank ?? 0 })) });
   });
   halfwayPlans(s, index, plans);
   return plans;
