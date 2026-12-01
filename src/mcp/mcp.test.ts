@@ -856,6 +856,26 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     const id = p.performers.find(x => x.label === 'S1')!.id;
     expect(p.sets[1].positions[id].y).toBeCloseTo((p.sets[0].positions[id].y + p.sets[2].positions[id].y) / 2, 5);
   }, 60000);
+  it('splits a move in a show with props, by hand and by a development', async () => {
+    const session = await corps();
+    await call('props_add', { session, name: 'Rock', at: { x: 70, y: 8 }, width: 4, depth: 3, height: 1.5 });
+    await call('form_place', { session, set: 1, placements: [{ members: 'brass', shape: { type: 'line', from: { x: 15, y: 18 }, to: { x: 85, y: 18 }, ranks: 2 }, name: 'Line' }] });
+    await call('set_add', { session, counts: 32, name: 'Bloom' });
+    await call('form_place', { session, set: 2, placements: [{ members: 'brass', shape: { type: 'arc', from: { x: 22, y: 30 }, to: { x: 78, y: 30 }, bulge: 5, ranks: 2 }, name: 'Arc' }] });
+    // The prop keeps one schedule through the new set; the picture there is the move as it stood at count 16.
+    const split = await call('set_add', { session, after: 1, arriveAt: { count: 16 }, name: 'Half' });
+    expect(split.set.number).toBe(2);
+    let p = sessionProject(session);
+    expect(p.sets).toHaveLength(3);
+    expect(p.sets.every(set => typeof set.staging === 'object')).toBe(true);
+    // A development that writes a set at each arrival works with the prop too.
+    await call('set_add', { session, counts: 32, name: 'Wave' });
+    const r = await call('staggered_development', { session, set: 4, sets: true, placements: [{ members: 'brass', shape: { type: 'line', from: { x: 20, y: 40 }, to: { x: 80, y: 40 }, ranks: 2 }, name: 'Front' }] });
+    p = sessionProject(session);
+    expect(r.sets.length).toBeGreaterThan(0);
+    expect(p.sets.length).toBe(4 + r.sets.length);
+    expect(p.sets.every(set => typeof set.staging === 'object')).toBe(true);
+  }, 60000);
   it('develops a picture section by section over a phrase and writes a set at each arrival', async () => {
     const session = await corps();
     await call('form_place', { session, set: 1, placements: [

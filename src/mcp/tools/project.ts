@@ -8,7 +8,7 @@ import { compileScore, countForScore } from '../../score';
 import { tempoAt } from '../../tempo';
 import { rescaleGroupMotions } from '../../groupMotion';
 import { sampleMovement } from '../../movementPaths';
-import { copyStaging } from '../../staging';
+import { copyStaging, splitStaging } from '../../staging';
 import { sampleProject } from '../../domain';
 import { S } from '../schema';
 import { ToolError, type Tool } from '../server';
@@ -290,10 +290,14 @@ export const projectTools: Tool<Context>[] = [
         const at = counts, rest = following.counts - at, mid = Object.fromEntries(p.performers.map(x => [x.id, sampleMovement(p.sets[after].positions[x.id], p.sets[after + 1].positions[x.id], following.paths[x.id], at, following.counts, following.transition)]));
         const dropped = Object.keys(following.paths).length + (following.groupMotions?.length ?? 0);
         let newIndex = 0;
+        // Facings and props as they stand at that count, as the app's own split does; the props' remaining travel moves on.
+        const facings = sampleProject(p, setStartCount(p, after) + at).facings;
         const { project } = edit(s, `Split the move into Set ${after + 2} at count ${at}`, draft => {
-          const id = uniqueSetId(draft), set = { id, name: String(args.name ?? ''), notes: String(args.notes ?? ''), positions: mid };
+          const from = draft.sets[after], to = draft.sets[after + 1], staging = from.staging && to.staging ? splitStaging(from, to, at / following.counts) : undefined;
+          const id = uniqueSetId(draft), set = { id, name: String(args.name ?? ''), notes: String(args.notes ?? ''), positions: mid, ...(facings ? { facings } : {}), ...(staging ? { staging: staging.middle } : {}) };
           newIndex = after + 1;
           draft.sets.splice(newIndex, 0, set);
+          if (staging) draft.sets[newIndex + 1] = { ...draft.sets[newIndex + 1], staging: staging.arrival };
           const old = draft.moves[after];
           draft.moves.splice(after, 1, { id: `move-${id}`, fromSetId: draft.sets[after].id, toSetId: id, counts: at, tempo: old.tempo, transition: old.transition, paths: {} }, { ...old, fromSetId: id, counts: rest, paths: {}, groupMotions: undefined });
           delete draft.moves[after + 1].groupMotions;

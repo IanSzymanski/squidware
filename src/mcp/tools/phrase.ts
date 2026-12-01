@@ -1,5 +1,6 @@
 // Phrase-level writing: a picture that develops section by section over a phrase, and guard work written as phrases.
-import { setStartCount } from '../../domain';
+import { sampleProject, setStartCount } from '../../domain';
+import { splitStaging } from '../../staging';
 import { sampleMovement } from '../../movementPaths';
 import { resolveAnalysisRules } from '../../analysis/rules';
 import { windowPath } from '../../authoring/paths';
@@ -178,12 +179,23 @@ function splitMove(draft: Project, index: number, breaks: number[], groups: Grou
   const windowOf = new Map<string, [number, number]>(); groups.forEach((g, k) => g.ids.forEach(id => windowOf.set(id, windows[k])));
   const at = (id: string, t: number) => sampleMovement(from[id], to[id], move.paths[id], t, C, move.transition);
   const cuts = [0, ...breaks, C], out: { name: string; at: number }[] = [];
-  const newSets = breaks.map(t => {
-    const arrived = groups.filter((_, k) => Math.abs(windows[k][1] - t) < 1e-3).map(g => g.name);
+  // Props split their travel across the new sets in turn, as the app's own split does; facings are sampled at each cut.
+  let before = draft.sets[mi], after = draft.sets[index], done = 0;
+  const stagings = breaks.map(t => {
+    if (!before.staging || !after.staging) return undefined;
+    const f = t / C, { middle, arrival } = splitStaging(before, after, (f - done) / (1 - done));
+    before = { ...before, staging: middle }; after = { ...after, staging: arrival }; done = f;
+    return middle;
+  });
+  const start = setStartCount(draft, mi);
+  const newSets = breaks.map((t, k) => {
+    const arrived = groups.filter((_, j) => Math.abs(windows[j][1] - t) < 1e-3).map(g => g.name);
     const who = `${arrived.slice(0, 3).join(', ')}${arrived.length > 3 ? '…' : ''} in`, name = base && !/^\d+$/.test(base) ? `${base} · ${who}` : who;
     out.push({ name, at: t });
-    return { id: '', name, notes: `Staggered development: ${arrived.join(', ')} arrive.`, positions: Object.fromEntries(draft.performers.map(p => [p.id, at(p.id, t)])) };
+    const facings = sampleProject(draft, start + t).facings;
+    return { id: '', name, notes: `Staggered development: ${arrived.join(', ')} arrive.`, positions: Object.fromEntries(draft.performers.map(p => [p.id, at(p.id, t)])), ...(facings ? { facings } : {}), ...(stagings[k] ? { staging: stagings[k] } : {}) };
   });
+  if (after.staging && stagings.some(Boolean)) draft.sets[index] = { ...draft.sets[index], staging: after.staging };
   const parts = cuts.slice(1).map((end, j) => {
     const a = cuts[j], len = end - a, paths: typeof move.paths = {};
     for (const [id, [s0, e0]] of windowOf) {
@@ -197,7 +209,7 @@ function splitMove(draft: Project, index: number, breaks: number[], groups: Grou
   // Ids one at a time, each unique against the sets so far.
   const taken: Project['sets'] = [...draft.sets];
   for (const ns of newSets) { ns.id = uniqueSetId({ ...draft, sets: taken } as Project); taken.push({ id: ns.id, name: ns.name, notes: '', positions: {} }); }
-  draft.sets.splice(index, 0, ...newSets.map(ns => ({ id: ns.id, name: ns.name, notes: ns.notes, positions: ns.positions })));
+  draft.sets.splice(index, 0, ...newSets.map(({ id, name, notes, positions, ...rest }) => ({ id, name, notes, positions, ...rest })));
   const chain = [draft.sets[mi], ...newSets.map(ns => draft.sets.find(x => x.id === ns.id)!), draft.sets[index + newSets.length]];
   const moves = parts.map((part, j) => ({ ...(j === parts.length - 1 ? move : { id: `move-${chain[j + 1].id}`, tempo: move.tempo, transition: move.transition }), fromSetId: chain[j].id, toSetId: chain[j + 1].id, counts: round(part.counts, 1e6), paths: part.paths, ...(move.marchingDirections ? { marchingDirections: move.marchingDirections } : {}) }));
   delete (moves[moves.length - 1] as { groupMotions?: unknown }).groupMotions;
