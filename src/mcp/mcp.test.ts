@@ -756,7 +756,7 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     await call('rules_set', { session, profile: 'high-school' });
     await call('dots_set', { session, set: 1, dots: { T1: { x: 40, y: 10 }, T2: { x: 60, y: 10 } } });
     await call('set_add', { session, counts: 16 });
-    await call('dots_set', { session, set: 2, dots: { T1: { x: 40, y: 24.8 }, T2: { x: 60, y: 10 } } });
+    await call('dots_set', { session, set: 2, dots: { T1: { x: 40, y: 30.28 }, T2: { x: 60, y: 10 } } });
     expect((await call('analysis_run', { session, set: 2 })).counts.stride).toBe(1);
     const r = await call('repair_suggest', { session, set: 2 });
     const nudge = r.suggestions.find((x: Out) => x.strategy === 'nudge');
@@ -769,7 +769,7 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     await call('rules_set', { session, profile: 'high-school' });
     await call('dots_set', { session, set: 1, dots: { T1: { x: 30, y: 10 }, T2: { x: 50, y: 10 }, T3: { x: 70, y: 10 } } });
     await call('set_add', { session, counts: 16 });
-    await call('dots_set', { session, set: 2, dots: { T1: { x: 30, y: 24.8 }, T2: { x: 50, y: 24.9 }, T3: { x: 70, y: 10 } } });
+    await call('dots_set', { session, set: 2, dots: { T1: { x: 30, y: 30.28 }, T2: { x: 50, y: 30.4 }, T3: { x: 70, y: 10 } } });
     expect((await call('analysis_run', { session, set: 2 })).counts.stride).toBe(2);
     const raw = await server.call('repair_suggest', { session, set: 2 }) as Out, r = raw.structuredContent;
     const both = r.suggestions.find((x: Out) => x.strategy === 'combined');

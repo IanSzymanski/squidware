@@ -1,17 +1,14 @@
 {
   "name": "dci-world-class",
   "title": "DCI World Class: large, fast, demanding drill for elite marchers",
-  "notes": "Step-size bands are [maximum tempo in counts per minute, smallest allowed steps per 5 yards]. 6 means a 6-to-5 step (0.83 yd per count). Edit freely; every number here is a rule of thumb, not a law.",
+  "notes": "Step-size bands are [maximum tempo in counts per minute, smallest allowed steps per 5 yards]. 6 means a 6-to-5 step (0.83 yd per count). Strides up to 4-to-5 are doable at fast tempos marching forward (slides 4.5-to-5, backward 5-to-5); drums keep a step smaller. Edit freely; every number here is a rule of thumb, not a law.",
   "stepSize": [
     {
       "kinds": ["brass", "woodwind"],
       "direction": "forward",
       "bands": [
         [90, 3],
-        [130, 4],
-        [160, 4.5],
-        [185, 5.25],
-        [400, 6]
+        [400, 4]
       ]
     },
     {
@@ -19,10 +16,7 @@
       "direction": "sideways",
       "bands": [
         [90, 3.5],
-        [130, 4.5],
-        [160, 5],
-        [185, 5.75],
-        [400, 6.5]
+        [400, 4.5]
       ]
     },
     {
@@ -30,44 +24,31 @@
       "direction": "backward",
       "bands": [
         [90, 4.5],
-        [130, 5.5],
-        [160, 6],
-        [400, 7]
+        [400, 5]
       ]
     },
     {
-      "kinds": [
-        "battery"
-      ],
+      "kinds": ["battery"],
       "direction": "forward",
       "bands": [
         [90, 4],
-        [130, 5],
-        [160, 5.5],
-        [400, 6.5]
+        [400, 5]
       ]
     },
     {
-      "kinds": [
-        "battery"
-      ],
+      "kinds": ["battery"],
       "direction": "sideways",
       "bands": [
         [90, 4.5],
-        [130, 5.5],
-        [160, 6],
-        [400, 7]
+        [400, 5.5]
       ]
     },
     {
-      "kinds": [
-        "battery"
-      ],
+      "kinds": ["battery"],
       "direction": "backward",
       "bands": [
         [90, 5.5],
-        [130, 6.5],
-        [400, 7.5]
+        [400, 6]
       ]
     },
     {

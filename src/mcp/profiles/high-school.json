@@ -1,72 +1,48 @@
 {
   "name": "high-school",
   "title": "High school competitive band: achievable steps, clean intervals, readable pictures",
-  "notes": "Bands are [maximum tempo in counts per minute, smallest allowed steps per 5 yards]. Most high school drill stays at 8-to-5 or smaller above 160 BPM and avoids big backward moves.",
+  "notes": "Bands are [maximum tempo in counts per minute, smallest allowed steps per 5 yards]. Strides up to 4-to-5 are doable at fast tempos marching forward (slides 4.5-to-5, backward 5-to-5); drums keep a step smaller (5-to-5 forward, 6-to-5 backward).",
   "stepSize": [
     {
       "kinds": ["brass", "woodwind"],
       "direction": "forward",
       "bands": [
-        [90, 4.5],
-        [130, 5.5],
-        [160, 6.5],
-        [185, 7.5],
-        [400, 8]
+        [400, 4]
       ]
     },
     {
       "kinds": ["brass", "woodwind"],
       "direction": "sideways",
       "bands": [
-        [90, 5],
-        [130, 6],
-        [160, 7],
-        [400, 8]
+        [400, 4.5]
       ]
     },
     {
       "kinds": ["brass", "woodwind"],
       "direction": "backward",
       "bands": [
-        [90, 6],
-        [130, 7],
-        [160, 8],
-        [400, 10]
+        [400, 5]
       ]
     },
     {
-      "kinds": [
-        "battery"
-      ],
+      "kinds": ["battery"],
       "direction": "forward",
       "bands": [
-        [90, 5.5],
-        [130, 6.5],
-        [160, 8],
-        [400, 10]
+        [400, 5]
       ]
     },
     {
-      "kinds": [
-        "battery"
-      ],
+      "kinds": ["battery"],
       "direction": "sideways",
       "bands": [
-        [90, 6],
-        [130, 7],
-        [160, 8],
-        [400, 10]
+        [400, 5.5]
       ]
     },
     {
-      "kinds": [
-        "battery"
-      ],
+      "kinds": ["battery"],
       "direction": "backward",
       "bands": [
-        [90, 7],
-        [130, 8],
-        [400, 10]
+        [400, 6]
       ]
     },
     {
@@ -74,8 +50,7 @@
       "direction": "any",
       "bands": [
         [100, 3],
-        [160, 4],
-        [400, 5]
+        [400, 4]
       ]
     }
   ],
