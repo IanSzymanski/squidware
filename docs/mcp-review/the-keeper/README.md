@@ -6,7 +6,7 @@ as props. Over 280 counts it runs through 4/4 at 66 and 144, a section in 7/8, a
 fermata, and a close from 168 to 176. It is the hardest case the tools have been tested on, and the best test of
 shortcomings 2 and 3 in [../README.md](../README.md).
 
-`build.mjs` is the reviewer's last round 4 build (v7), unchanged; `build-r5.mjs` is its round 5 build (v7 of that round,
+`build.mjs` is the reviewer's last round 4 build (v7), unchanged; `build-r6.mjs` is its round 6 build (v6, guard counterpoint and a layered final hit); `build-r5.mjs` is its round 5 build (v7 of that round,
 from `build-advised.mjs`: a staggered development into Set 2, guard phrases over Sets 2 to 12, a wider Set 12). `build-advised.mjs` is the same segment rebuilt in round 5 by
 following the tools' advice; each change is marked `Advice:` with the message that called for it. `lib.mjs` was rewritten
 to run from the repository and write to `node_modules/.cache/mcp-review/the-keeper` (set `KEEPER_OUT` to change that).
