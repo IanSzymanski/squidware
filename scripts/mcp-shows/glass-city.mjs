@@ -78,7 +78,7 @@ await show('glass-city', async call => {
       await place(3, [
         brass({ type: 'box', center: P(36, 23.5), width: 12, depth: 7, mirror: true }, { name: 'Panes', fit: '10.5 to 5' }),
         ww(line(P(31, 31.5), P(46, 31.5), { mirror: true }), { name: 'Plazas' }),
-        ...drums(50, 19, 4),
+        ...drums(45.5, 18.5, 4),
         guard(line(P(31, 37), P(35, 42.5)), { name: 'Glints 1', members: 'Color guard@side1' }),
         guard(line(P(65, 37), P(69, 42.5)), { name: 'Glints 2', members: 'Color guard@side2' }),
       ], { sequence: true });
@@ -87,40 +87,40 @@ await show('glass-city', async call => {
       await call('dots_shift', { session, set: 3, members: 'woodwinds@side2', back: 1, unit: 'yards' });
       await call('move_schedule', { session, set: 3, members: 'Mellophones', pattern: 'late', counts: 2 });
       await work(3, [['woodwinds@side1', 'contract', { start: 0, end: 4 }], ['brass', 'horn-swing', { start: 8, end: 12, toward: 'side 2' }]]);
-      await notes(3, 'm9: the towers fold into two panes of glass; the street splits into two plazas, staggered so the city reads at an angle, the Side 1 plaza a yard forward and the Side 2 plaza a yard back; the guard catch the light in front of each plaza.');
+      await notes(3, 'm9: the towers fold into two panes of glass; the street splits into two plazas, staggered so the city reads at an angle, the Side 1 plaza a yard forward and the Side 2 plaza a yard back; the battery drifts in behind the Side 1 pane; the guard catch the light in front of each plaza.');
     }],
     [4, async () => {
       await add({ counts: 16, name: 'Diamonds' });
       await transform(4, 'brass@side1', 'rotate', { degrees: 45, pivot: P(36, 23.5) });
       await transform(4, 'brass@side2', 'rotate', { degrees: -45, pivot: P(64, 23.5) });
       await transform(4, 'woodwinds', 'translate', { forward: 7 });
-      await place(4, [...drums(50, 21, 4), guard({ type: 'arc', from: P(39, 41), to: P(61, 41), bulge: 1.5 }, { name: 'Glint' })]);
+      await place(4, [...drums(45.5, 20, 4), guard({ type: 'arc', from: P(39, 41), to: P(61, 41), bulge: 1.5 }, { name: 'Glint' })]);
       await face(4, 'Color guard', { face: 'front' });
       await work(4, [['brass', 'horns-up', { start: 12, end: 16, angle: 25 }], ['woodwinds', 'lunge', { start: 6, end: 12, ripple: .2, order: 'side1-to-side2' }]]);
-      await notes(4, 'm13: the panes turn 45° into diamonds; the staggered plazas step forward; the guard closes in front and centre in an arc of light.');
+      await notes(4, 'm13: the panes turn 45° into diamonds; the staggered plazas step forward; the battery holds beside the Side 1 diamond; the guard closes in front and centre in an arc of light.');
     }],
     [5, async () => {
       await add({ counts: 16, name: 'Facets' });
       await place(5, [
         brass({ type: 'wedge', apex: P(44, 23.5), pointing: 'side 2', spread: 64, interval: '2.4 steps', mirror: true }, { name: 'Facets', fit: true }),
         ww({ type: 'arc', from: P(30, 33), to: P(70, 33), bulge: '3 steps' }, { name: 'Street' }),
-        ...drums(53, 21),
+        ...drums(51.5, 20.5),
         guard(line(P(32.5, 36), P(35, 43), { mirror: true }), { name: 'Frames' }),
       ], { sequence: true });
       await face(5, 'all', { face: 'box' });
       await work(5, [['brass', 'horns-up', { start: 12, end: 16, angle: 30, ripple: .1, order: 'ends-in' }], ['woodwinds', 'jump', { start: 14, end: 16 }]]);
-      await notes(5, 'm17: the diamonds sharpen into two facets aimed at each other across the 50; the street bows toward the audience; the battery slides behind the Side 2 facet; the guard open out to frame them.');
+      await notes(5, 'm17: the diamonds sharpen into two facets aimed at each other across the 50; the street bows toward the audience; the battery comes back behind the centre of the facets; the guard open out to frame them.');
     }],
     [6, async () => {
       await add({ arriveAt: { mark: 'B' }, name: 'Blocks' });
       await place(6, [
         brass({ type: 'block', center: P(42.5, 24.5), columns: 5, rows: 3, interval: '2.6 steps', mirror: true }, { name: 'Blocks' }),
         ww({ type: 'block', center: P(43.5, 30.2), columns: 6, rows: 2, interval: '2.8 steps', mirror: true }, { name: 'Blocks front' }),
-        ...drums(50, 27.5, 2.2),
+        ...drums(57, 19.5, 2.2),
         guard(line(P(31, 28), P(31, 35.5), { mirror: true }), { name: 'Avenues' }),
       ], { sequence: true });
       await work(6, [['brass', 'horns-down', { start: 0, end: 4 }], ['brass', 'horns-up', { start: 12, end: 16, angle: 25 }]]);
-      await notes(6, 'B (168): two city blocks either side of the 50, woodwinds in front, brass behind with the low brass on the outside files; the battery plays in the street between the blocks, in front of the brass; the guard mark the avenues on the 30s.');
+      await notes(6, 'B (168): two city blocks either side of the 50, woodwinds in front, brass behind with the low brass on the outside files; the battery takes cover behind the Side 2 block, the city off-balance toward it; the guard mark the avenues on the 30s.');
     }],
     [7, async () => {
       await add({ counts: 16, name: 'Facade' });
@@ -209,13 +209,13 @@ await show('glass-city', async call => {
     [14, async () => {
       await add({ counts: 16, name: 'Traffic' });
       await transform(14, 'woodwinds', 'translate', { side2: 3 });
-      await transform(14, 'battery', 'translate', { side2: 6 });
+      await transform(14, 'battery', 'translate', { side2: 7 });
       await cue(14, 'brass', 'horn-swing', { start: 0, end: 8, toward: 'side 1' });
       await transform(14, 'brass', 'translate', { side1: 8 });
       await call('move_schedule', { session, set: 14, members: 'brass', pattern: 'ripple', order: 'side1-to-side2', spread: 4 });
       await place(14, [guard(line(P(22, 34), P(26, 40), { mirror: true }), { name: 'Signals' })]);
       await work(14, [['woodwinds', 'turn', { start: 8, end: 12 }]]);
-      await notes(14, 'm9: traffic: the lanes slide past each other, woodwinds toward Side 2 and the brass eight steps to Side 1 in a ripple, the brass swinging their bells into the traffic; the battery runs with the woodwinds.');
+      await notes(14, 'm9: traffic: the lanes slide past each other, woodwinds toward Side 2 and the brass eight steps to Side 1 in a ripple, the brass swinging their bells into the traffic; the battery runs with the woodwinds, five yards off the 50 on Side 2.');
     }],
     [15, async () => {
       await add({ counts: 16, name: 'Intersection' });
@@ -272,7 +272,9 @@ await show('glass-city', async call => {
     }],
   ]);
   if (complete) {
-    // A written phrase for the guard in every set: equipment and body work, bigger where the guard is featured.
+    // Horn and body work in parts for the winds over every phrase, then a written phrase for the guard in every set that
+    // catches on the winds' hits: equipment and body work, bigger where the guard is featured.
+    await call('wind_phrase', { session, set: 2, through: 18, climax: 18 });
     await call('guard_phrase', { session, set: 2, through: 18 });
   }
   if (complete) await cleanUp(call, session);

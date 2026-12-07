@@ -33,8 +33,6 @@ await show('fault-lines', async call => {
   const cue = (set, members, what, args = {}) => call('visual_cue', { session, set, members, cue: what, ...args });
   const rifles = (shape, extra = {}) => ({ members: 'Guard · rifles', shape, name: 'Rifles', ...extra });
   const sabres = (shape, extra = {}) => ({ members: 'Guard · sabres', shape, name: 'Sabres', ...extra });
-  // Wind work on every phrase.
-  const work = async (set, list) => { for (const [members, what, args] of list) await cue(set, members, what, args); };
 
   await call('timing_import', { session, source: { kind: 'sections', sections: [
     { label: 'I. Pangaea', movement: 'I. Pangaea', measures: 8, meter: '4/4', tempo: 72 },
@@ -64,11 +62,14 @@ await show('fault-lines', async call => {
       await place(1, [
         brass({ type: 'scatter', region: { type: 'polygon', points: halfEllipse(P(50, 27), 17.5, 7.5, 1) }, spacing: '2.6 steps', seed: 'pangaea', mirror: true }, { name: 'Pangaea' }),
         drumBlock(50, 15.5),
-        flags({ type: 'ellipse', center: P(50, 27), radiusX: 28, radiusY: 15.5, startAngle: 90 }, { name: 'Crust' }),
+        flags({ type: 'ellipse', center: P(50, 27), radiusX: 28, radiusY: 15.5, startAngle: 97.5 }, { name: 'Crust' }),
         rifles(line(P(10, 38), P(16, 46), { mirror: true }), { name: 'Plates' }),
         sabres(line(P(42, 5), P(58, 5)), { name: 'Mantle' }),
       ]);
       await face(1, 'all', { face: 'box' });
+      // The crust's front and back halves go their own ways once it tears.
+      const ring = (await call('query_positions', { session, set: 1, members: 'Guard · flags' })).data.positions.slice().sort((a, b) => b.y - a.y);
+      await call('groups_set', { session, groups: { 'Front flags': ring.slice(0, 12).map(x => x.label).join(', '), 'Back flags': ring.slice(12).map(x => x.label).join(', ') } });
       await notes(1, 'Pangaea (72): one landmass, the brass scattered in two layers (mellophones and sopranos in front, low brass behind) inside a ring of flags; the battery is its molten core behind, rolling; rifles at the front corners, sabres along the back.');
     }],
     [2, async () => {
@@ -77,10 +78,11 @@ await show('fault-lines', async call => {
       await transform(2, 'brass@side2', 'translate', { side2: 9, forward: 2 });
       await place(2, [{ members: ['Snares', 'Tenors'], shape: line(P(50, 25.3), P(50, 37), { ranks: 2, rankInterval: '2.4 steps' }), name: 'Rift' }, { members: 'Bass drums', shape: line(P(50, 17.4), P(50, 24.3)), name: 'Rift basses' },
         { members: 'Cymbals', shape: line(P(47.3, 15.6), P(52.7, 15.6)), name: 'Rift cymbals' }, rifles(line(P(12, 32), P(16, 41), { mirror: true }), { name: 'Plates' }), sabres(line(P(40, 5), P(60, 5)), { name: 'Mantle' })]);
-      await transform(2, 'Guard · flags', 'rotate', { degrees: 6, pivot: P(50, 27) });
+      await transform(2, 'Guard · flags@side1', 'translate', { side1: 9, back: 2 });
+      await transform(2, 'Guard · flags@side2', 'translate', { side2: 9, forward: 2 });
       await call('move_schedule', { session, set: 2, members: 'battery', pattern: 'late', counts: 16 });
       await cue(2, 'brass', 'horns-up', { start: 24, end: 32, angle: 25 });
-      await notes(2, 'A (176): the landmass shears apart, Side 1 back and Side 2 forward; the battery pours forward into the opening rift and the horns rise as it opens.');
+      await notes(2, 'A (176): the landmass shears apart, Side 1 back and Side 2 forward; the crust tears with it, each half of the ring riding its own plate; the battery pours forward into the opening rift and the horns rise as it opens.');
     }],
     [3, async () => {
       await add({ counts: 16, name: 'Uplift' });
@@ -90,39 +92,40 @@ await show('fault-lines', async call => {
         sabres(line(P(41, 5), P(59, 5)), { name: 'Mantle' }),
       ]);
       await transform(3, 'battery', 'translate', { forward: 2, unit: 'yards' });
-      await transform(3, 'Guard · flags', 'rotate', { degrees: -6, pivot: P(50, 27) });
-      await notes(3, 'm5 of A: the halves tilt up into one ridge peaking at the 50 toward the audience, high brass along its crest; the battery climbs through the gap at the peak of the ridge and plays in front of it.');
+      await place(3, [{ members: 'Front flags', shape: line(P(20, 33), P(32, 37), { mirror: true }), name: 'Scree' }, { members: 'Back flags', shape: line(P(24, 9.5), P(42, 13.5), { mirror: true }), name: 'Strata' }]);
+      await notes(3, 'm5 of A: the halves tilt up into one ridge peaking at the 50 toward the audience, high brass along its crest; the battery climbs through the gap at the peak of the ridge and plays in front of it; the torn crust settles as scree down the front slopes and strata behind.');
     }],
     [4, async () => {
       await add({ counts: 16, name: 'Plates' });
       await place(4, [
-        brass({ type: 'block', center: P(38, 19.5), columns: 10, rows: 5, interval: '2.2 steps', mirror: true }, { name: 'Plates' }),
+        brass({ type: 'block', center: P(38, 17), columns: 10, rows: 5, interval: '2.2 steps', mirror: true }, { name: 'Plates' }),
         drums({ type: 'block', center: P(50, 27), columns: 5, interval: '2.3 steps' }),
         rifles(line(P(16, 34), P(22, 42), { mirror: true }), { name: 'Rifles' }),
         sabres(line(P(44, 2.5), P(56, 7)), { name: 'Fissure' }),
       ]);
-      await transform(4, 'Guard · flags', 'combined', { ops: [{ op: 'rotate', degrees: 6, pivot: P(50, 27) }, { op: 'scale', factor: 1.18, pivot: P(50, 27) }] });
+      await place(4, [{ members: 'Front flags', shape: line(P(30, 35), P(70, 35)), name: 'Horizon' }, { members: 'Back flags', shape: line(P(31, 9.5), P(45, 9.5), { mirror: true }), name: 'Mantle edge' }]);
       await call('move_schedule', { session, set: 4, members: 'Cymbals', pattern: 'late', counts: 2 });
       await call('move_schedule', { session, set: 4, members: 'Trombones', pattern: 'late', counts: 2 });
-      await notes(4, 'm9: the plates sink into the backfield, two wide slabs behind the back hash, two ranks of high brass along the front of each; the battery settles into a block in the rift between them, still in front of the brass; the crust widens around them and the sabres crack a fissure along the back.');
+      await notes(4, 'm9: the plates sink deep into the backfield, two wide slabs behind the back hash, two ranks of high brass along the front of each; the battery settles into a block in the rift between them, still in front of the brass; the front of the crust stretches into one thin horizon of flags across the front, eleven yards ahead of the band, and the sabres crack a fissure along the back.');
     }],
     [5, async () => {
       await add({ counts: 16, name: 'Collide' });
-      await transform(5, 'brass@side1', 'translate', { side2: 3.125, forward: 7.5, unit: 'yards' });
-      await transform(5, 'brass@side2', 'translate', { side1: 3.125, forward: 7.5, unit: 'yards' });
+      await transform(5, 'brass@side1', 'translate', { side2: 3.125, forward: 10.5, unit: 'yards' });
+      await transform(5, 'brass@side2', 'translate', { side1: 3.125, forward: 10.5, unit: 'yards' });
       await place(5, [drumBlock(50, 19), rifles(line(P(20, 36), P(28, 42), { mirror: true }), { name: 'Rifles' }), sabres(line(P(39, 7), P(61, 7)), { name: 'Mantle' })]);
-      await transform(5, 'Guard · flags', 'combined', { ops: [{ op: 'rotate', degrees: -6, pivot: P(50, 27) }, { op: 'scale', factor: 1 / 1.18, pivot: P(50, 27) }] });
-      await notes(5, 'm13: the plates surge seven and a half yards out of the backfield and drive into each other at the 50.');
+      await place(5, [{ members: 'Front flags', shape: line(P(30, 37.5), P(45, 33.5), { mirror: true }), name: 'Buckle' }]);
+      await notes(5, 'm13: the plates surge ten yards out of the backfield and drive into each other at the 50, the tightest picture of the show so far, while the battery sinks back through the gap behind them; the horizon buckles, both halves bending in toward the collision.');
     }],
     [6, async () => {
       await add({ arriveAt: { mark: 'Tremor' }, name: 'Tremor' });
       await transform(6, RANKS[0], 'translate', { forward: 7 });
       await transform(6, RANKS[1], 'translate', { forward: 3 });
       await call('move_schedule', { session, set: 6, members: 'brass', pattern: 'stabs', hits: [0, 4, 8, 12], burst: 2 });
-      await transform(6, 'battery', 'translate', { side2: 10, back: 1.5 });
+      await transform(6, 'battery', 'translate', { side2: 10, forward: 6 });
       await place(6, [rifles(line(P(25, 43), P(33, 47.5), { mirror: true }), { name: 'Rifles' }),
-        flags({ type: 'union', mirror: true, counts: [6, 6], parts: [{ type: 'arc', center: P(50, 27), radiusX: 30, radiusY: 16.5, startAngle: 112, endAngle: 160 }, { type: 'arc', center: P(50, 27), radiusX: 30, radiusY: 16.5, startAngle: 204, endAngle: 250 }] }, { name: 'Fractured crust' })]);
-      await notes(6, 'A to Tremor: the collided plates shudder forward in four two-count stabs; the high brass lift seven steps clear of the low brass; the crust cracks open at the front and back into four plates; the battery slides six yards toward Side 2, off the centre line.');
+        { members: 'Front flags', shape: line(P(27, 36), P(35, 40), { mirror: true }), name: 'Front shards' },
+        { members: 'Back flags', shape: line(P(24, 21), P(31, 14), { mirror: true }), name: 'Back shards' }]);
+      await notes(6, 'A to Tremor: the collided plates shudder forward in four two-count stabs; the high brass lift seven steps clear of the low brass; the crust shatters into four shards, two thrown to the front corners and two to the back; the battery slides six yards toward Side 2, off the centre line, and presses up right behind the plates, so the whole picture is packed tight before it breaks.');
     }],
     [7, async () => {
       await add({ counts: 28, name: 'Fracture' });
@@ -131,11 +134,11 @@ await show('fault-lines', async call => {
         rifles({ type: 'arc', center: P(50, 25), radius: 20, startAngle: 64, endAngle: 116 }, { name: 'Rifle feature' }),
         sabres(line(P(40, 4), P(60, 4)), { name: 'Mantle' }),
       ]);
-      await transform(7, 'battery', 'translate', { side2: 1, forward: 1 });
+      await transform(7, 'battery', 'translate', { side2: 1, back: 6.4 });
       await cue(7, 'Guard · rifles', 'toss', { toss: 'triple', start: 14, end: 21 });
       await cue(7, 'Guard · flags', 'spin', { start: 7, end: 14 });
       await call('move_schedule', { session, set: 7, members: RANKS[0], pattern: 'stabs', hits: [0, 7, 14, 21], burst: 5 });
-      await notes(7, 'Tremor (7/8, 2+2+3): the plates fracture into rubble, still layered, the high brass moving only on the downbeats of each bar over the low brass flowing beneath, while the battery holds its place off the centre on Side 2; the rifles come through the open front of the crust for their feature, front and centre, a triple toss on the 2+2+3.');
+      await notes(7, 'Tremor (7/8, 2+2+3): the plates fracture into rubble, still layered, the high brass moving only on the downbeats of each bar over the low brass flowing beneath, the rubble field opening to twice the footprint of the tremor, while the battery drops back off the centre on Side 2 to give it room; the rifles come through the open front of the crust for their feature, front and centre, a triple toss on the 2+2+3.');
     }],
     [8, async () => {
       await add({ arriveAt: { mark: 'Impact' }, name: 'Impact' });
@@ -145,16 +148,14 @@ await show('fault-lines', async call => {
         rifles(line(P(36, 46), P(44, 48.5), { mirror: true }), { name: 'Rifles' }),
         sabres(line(P(52, 3), P(63, 8)), { name: 'Fissure' }),
       ]);
-      // The front plates of the crust break off and come to the front of the impact; the back plates widen.
-      const flags7 = (await call('query_positions', { session, set: 7, members: 'Guard · flags' })).data.positions.slice().sort((a, b) => b.y - a.y);
-      await call('groups_set', { session, groups: { 'Front flags': flags7.slice(0, 10).map(x => x.label).join(', '), 'Back flags': flags7.slice(10).map(x => x.label).join(', ') } });
+      // The front shards come to the front of the impact; the back shards widen.
       await place(8, [{ members: 'Front flags', shape: { type: 'arc', from: P(37, 41.5), to: P(63, 41.5), bulge: 1.5 }, name: 'Front plate' }], { sequence: true });
       await transform(8, 'Back flags', 'expand', { pivot: P(50, 27), factor: 1.12 });
       await cue(8, 'Front flags', 'kneel', { start: 20, end: 28, ripple: .3, order: 'center-out' });
       await cue(8, 'brass', 'horns-up', { start: 24, end: 28, angle: 30 });
       await cue(8, 'Guard · sabres', 'toss', { toss: 'double', start: 22, end: 26 });
       await face(8, 'all', { toward: 'box' });
-      await notes(8, 'Impact (176): a two-rank arc cupped toward the audience, mellophones and sopranos in front, low brass behind it; the battery right behind the centre; the front plates of the crust break off and kneel front and centre in front of the arc while the back plates widen behind.');
+      await notes(8, 'Impact (176): a two-rank arc cupped toward the audience, mellophones and sopranos in front, low brass behind it; the battery right behind the centre; the front shards come together and kneel front and centre in front of the arc while the back shards widen behind.');
     }],
     [9, async () => {
       await add({ arriveAt: { mark: 'II. Drift' }, name: 'Shockwave' });
@@ -212,12 +213,12 @@ await show('fault-lines', async call => {
         rifles(line(P(4, 32), P(8, 42), { mirror: true }), { name: 'Rifles' }),
         sabres(line(P(42, 2.5), P(58, 2.5)), { name: 'Mantle' }),
       ]);
-      await place(13, [{ members: 'Front flags', shape: { type: 'arc', center: P(50, 27), radiusX: 31, radiusY: 18, startAngle: 100, endAngle: 135, mirror: true }, name: 'Front plates' },
-        { members: 'Back flags', shape: { type: 'arc', center: P(50, 27), radiusX: 31, radiusY: 18, startAngle: 205, endAngle: 260, mirror: true }, name: 'Back plates' }]);
+      await place(13, [{ members: 'Front flags', shape: line(P(30, 40), P(40, 43), { mirror: true }), name: 'Magma' },
+        { members: 'Back flags', shape: { type: 'points', points: [P(22, 13), P(26, 10), P(30, 13), P(34, 10), P(38, 13), P(42, 10), P(58, 10), P(62, 13), P(66, 10), P(70, 13), P(74, 10), P(78, 13)] }, name: 'Rupture line' }]);
       await call('move_schedule', { session, set: 13, members: 'Guard · sabres', pattern: 'early', counts: 16 });
       await call('move_schedule', { session, set: 13, members: 'Guard · flags', pattern: 'late', counts: 8 });
       await call('equipment_set', { session, members: 'Guard · flags', flagColor: '#c8323c', set: 13, at: 0 });
-      await notes(13, 'Rupture m5 (6/8): the islands rupture into one wide field of rubble, high brass still forward; the sea closes back into two plates of crust, front and back, now in red silks.');
+      await notes(13, 'Rupture m5 (6/8): the islands rupture into one wide field of rubble, high brass still forward; the sea turns to magma in red silks, two flows down the front corners, and a jagged rupture opens along the back.');
     }],
     [14, async () => {
       await add({ counts: 24, name: 'Eddies' });
@@ -282,7 +283,7 @@ await show('fault-lines', async call => {
         brass({ type: 'wedge', apex: P(50, 41), pointing: 'front', spread: 140, interval: '2.4 steps', ranks: 2, rankInterval: '2.6 steps' }, { name: 'Summit', rankSections: RANKS_END }),
         drumBlock(50, 29),
         rifles(line(P(39, 46.5), P(61, 46.5)), { name: 'Rifles' }),
-        flags({ type: 'union', mirror: true, counts: [5, 7], parts: [line(P(25, 44), P(37, 44)), { type: 'arc', center: P(50, 27), radiusX: 31, radiusY: 18, startAngle: 210, endAngle: 260 }] }, { name: 'Last crust' }),
+        flags({ type: 'union', mirror: true, counts: [6, 6], parts: [line(P(25, 44), P(37, 44)), line(P(24, 22), P(38, 25.5))] }, { name: 'Last crust' }),
       ]);
 
       await face(19, 'all', { toward: 'box' });
@@ -291,21 +292,15 @@ await show('fault-lines', async call => {
     }],
     [20, async () => {
       await add({ counts: 8, name: 'Release' });
-      await transform(20, ['brass', 'battery'], 'rotate', { degrees: 6, pivot: P(50, 41) });
-      await transform(20, ['brass', 'battery'], 'translate', { forward: 1.5, unit: 'yards' });
-      await call('move_schedule', { session, set: 20, members: ['brass', 'battery'], pattern: 'early', counts: 2 });
+      await place(20, [brass({ type: 'curve', points: [P(21.8, 30.7), P(35, 39.5), P(50, 36), P(65, 39.5), P(78.2, 30.7)], ranks: 2, rankInterval: '2.6 steps' }, { name: 'Twin peaks', rankSections: RANKS_END })]);
       await call('visual_cue', { session, set: 20, members: 'Guard · flags', cue: 'flag-up', start: 2, end: 8 });
-      await notes(20, 'Release: the summit turns on its point and drives at the audience, the Side 2 arm swinging forward and the Side 1 arm back, arriving two counts early to hold; flags up.');
+      await notes(20, 'Release: the summit splits into twin peaks, each driving at the audience a step either side of the 30s while the point it stood on sinks back between them over the battery; flags up.');
     }],
   ]);
   if (complete) {
-    // Work on every phrase: the winds' horn and body work, and a written guard phrase in every set.
-    for (const [set, list] of [
-      [3, [['brass', 'lean', { start: 8, end: 14 }]]], [5, [['brass', 'contract', { start: 12, end: 16 }]]], [6, [['RANKS0', 'horns-up', { start: 12, end: 16, angle: 25 }]]],
-      [9, [['brass', 'lean-back', { start: 24, end: 32 }]]], [12, [['brass', 'horns-down', { start: 0, end: 8, angle: 20 }]]], [13, [['brass', 'lunge', { start: 22, end: 30, spread: 4, order: 'center-out' }]]],
-      [14, [['brass', 'turn', { start: 12, end: 20, spread: 3, order: 'side1-to-side2' }]]], [15, [['brass', 'lean', { start: 6, end: 18 }]]], [17, [['brass', 'horns-up', { start: 14, end: 20, angle: 25, ripple: .05, order: 'side1-to-side2' }]]],
-      [19, [['brass', 'horns-up', { start: 10, end: 16, angle: 35, ripple: .05, order: 'center-out' }]]],
-    ]) await work(set, list.map(([who, what, args]) => [who === 'RANKS0' ? RANKS[0] : who, what, args]));
+    // Horn and body work in parts for the winds over every phrase (the melody to the box, the accompaniment sweeping, the
+    // climax lifted together), then a written guard phrase in every set that catches on the winds' hits.
+    await call('wind_phrase', { session, set: 2, through: 20, climax: 19 });
     await call('guard_phrase', { session, set: 2, through: 20 });
     await cleanUp(call, session, 6);
   }
