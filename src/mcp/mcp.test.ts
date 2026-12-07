@@ -782,7 +782,7 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     await call('set_add', { session, counts: 16 });
     const place = [{ members: 'brass', shape: { type: 'line', from: { x: 15, y: 29.5 }, to: { x: 85, y: 29.5 }, ranks: 2 } }];
     const refused = await fails('staggered_development', { session, set: 3, placements: place });
-    expect(refused.message).toMatch(/No room to develop in turn.*borrow: N takes them from the move before/);
+    expect(refused.message).toMatch(/No room to develop 6 sections in turn a count apart .*Ways through: borrow: 5 \(the move into Set 2 then arrives 5 counts earlier.*a nearer picture .*about [\d.]+ yd shorter/);
     const r = await call('staggered_development', { session, set: 3, placements: place, borrow: 8 });
     expect(r.groups.length).toBeGreaterThan(2);
     expect(sessionProject(session).moves.map(m => m.counts)).toEqual([24, 24]);
@@ -790,6 +790,46 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     expect(new Set(ends).size).toBe(ends.length);
     expect((await call('analysis_run', { session })).counts.stride).toBe(0);
   }, 60000);
+  it('lands long trips after their turn, and keeps cues on their counts when a development splits or borrows', async () => {
+    const session = await corps();
+    await call('form_place', { session, set: 1, placements: [{ members: 'brass', shape: { type: 'line', from: { x: 15, y: 10 }, to: { x: 85, y: 10 }, ranks: 2 } }] });
+    await call('set_add', { session, counts: 32 });
+    await call('set_add', { session, counts: 32 });
+    // From the outside in, the ends of a block land first, but those who travel farthest land after their turn.
+    const block = [{ members: ['Sopranos', 'Mellophones'], shape: { type: 'block', center: { x: 50, y: 26 }, columns: 20, interval: '4 steps' }, assign: 'min-travel', name: 'Core' }];
+    const g = await call('staggered_development', { session, set: 2, placements: block, style: 'grow', order: 'outside-in', force: true });
+    expect(g.outOfTurn.length).toBeGreaterThan(0);
+    expect(g.text ?? JSON.stringify(g)).toBeTruthy();
+    // Cues timed in a move keep their counts in the show when sets are written at the arrivals.
+    await call('visual_cue', { session, set: 3, members: 'Sopranos', cue: 'horns-up', start: 20, end: 24, angle: 30 });
+    await call('visual_cue', { session, set: 3, members: 'Tubas', cue: 'horns-up', start: 2, end: 6, angle: 30 });
+    const before = sessionProject(session), at = (p: typeof before, c: Out) => p.moves.slice(0, c.set - 2).reduce((a, m) => a + m.counts, 0) + c.start;
+    const scoreBefore = (await call('visual_score', { session })).cues as Out[];
+    const r = await call('staggered_development', { session, set: 3, sets: true, force: true, placements: [{ members: 'brass', shape: { type: 'arc', from: { x: 22, y: 38 }, to: { x: 78, y: 38 }, bulge: 5, ranks: 2 }, name: 'Bow' }] });
+    expect(r.sets.length).toBeGreaterThan(0);
+    const after = sessionProject(session), scoreAfter = (await call('visual_score', { session })).cues as Out[];
+    expect(scoreAfter.length).toBe(scoreBefore.length);
+    // Each keeps its count, unless it crossed a new set boundary: then it moved whole into one move and is reported.
+    const kept = scoreBefore.map(c => at(before, c)).filter(t => scoreAfter.some(c => at(after, c) === t)).length;
+    expect(kept + (r.cuesMoved?.length ?? 0)).toBe(scoreBefore.length);
+    expect(scoreAfter.map(c => c.end - c.start).sort()).toEqual(scoreBefore.map(c => c.end - c.start).sort());
+    // Borrowing counts moves the cues in the move before into the developed move where their counts now fall.
+    await call('set_add', { session, counts: 16 });
+    await call('set_add', { session, counts: 16 });
+    const last = after.sets.length + 2;
+    await call('visual_cue', { session, set: last - 1, members: 'Sopranos', cue: 'horns-up', start: 14, end: 16, angle: 20 });
+    const before2 = sessionProject(session), score2 = (await call('visual_score', { session })).cues as Out[];
+    const b = await call('staggered_development', { session, set: last, borrow: 4, placements: [{ members: 'brass', shape: { type: 'line', from: { x: 20, y: 30 }, to: { x: 80, y: 30 }, ranks: 2 } }], force: true });
+    expect(b.cuesMoved ?? []).toEqual([]);
+    const after2 = sessionProject(session), score2b = (await call('visual_score', { session })).cues as Out[];
+    expect(score2b.map(c => at(after2, c)).sort((x, y) => x - y)).toEqual(score2.map(c => at(before2, c)).sort((x, y) => x - y));
+    expect(score2b.some(c => c.set === last && c.start === 2 && c.end === 4)).toBe(true);
+    // set_add inside a move splits it and keeps the cues on their counts too.
+    await call('set_add', { session, after: last - 1, arriveAt: { count: after2.moves.slice(0, last - 2).reduce((a, m) => a + m.counts, 0) + 4 } });
+    expect(sessionProject(session).moves.reduce((a, m) => a + m.counts, 0)).toBe(after2.moves.reduce((a, m) => a + m.counts, 0));
+    const after3 = sessionProject(session), score3 = (await call('visual_score', { session })).cues as Out[];
+    expect(score3.map(c => at(after3, c)).sort((x, y) => x - y)).toEqual(score2b.map(c => at(after2, c)).sort((x, y) => x - y));
+  }, 90000);
   it('splits sections into mirrored halves on a symmetric form and picks the order from the centre out', async () => {
     const session = await corps();
     // Low brass in mirrored runs, from the centre out: euphoniums, tubas, trombones, baritones.
@@ -959,12 +999,16 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     // A form grows member by member from its centre out.
     await call('set_add', { session, counts: 24, name: 'Star' });
     const star = [{ members: ['Sopranos', 'Mellophones'], shape: { type: 'circle', center: { x: 50, y: 30 }, radius: 10 }, name: 'Star' }];
-    // Growing it adds close passes against everyone arriving together, so it is refused unless forced.
-    const refused = await fails('staggered_development', { session, set: dest + 2, placements: star, style: 'grow' });
-    expect(refused.message).toMatch(/would make the move worse than everyone travelling together .*force: true develops anyway/);
-    const g = await call('staggered_development', { session, set: dest + 2, placements: star, style: 'grow', force: true });
+    // 40 members cannot land one by one a count apart in 24 counts: they land in small groups, a whole count apart.
+    const g = await call('staggered_development', { session, set: dest + 2, placements: star, style: 'grow' });
     expect(g.by).toBe('member');
     expect(g.groups).toHaveLength(40);
+    expect(g.size).toBeGreaterThan(1);
+    expect(g.gap).toBeGreaterThanOrEqual(1);
+    const lands = [...new Set(g.groups.map((x: Out) => Number(String(x.travels).split('–')[1])))] as number[];
+    expect(lands.length).toBe(g.arrivals);
+    expect(lands.every(t => Number.isInteger(t))).toBe(true);
+    expect(g.closePasses.lintAfter).toBeLessThanOrEqual(g.closePasses.lintBefore);
     await expect(call('staggered_development', { session, set: dest + 2, members: 'Tubas' })).rejects.toThrow(/Nobody to develop/);
   }, 60000);
   it('writes guard phrases over a range of sets, every guard section in every set', async () => {

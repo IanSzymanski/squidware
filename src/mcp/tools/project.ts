@@ -1,4 +1,5 @@
 // Project I/O, cast, sets, timing, rules and history tools.
+import { putCues, takeCues } from '../retime';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createBlankProject, parseProject, serializeProject, setStartCount, totalCounts, validateProject, countToSeconds, secondsToCount } from '../../domain';
@@ -292,7 +293,10 @@ export const projectTools: Tool<Context>[] = [
         let newIndex = 0;
         // Facings and props as they stand at that count, as the app's own split does; the props' remaining travel moves on.
         const facings = sampleProject(p, setStartCount(p, after) + at).facings;
+        let retimed: string[] = [];
         const { project } = edit(s, `Split the move into Set ${after + 2} at count ${at}`, draft => {
+          // Cues keep their counts in the show: those before the cut go to the new set's move.
+          const taken = takeCues(draft, after + 1, after + 1);
           const from = draft.sets[after], to = draft.sets[after + 1], staging = from.staging && to.staging ? splitStaging(from, to, at / following.counts) : undefined;
           const id = uniqueSetId(draft), set = { id, name: String(args.name ?? ''), notes: String(args.notes ?? ''), positions: mid, ...(facings ? { facings } : {}), ...(staging ? { staging: staging.middle } : {}) };
           newIndex = after + 1;
@@ -303,8 +307,9 @@ export const projectTools: Tool<Context>[] = [
           delete draft.moves[after + 1].groupMotions;
           if (!set.name) set.name = String(newIndex + 1);
           renumber(draft);
+          retimed = putCues(draft, newIndex, newIndex + 1, taken);
         });
-        return { summary: `Added ${setLabel(project, newIndex)} inside the move: it arrives at count ${setStartCount(project, newIndex)} with the picture as it stood then, and ${setLabel(project, newIndex + 1)} keeps its arrival (${rest} counts later).${dropped ? ` The move's ${dropped} path(s) and group movement were drawn for the whole move and were cleared: both halves travel straight.` : ''}`, data: { set: setFacts(project, newIndex), split: { counts: at, rest } } };
+        return { summary: `Added ${setLabel(project, newIndex)} inside the move: it arrives at count ${setStartCount(project, newIndex)} with the picture as it stood then, and ${setLabel(project, newIndex + 1)} keeps its arrival (${rest} counts later).${retimed.length ? ` ${retimed.length} cue(s) crossed the cut and moved whole into one move: ${retimed.slice(0, 3).join('; ')}${retimed.length > 3 ? '…' : ''}.` : ''}${dropped ? ` The move's ${dropped} path(s) and group movement were drawn for the whole move and were cleared: both halves travel straight.` : ''}`, data: { set: setFacts(project, newIndex), split: { counts: at, rest }, ...(retimed.length ? { cuesMoved: retimed } : {}) } };
       }
       const source = args.copyFrom === undefined ? after : setIndex(p, args.copyFrom, 'copyFrom');
       let newIndex = 0;

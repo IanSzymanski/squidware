@@ -17,6 +17,7 @@ import { moversOf, tally, timedTrack, type Mover } from '../transit';
 import { sectionKind } from '../cast';
 import { RIPPLE_ORDERS, cueText, notesWith, readScore, type ScoreCue, type ScoreKind } from '../visualScore';
 import { applyPlans, moveLintCount, moveReport, planPlacements } from './forms';
+import { putCues, takeCues } from '../retime';
 import { guardForms, guardRole, moveLintWarnings } from './lint';
 import { renumber, uniqueSetId } from './project';
 import { renderSetImage } from './render';
@@ -72,26 +73,50 @@ function orderGroups(groups: Group[], to: Record<string, Point>, from: Record<st
   return [...groups].sort((a, b) => key(a) - key(b) || a.name.localeCompare(b.name));
 }
 
-/** Windows [start, end] for K groups in a move of C counts, as wide apart as every group's stride need allows. */
-function windowsFor(style: string, needs: number[], C: number, gapWanted: number | undefined, grid: number): { windows: [number, number][]; gap: number; gapMax: number } {
-  const K = needs.length;
-  if (K < 2) return { windows: needs.map(() => [0, C] as [number, number]), gap: 0, gapMax: 0 };
-  let gapMax = Infinity;
-  for (let k = 0; k < K; k++) {
-    if (style === 'leave' && k > 0) gapMax = Math.min(gapMax, (C - needs[k]) / k);
-    if ((style === 'arrive' || style === 'grow') && k < K - 1) gapMax = Math.min(gapMax, (C - needs[k]) / (K - 1 - k));
-  }
-  if (style === 'canon') gapMax = (C - Math.max(...needs)) / (K - 1);
+/** Needs in arrivals of `size` (the slowest of each): fastest first for arrivals, slowest first for departures. */
+function slotNeeds(style: string, needs: number[], size: number): number[] {
+  const sorted = [...needs].sort((a, b) => style === 'leave' ? b - a : a - b), out: number[] = [];
+  for (let k = 0; k < sorted.length; k += size) out.push(Math.max(...sorted.slice(k, k + size)));
+  return out;
+}
+/** The widest gap between successive arrivals (or departures) that every group's stride need allows, in the best order. */
+function widestGap(style: string, sn: number[], C: number): number {
+  const S = sn.length;
+  if (S < 2) return 0;
+  let g = Infinity;
+  if (style === 'leave') for (let j = 1; j < S; j++) g = Math.min(g, (C - sn[j]) / j);
+  else if (style === 'canon') g = (C - Math.max(...sn)) / (S - 1);
+  else for (let j = 0; j < S - 1; j++) g = Math.min(g, (C - sn[j]) / (S - 1 - j));
   // Arrivals spread over at most two thirds of the move, so the last groups still travel.
-  gapMax = Math.max(0, Math.min(gapMax, C * 2 / 3 / (K - 1)));
+  return Math.max(0, Math.min(g, C * 2 / 3 / (S - 1)));
+}
+interface Schedule { groups: Group[]; windows: [number, number][]; slots: number; size: number; gap: number; gapMax: number; outOfTurn: string[] }
+interface Short { short: true; slots: number; size: number; gapMax: number }
+/**
+ * When each group travels: `size` groups land (or leave) together, arrivals a whole number of beats apart, as wide apart as
+ * every stride need allows. Groups keep the order asked for, except that one who cannot make its turn lands later (leaves
+ * sooner) than its turn: long trips land last.
+ */
+function scheduleFor(style: string, groups: Group[], needOf: Map<string, number>, C: number, beat: number, size: number, gapWanted?: number): Schedule | Short {
+  const K = groups.length, sn = slotNeeds(style, groups.map(g => needOf.get(g.name)!), size), S = sn.length, gapMax = widestGap(style, sn, C);
   let gap = gapWanted !== undefined ? Math.min(gapWanted, gapMax) : gapMax;
-  if (gap >= grid) gap = Math.floor(gap / grid + 1e-9) * grid; else gap = Math.floor(gap * 4) / 4;
-  const windows = needs.map((_, k): [number, number] => {
-    if (style === 'leave') return [k * gap, C];
-    if (style === 'canon') { const L = C - (K - 1) * gap; return [k * gap, k * gap + L]; }
-    return [0, C - (K - 1 - k) * gap];
-  });
-  return { windows, gap, gapMax };
+  gap = gap >= beat - 1e-9 ? Math.floor(gap / beat + 1e-9) * beat : Math.floor(gap * 4 + 1e-9) / 4;
+  if (S < 2 || gap < .25 || (gapWanted === undefined && gap < beat - 1e-9)) return { short: true, slots: S, size, gapMax };
+  const cap = (j: number) => j < S - 1 ? size : K - (S - 1) * size, slotOf = new Map<string, number>(), queue = [...groups];
+  const ready = (g: Group, t: number) => needOf.get(g.name)! <= t + 1e-9;
+  if (style === 'leave') {
+    // The last to leave have least time: of those late in the order, the ones who can still make it.
+    for (let j = S - 1; j >= 0; j--) { let n = cap(j); for (let q = queue.length - 1; q >= 0 && n > 0; q--) if (ready(queue[q], C - j * gap)) { slotOf.set(queue[q].name, j); queue.splice(q, 1); n--; } }
+  } else if (style === 'canon') {
+    groups.forEach((g, k) => slotOf.set(g.name, Math.min(S - 1, Math.floor(k / size)))); queue.length = 0;
+  } else {
+    for (let j = 0; j < S; j++) { let n = cap(j); for (let q = 0; q < queue.length && n > 0;) if (ready(queue[q], C - (S - 1 - j) * gap)) { slotOf.set(queue[q].name, j); queue.splice(q, 1); n--; } else q++; }
+  }
+  for (const g of queue) slotOf.set(g.name, style === 'leave' ? 0 : S - 1);
+  const ordered = [...groups].sort((a, b) => slotOf.get(a.name)! - slotOf.get(b.name)!);
+  const outOfTurn = groups.filter((g, k) => style === 'leave' ? slotOf.get(g.name)! < Math.floor(k / size) : slotOf.get(g.name)! > Math.floor(k / size)).map(g => g.name);
+  const windows = ordered.map((g): [number, number] => { const j = slotOf.get(g.name)!; return style === 'leave' ? [j * gap, C] : style === 'canon' ? [j * gap, j * gap + C - (S - 1) * gap] : [0, C - (S - 1 - j) * gap]; });
+  return { groups: ordered, windows, slots: S, size, gap, gapMax, outOfTurn };
 }
 
 async function develop(args: Record<string, unknown>, ctx: Context) {
@@ -101,6 +126,7 @@ async function develop(args: Record<string, unknown>, ctx: Context) {
   const plans = args.placements ? planPlacements(s, index, args.placements as Record<string, unknown>[]) : undefined;
   const draft = structuredClone(s.project);
   if (plans) applyPlans(draft, index, plans, false);
+  const retimed: string[] = [];
   // borrow: the set before arrives that many counts earlier, so the development has them too (the show keeps its length).
   const borrow = args.borrow === undefined ? 0 : Number(args.borrow);
   if (borrow) {
@@ -109,15 +135,22 @@ async function develop(args: Record<string, unknown>, ctx: Context) {
     const prev = draft.moves[mi - 1], cur = draft.moves[mi];
     if (prev.counts - borrow < 2) throw new ToolError(`The move into ${setLabel(s.project, mi)} has ${prev.counts} counts; it can lend at most ${Math.max(0, prev.counts - 2)}.`);
     if (prev.groupMotions?.length || cur.groupMotions?.length) throw new ToolError('borrow changes the counts of two moves, and one of them has group movement; develop without borrowing, or remove the group movement first.');
-    const cued = readScore(draft).filter(c => c.set === mi || c.set === index).length + (draft.choreography ?? []).filter(c => c.moveId === prev.id || c.moveId === cur.id).length;
-    if (cued) throw new ToolError(`borrow changes when the moves into ${setLabel(s.project, mi)} and ${setLabel(s.project, index)} start and end, and they already have ${cued} visual cue(s) timed in them: develop first and write the cues after.`);
-    // The move before must still be marchable in fewer counts.
+    // The move before must still be marchable in fewer counts, and no tighter.
     const jprev = judged(s, mi - 1, draft), was = draft.sets[mi - 1].positions, at = draft.sets[mi].positions, shorter = prev.counts - borrow;
     const over = draft.performers.filter(p => !s.fixed.has(p.id) && was[p.id] && at[p.id] && dist(was[p.id], at[p.id]) / shorter > (stepLimitFor(s, draft, mi - 1, p, was[p.id], at[p.id]) ?? resolveAnalysisRules(jprev, mi - 1, p).maximumStride) + 1e-9);
     if (over.length) throw new ToolError(`Taking ${borrow} counts from the move into ${setLabel(s.project, mi)} would put ${over.length} performer(s) over their step limit there (${over.slice(0, 6).map(p => p.label).join(', ')}): borrow fewer counts.`);
+    const lintBefore = moveLintCount(s, draft, mi);
+    // Cues keep their counts in the show: the ones now past the earlier arrival move into the developed move.
+    const taken = takeCues(draft, mi, index);
     const rescale = (m: typeof prev, k: number) => { for (const path of Object.values(m.paths)) for (const seg of path.segments) { seg.startCount = round(seg.startCount * k, 1e6); seg.endCount = round(seg.endCount * k, 1e6); } };
     rescale(prev, shorter / prev.counts); rescale(cur, (cur.counts + borrow) / cur.counts);
     prev.counts = shorter; cur.counts += borrow;
+    const lintAfter = moveLintCount(s, draft, mi);
+    if (!args.force && (lintAfter.passes > lintBefore.passes || lintAfter.steps > lintBefore.steps)) {
+      const w = moveLintWarnings(s, draft, mi).find(x => x.rule === 'close-pass' || x.rule === 'step-size');
+      throw new ToolError(`Taking ${borrow} counts from the move into ${setLabel(s.project, mi)} would make it worse (lint close passes ${lintBefore.passes} → ${lintAfter.passes}, step-size warnings for ${lintBefore.steps} → ${lintAfter.steps} performer(s)${w ? `: ${w.rationale.split('. ')[0]}` : ''}); nothing changed. Borrow fewer counts, or force: true borrows anyway.`);
+    }
+    retimed.push(...putCues(draft, mi, index, taken));
   }
   const C = draft.moves[mi].counts;
   const from = draft.sets[mi].positions, to = draft.sets[index].positions, move = draft.moves[mi];
@@ -140,65 +173,118 @@ async function develop(args: Record<string, unknown>, ctx: Context) {
   const jp = judged(s, mi, draft), person = new Map(draft.performers.map(p => [p.id, p]));
   const limit = (id: string) => stepLimitFor(s, draft, mi, person.get(id)!, from[id], to[id]) ?? resolveAnalysisRules(jp, mi, person.get(id)!).maximumStride;
   // Counts each group needs at its stride limit (timing written here never goes over it: analysis_run flags any step that does).
-  const needs = groups.map(g => Math.max(...g.ids.map(id => dist(from[id], to[id]) / limit(id))));
-  const tooLong = groups.filter((_, k) => needs[k] > C + 1e-6);
-  if (tooLong.length) throw new ToolError(`${tooLong.map(g => g.name).slice(0, 6).join(', ')} cannot reach the new picture in ${C} counts even moving the whole time (they need about ${Math.ceil(Math.max(...needs))}). Give the move more counts or bring the picture closer (form_place fit).`);
-  const { step } = barAt(draft, setStartCount(draft, mi) + C / 2);
-  const grid = by === 'member' ? .25 : Math.max(1, step);
+  const needOf = new Map(groups.map(g => [g.name, Math.max(...g.ids.map(id => dist(from[id], to[id]) / limit(id)))]));
+  const tripOf = new Map(groups.map(g => [g.name, Math.max(...g.ids.map(id => dist(from[id], to[id])))]));
+  const tooLong = groups.filter(g => needOf.get(g.name)! > C + 1e-6);
+  if (tooLong.length) throw new ToolError(`${tooLong.map(g => g.name).slice(0, 6).join(', ')} cannot reach the new picture in ${C} counts even moving the whole time (they need about ${Math.ceil(Math.max(...tooLong.map(g => needOf.get(g.name)!)))}). Give the move more counts or bring the picture closer (form_place fit).`);
+  const { step } = barAt(draft, setStartCount(draft, mi) + C / 2), beat = Math.max(1, step);
+  const gapWanted = args.gap === undefined ? undefined : Number(args.gap);
+  const needs = groups.map(g => needOf.get(g.name)!), K = groups.length;
+  // Arrivals a beat apart at least: single members land in small groups; sections and forms one at a time unless size says.
+  let size = args.size === undefined ? 1 : Number(args.size);
+  if (args.size !== undefined && !(Number.isInteger(size) && size >= 1)) throw new ToolError('size is how many groups (or members) land together: a whole number, 1 or more.');
+  if (args.size === undefined && by === 'member' && gapWanted === undefined) {
+    size = Math.max(1, Math.ceil(K / (Math.floor(C * 2 / 3 / beat) + 1)));
+    while (size < K && widestGap(style, slotNeeds(style, needs, size), C) < beat - 1e-9) size++;
+  }
   const ids = new Set(movers.map(p => p.id)), others: Mover[] = moversOf(jp, index, ids);
   const spacing = (id: string) => resolveAnalysisRules(jp, mi, person.get(id)!).minimumSpacing;
   const developedBy = (gs: Group[], ws: [number, number][]) => { const w = new Map<string, [number, number]>(); gs.forEach((g, k) => g.ids.forEach(id => w.set(id, ws[k]))); return tally(movers.map(p => { const [a, b] = w.get(p.id)!; return { id: p.id, spacing: spacing(p.id), track: timedTrack(from[p.id], to[p.id], C, a, b) }; }), others); };
-  if (orderArg === 'clear') {
+  let plan = scheduleFor(style, groups, needOf, C, beat, size, gapWanted);
+  if (orderArg === 'clear' && !('short' in plan)) {
     // The order that passes fewest people: every order for a few groups, else swaps from the nearest-first order.
-    const needOf = new Map(groups.map((g, k) => [g.name, needs[k]]));
-    const tryOrder = (gs: Group[]) => { const ns = gs.map(g => needOf.get(g.name)!), w = windowsFor(style, ns, C, args.gap === undefined ? undefined : Number(args.gap), grid); return { gs, score: w.gap < .25 ? Infinity : (t => 3 * t.danger + t.close)(developedBy(gs, w.windows)) }; };
+    const tryOrder = (gs: Group[]) => { const sc = scheduleFor(style, gs, needOf, C, beat, size, gapWanted); return { gs, sc, score: 'short' in sc ? Infinity : (t => 3 * t.danger + t.close)(developedBy(sc.groups, sc.windows)) }; };
     const start = orderGroups(groups, to, from, 'nearest-first');
     let best = tryOrder(start);
     const perms = (list: Group[]): Group[][] => list.length <= 1 ? [list] : list.flatMap((x, i) => perms([...list.slice(0, i), ...list.slice(i + 1)]).map(r => [x, ...r]));
     if (groups.length <= 6) for (const gs of perms(start)) { const t = tryOrder(gs); if (t.score < best.score) best = t; }
     else for (let round2 = 0; round2 < 3; round2++) for (let i = 0; i + 1 < best.gs.length; i++) { const gs = [...best.gs]; [gs[i], gs[i + 1]] = [gs[i + 1], gs[i]]; const t = tryOrder(gs); if (t.score < best.score) best = t; }
-    groups = best.gs;
-    needs.splice(0, needs.length, ...groups.map(g => needOf.get(g.name)!));
+    plan = best.sc;
   }
-  const { windows, gap, gapMax } = windowsFor(style, needs, C, args.gap === undefined ? undefined : Number(args.gap), grid);
-  if (gap < .25) throw new ToolError(`No room to develop in turn: the slowest groups need nearly the whole move (${round(Math.max(...needs), 10)} of ${C} counts). Give the move more counts (borrow: N takes them from the move before, which then arrives N counts earlier), develop fewer groups (by: "section" or "form"), or bring the picture closer.`);
+  if ('short' in plan) throw new ToolError(noRoom(s, draft, index, style, by, groups, needOf, tripOf, C, beat, plan, borrow, new Set(movers.map(formName)).size));
+  const { windows, gap, gapMax } = plan;
+  groups = plan.groups;
   // Close passes with everyone travelling straight, and as developed.
   const straight = tally(movers.map(p => ({ id: p.id, spacing: spacing(p.id), track: timedTrack(from[p.id], to[p.id], C, 0, C) })), others);
   const windowOf = new Map<string, [number, number]>(); groups.forEach((g, k) => g.ids.forEach(id => windowOf.set(id, windows[k])));
   const developed = tally(movers.map(p => { const [a, b] = windowOf.get(p.id)!; return { id: p.id, spacing: spacing(p.id), track: timedTrack(from[p.id], to[p.id], C, a, b) }; }), others);
   const was = moveLintCount(s, draft, index);
   for (const p of movers) { const [a, b] = windowOf.get(p.id)!; if (a > 1e-9 || b < C - 1e-9) move.paths[p.id] = windowPath(a, b, C); else delete move.paths[p.id]; }
-  // A development is kept only if it adds no dangers or close passes against everyone travelling together, by the plan's
-  // count and by the lint on the move as written (force writes it anyway).
+  // A development is kept only if it adds no dangers against everyone travelling together and no close pass or step-size
+  // warning in the lint of the move as written (force writes it anyway). Passing inside the interval, but not closer than
+  // lint allows, is reported and kept: a build has traffic.
   const now = moveLintCount(s, draft, index), together = straight.danger + straight.close, apart = developed.danger + developed.close;
-  if (!args.force && (developed.danger > straight.danger || apart > together || now.passes > was.passes || now.steps > was.steps)) {
-    throw new ToolError(`Developing ${groups.length} group(s) in turn into ${setLabel(s.project, index)} would make the move worse than everyone travelling together (close passes ${together} → ${apart}${developed.danger || straight.danger ? `, danger ${straight.danger} → ${developed.danger}` : ''}; lint close passes ${was.passes} → ${now.passes}${now.steps > was.steps ? `, step-size warnings for ${was.steps} → ${now.steps} performer(s)` : ''}); nothing changed. ${orderArg !== 'clear' ? 'Try order: "clear" (the order that passes fewest people), ' : 'Try '}by: "form" or fewer groups, a smaller gap, or a picture whose sections do not cross on the way; force: true develops anyway.`);
+  if (!args.force && (developed.danger > straight.danger || now.passes > was.passes || now.steps > was.steps)) {
+    throw new ToolError(`Developing ${groups.length} group(s) in turn into ${setLabel(s.project, index)} would make the move worse than everyone travelling together (${developed.danger > straight.danger ? `dangers ${straight.danger} → ${developed.danger}; ` : ''}lint close passes ${was.passes} → ${now.passes}${now.steps > was.steps ? `, step-size warnings for ${was.steps} → ${now.steps} performer(s)` : ''}); nothing changed. ${orderArg !== 'clear' ? 'Try order: "clear" (the order that passes fewest people), ' : 'Try '}by: "form" or fewer groups, a smaller gap, or a picture whose sections do not cross on the way; force: true develops anyway.`);
   }
-  // sets: a set at each arrival so the development reads in the drill book (the move is split there, motion unchanged).
+  // sets: a set at each arrival so the development reads in the drill book (the move is split there, motion unchanged); at
+  // most six, so a build of many small arrivals gets a set every few of them.
   let written: { name: string; at: number }[] = [];
   if (args.sets) {
     if (move.groupMotions?.length) throw new ToolError('sets: true splits the move, and this move has group movement; develop without sets, or remove the group movement first.');
-    const cues = readScore(draft).filter(c => c.set === index).length + (draft.choreography ?? []).filter(c => c.moveId === move.id).length;
-    if (cues) throw new ToolError(`sets: true splits the move, and the move into ${setLabel(s.project, index)} already has ${cues} visual cue(s) timed in it: develop first and write the cues after, or develop without sets.`);
-    const breaks = [...new Set(windows.map(([, b]) => b).filter(t => t > 1e-6 && t < C - 1e-6).map(t => round(t, 1000)))].sort((a, b) => a - b);
+    let breaks = [...new Set(windows.map(([, b]) => b).filter(t => t > 1e-6 && t < C - 1e-6).map(t => round(t, 1000)))].sort((a, b) => a - b);
+    if (breaks.length > 6) { const every = Math.ceil(breaks.length / 6); breaks = breaks.filter((_, k) => (breaks.length - 1 - k) % every === every - 1 || k === breaks.length - 1).slice(-6); }
+    // The cues timed in the move keep their counts in the show and go to the new set each now falls in.
+    const taken = takeCues(draft, index, index);
     written = splitMove(draft, index, breaks, groups, windows, String(args.name ?? draft.sets[index].name ?? ''));
+    retimed.push(...putCues(draft, index, index + written.length, taken));
   }
   const label = `Develop ${groups.length} group(s) ${style === 'leave' ? 'leaving' : 'arriving'} in turn into ${setLabel(s.project, index)}`;
-  const { project } = edit(s, label, d => { d.sets = draft.sets; d.moves = draft.moves; if (written.length) renumber(d); });
+  const { project } = edit(s, label, d => { d.sets = draft.sets; d.moves = draft.moves; d.choreography = draft.choreography; if (!d.choreography) delete d.choreography; if (written.length) renumber(d); });
   const dest = index + written.length;
   const lint = moveLintWarnings(s, project, dest).map(w => `${w.rule}: ${w.rationale}`);
-  const rows = groups.map((g, k) => ({ group: g.name, members: g.ids.length, travels: `${round(windows[k][0])}–${round(windows[k][1])}`, needs: round(needs[k], 10) }));
+  const rows = groups.map((g, k) => ({ group: g.name, members: g.ids.length, travels: `${round(windows[k][0])}–${round(windows[k][1])}`, needs: round(needOf.get(g.name)!, 10) }));
   const span = `from count ${round(Math.min(...windows.map(w => w[1])))} to ${round(Math.max(...windows.map(w => w[1])))}`;
-  const text = by === 'member' && style !== 'leave' && style !== 'canon' ? `${groups.length} members land one by one ${span}, ${String(orderArg).replace(/-/g, ' ')}` : style === 'leave' ? `${groups.map(g => g.name).slice(0, 8).join(', ')}${groups.length > 8 ? '…' : ''} leave ${round(gap)} count(s) apart and land together` : style === 'canon' ? `${groups.length} groups travel in canon, ${round(gap)} count(s) apart` : `${groups.slice(0, 8).map((g, k) => `${g.name} ${k === groups.length - 1 ? 'land' : 'in'} at ${round(windows[k][1])}`).join(', ')}${groups.length > 8 ? '…' : ''}`;
+  const turn = plan.outOfTurn.length ? ` (${plan.outOfTurn.length > 3 ? `${plan.outOfTurn.length} of them` : plan.outOfTurn.join(', ')} ${style === 'leave' ? 'leave before their turn' : 'land after their turn'}: they travel farthest)` : '';
+  const text = by === 'member' && style !== 'leave' && style !== 'canon'
+    ? `${groups.length} members land ${size > 1 ? `${size} at a time` : 'one by one'} in ${plan.slots} arrivals ${round(gap)} count(s) apart, ${span}, ${String(orderArg).replace(/-/g, ' ')}${turn}`
+    : style === 'leave' ? `${groups.map(g => g.name).slice(0, 8).join(', ')}${groups.length > 8 ? '…' : ''} leave ${round(gap)} count(s) apart${size > 1 ? `, ${size} at a time,` : ''} and land together${turn}`
+    : style === 'canon' ? `${groups.length} groups travel in canon, ${round(gap)} count(s) apart` : `${groups.slice(0, 8).map((g, k) => `${g.name} ${k === groups.length - 1 ? 'land' : 'in'} at ${round(windows[k][1])}`).join(', ')}${groups.length > 8 ? '…' : ''}${turn}`;
   const images = args.image ? [await renderSetImage(project, dest, { paths: 'incoming', width: Number(args.imageWidth ?? 1100) })] : undefined;
+  const later = written.length && dest + 1 < project.sets.length ? ` Later sets are renumbered: the old Set ${index + 2} is now Set ${dest + 2}.` : '';
   return {
-    summary: `${style === 'grow' ? 'The picture grows' : 'Developed'} in ${setLabel(project, dest)}: ${text}${borrow ? ` (over ${C} counts: ${setLabel(project, mi)} now arrives ${borrow} counts earlier)` : ''}${gap < gapMax - 1e-6 && args.gap !== undefined && Number(args.gap) > gap ? ` (gap ${args.gap} would push someone over the stride limit; used ${round(gap)})` : ''}. Close passes ${straight.danger + straight.close} travelling together → ${developed.danger + developed.close} developed${developed.danger ? ` (${developed.danger} danger)` : ''}.${written.length ? ` Wrote ${written.length} set(s) on the arrivals: ${written.map(w => `“${w.name}” at count ${round(w.at)}`).join(', ')}.` : ''}${lint.length ? ` Lint: ${lint.length} warning(s) in the move.` : ''}`,
-    data: { style, by, gap: round(gap), gapMax: round(gapMax), groups: rows, closePasses: { together: straight.danger + straight.close, developed: developed.danger + developed.close, danger: developed.danger }, ...(written.length ? { sets: written } : {}), ...(lint.length ? { lint } : {}), incomingMove: moveReport(project, dest, ids, s) },
+    summary: `${style === 'grow' ? 'The picture grows' : 'Developed'} in ${setLabel(project, dest)}: ${text}${borrow ? ` (over ${C} counts: ${setLabel(project, mi)} now arrives ${borrow} counts earlier)` : ''}${gap < gapMax - 1e-6 && gapWanted !== undefined && gapWanted > gap ? ` (gap ${gapWanted} would push someone over the stride limit; used ${round(gap)})` : ''}. Lint close passes ${was.passes} → ${now.passes}${developed.danger || straight.danger ? `; dangers ${straight.danger} travelling together → ${developed.danger} developed` : ''}${apart !== together ? `; pairs passing inside their interval ${together} → ${apart}` : ''}.${written.length ? ` Wrote ${written.length} set(s) on the arrivals: ${written.map(w => `“${w.name}” at count ${round(w.at)}`).join(', ')}.${later}` : ''}${retimed.length ? ` ${retimed.length} cue(s) crossed a new set boundary and moved: ${retimed.slice(0, 3).join('; ')}${retimed.length > 3 ? '…' : ''}.` : ''}${lint.length ? ` Lint: ${lint.length} warning(s) in the move.` : ''}`,
+    data: { style, by, size, gap: round(gap), gapMax: round(gapMax), arrivals: plan.slots, groups: rows, ...(plan.outOfTurn.length ? { outOfTurn: plan.outOfTurn } : {}), closePasses: { together, developed: apart, danger: developed.danger, lintBefore: was.passes, lintAfter: now.passes }, ...(written.length ? { sets: written } : {}), ...(retimed.length ? { cuesMoved: retimed } : {}), ...(lint.length ? { lint } : {}), incomingMove: moveReport(project, dest, ids, s) },
     images,
   };
 }
 
-/** Splits the move into `index` at the given counts, keeping every developing member's motion exactly (windows re-based per part). */
+/** Why a development has no room a beat apart, and the ways through with their numbers. */
+function noRoom(s: ReturnType<typeof sessionOf>, draft: Project, index: number, style: string, by: string, groups: Group[], needOf: Map<string, number>, tripOf: Map<string, number>, C: number, beat: number, short: Short, borrowed: number, forms: number): string {
+  const mi = index - 1, K = groups.length, needs = groups.map(g => needOf.get(g.name)!), what = by === 'member' ? 'members' : by === 'form' ? 'forms' : 'sections';
+  const slowest = [...groups].sort((a, b) => needOf.get(b.name)! - needOf.get(a.name)!).slice(0, 3);
+  const beats = beat === 1 ? 'a count' : `a beat (${round(beat)} counts)`;
+  const ways: string[] = [];
+  // Fewer arrivals: more groups landing together (the smallest size that leaves a beat between arrivals in this many counts).
+  const fits = (counts: number, from = 1) => { for (let k = from; k < K; k++) if (widestGap(style, slotNeeds(style, needs, k), counts) >= beat - 1e-9) return k; return 0; };
+  const size = short.size < K ? fits(C, short.size + 1) : 0;
+  if (size) ways.push(`size: ${size} (${size} ${what} land together, ${Math.ceil(K / size)} arrivals ${beats} or more apart)`);
+  if (by === 'section' && forms > 1 && forms < K) ways.push(`by: "form" (${forms} larger groups)`);
+  // Counts from the move before.
+  const prev = mi >= 1 ? draft.moves[mi - 1] : undefined;
+  if (prev && !borrowed) {
+    for (let n = 1; n <= prev.counts - 2; n++) {
+      // A member build wants four arrivals at least.
+      const k = by === 'member' ? fits(C + n) : widestGap(style, slotNeeds(style, needs, short.size), C + n) >= beat - 1e-9 ? short.size : 0;
+      if (k && (by !== 'member' || Math.ceil(K / k) >= Math.min(4, K))) { ways.push(`borrow: ${n} (the move into ${setLabel(draft, mi)} then arrives ${n} count${n === 1 ? '' : 's'} earlier, if it can march in ${prev.counts - n}${by === 'member' ? `; ${k} at a time` : ''})`); break; }
+    }
+  }
+  // A nearer picture: how much shorter the slowest trips must be for arrivals a beat apart, as asked.
+  if (style !== 'leave' && style !== 'canon' && (short.slots - 1) * beat <= C * 2 / 3 + 1e-9) {
+    const sorted = [...groups].sort((a, b) => needOf.get(a.name)! - needOf.get(b.name)!);
+    let yards = 0; const who: string[] = [];
+    for (let j = 0; j < short.slots - 1; j++) {
+      const chunk = sorted.slice(j * short.size, (j + 1) * short.size), allowed = C - (short.slots - 1 - j) * beat;
+      for (const g of chunk) { const need = needOf.get(g.name)!; if (need > allowed + 1e-9) { yards = Math.max(yards, (need - allowed) * tripOf.get(g.name)! / need); who.push(g.name); } }
+    }
+    if (yards > 0) ways.push(`a nearer picture (the slowest trips, ${who.slice(0, 3).map(n => `${n} ${round(tripOf.get(n)!, 10)} yd`).join(', ')}, would need to be about ${round(yards + .05, 10)} yd shorter)`);
+  }
+  if (style !== 'leave' && widestGap('leave', slotNeeds('leave', needs, short.size), C) >= beat - 1e-9) ways.push('style: "leave" (they peel off in turn and land together)');
+  ways.push(`gap: ${Math.max(.25, Math.floor(short.gapMax * 4) / 4)} lands them that far apart anyway (a ripple more than a build)`);
+  const spread = short.slots > 1 ? `${short.slots} arrivals${short.size > 1 ? ` of ${short.size}` : ''} would come ${round(short.gapMax)} count(s) apart` : 'not even two arrivals fit';
+  return `No room to develop ${K} ${what} in turn ${beats} apart into ${setLabel(s.project, index)}: the move has ${C} counts, the slowest (${slowest.map(g => `${g.name} ${round(needOf.get(g.name)!, 10)}`).join(', ')}) need that many of them at their step limit, and ${spread}. Ways through: ${ways.join('; ')}.`;
+}
+
 function splitMove(draft: Project, index: number, breaks: number[], groups: Group[], windows: [number, number][], base: string): { name: string; at: number }[] {
   if (!breaks.length) return [];
   const mi = index - 1, move = draft.moves[mi], C = move.counts, from = draft.sets[mi].positions, to = draft.sets[index].positions;
@@ -215,11 +301,11 @@ function splitMove(draft: Project, index: number, breaks: number[], groups: Grou
   });
   const start = setStartCount(draft, mi);
   const newSets = breaks.map((t, k) => {
-    const arrived = groups.filter((_, j) => Math.abs(windows[j][1] - t) < 1e-3).map(g => g.name);
+    const arrived = groups.filter((_, j) => windows[j][1] <= t + 1e-3 && windows[j][1] > (k ? breaks[k - 1] : 0) + 1e-3).map(g => g.name);
     const who = `${arrived.slice(0, 3).join(', ')}${arrived.length > 3 ? '…' : ''} in`, name = base && !/^\d+$/.test(base) ? `${base} · ${who}` : who;
     out.push({ name, at: t });
     const facings = sampleProject(draft, start + t).facings;
-    return { id: '', name, notes: `Staggered development: ${arrived.join(', ')} arrive.`, positions: Object.fromEntries(draft.performers.map(p => [p.id, at(p.id, t)])), ...(facings ? { facings } : {}), ...(stagings[k] ? { staging: stagings[k] } : {}) };
+    return { id: '', name, notes: `Staggered development: ${arrived.slice(0, 12).join(', ')}${arrived.length > 12 ? ` and ${arrived.length - 12} more` : ''} arrive.`, positions: Object.fromEntries(draft.performers.map(p => [p.id, at(p.id, t)])), ...(facings ? { facings } : {}), ...(stagings[k] ? { staging: stagings[k] } : {}) };
   });
   if (after.staging && stagings.some(Boolean)) draft.sets[index] = { ...draft.sets[index], staging: after.staging };
   const parts = cuts.slice(1).map((end, j) => {
@@ -419,8 +505,8 @@ const placementsS = { type: 'array', items: { type: 'object' }, description: 'Op
 export const phraseTools: Tool<Context>[] = [
   {
     name: 'staggered_development', title: 'Staggered development',
-    description: 'Develops a picture over a phrase, as drill writers stage a build: the sections (or forms, or single members) reach the new picture in turn instead of all at once. Give placements to place the picture first (as form_place), or develop the move into a set already placed. style: "arrive" (everyone leaves together and the groups land in turn, default), "leave" (the groups peel off in turn and land together), "canon" (equal travel, staggered), "grow" (the form builds member by member, from its centre out unless order says otherwise). by: section (default), form or member. order: clear (default for sections and forms: the order that passes fewest people), nearest-first, farthest-first, front-to-back, back-to-front, side1-to-side2, side2-to-side1, center-out, outside-in, or a list of group names. The counts between arrivals are as wide as every group’s stride limit allows (gap asks for fewer). sets: true writes a set at each arrival, so the development reads in the drill book and on the dot sheets. Reports each group’s window, the close passes travelling together and developed, and the move’s lint.',
-    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to develop.' }, placements: placementsS, members: { description: 'Who develops (default: the placed members, or everyone who moves).' }, style: S.enum(['arrive', 'leave', 'canon', 'grow']), by: S.enum(['section', 'form', 'member']), order: { description: 'Order of the groups: a keyword or a list of group names.' }, gap: S.num('Counts between successive arrivals (or departures); default as wide as strides allow.'), sets: S.bool('Write a set at each arrival.'), borrow: S.int('Counts to take from the move before: the set before arrives that much earlier and the development starts sooner (the show keeps its length).', { minimum: 1 }), force: S.bool('Develop even when it adds close passes or dangers against everyone travelling together (refused otherwise).'), name: S.str('Base name for the arrival sets.'), image: S.bool(), imageWidth: S.int() }, ['session', 'set']),
+    description: 'Develops a picture over a phrase, as drill writers stage a build: the sections (or forms, or single members) reach the new picture in turn instead of all at once. Give placements to place the picture first (as form_place), or develop the move into a set already placed. style: "arrive" (everyone leaves together and the groups land in turn, default), "leave" (the groups peel off in turn and land together), "canon" (equal travel, staggered), "grow" (the form builds member by member, from its centre out unless order says otherwise). by: section (default), form or member. order: clear (default for sections and forms: the order that passes fewest people), nearest-first, farthest-first, front-to-back, back-to-front, side1-to-side2, side2-to-side1, center-out, outside-in, or a list of group names. Arrivals come a whole number of beats apart, as wide as every group’s stride limit allows (gap asks for fewer); single members land in small groups (size), and a group that cannot make its turn lands later than it (long trips land last). When there is no room a beat apart it says why and offers size, borrow, a nearer picture by so many yards, or style "leave". It keeps a development only if it adds no danger and no lint close pass or step-size warning; passing inside the interval is reported. borrow takes counts from the move before (checked the same way there). sets: true writes a set at each arrival (at most six), so the development reads in the drill book; cues timed in the moves keep their counts in the show (a cue crossing a new boundary moves whole into one move, and is reported). Reports each group’s window, the passes travelling together and developed, and the move’s lint.',
+    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to develop.' }, placements: placementsS, members: { description: 'Who develops (default: the placed members, or everyone who moves).' }, style: S.enum(['arrive', 'leave', 'canon', 'grow']), by: S.enum(['section', 'form', 'member']), order: { description: 'Order of the groups: a keyword or a list of group names.' }, size: S.int('Groups (or members) that land together in each arrival: default 1 for sections and forms, and for members the fewest that leaves a beat between arrivals.', { minimum: 1 }), gap: S.num('Counts between successive arrivals (or departures); default as wide as strides allow, in whole beats. A gap under a beat is a ripple, written only when asked.'), sets: S.bool('Write a set at each arrival.'), borrow: S.int('Counts to take from the move before: the set before arrives that much earlier and the development starts sooner (the show keeps its length).', { minimum: 1 }), force: S.bool('Develop even when it adds close passes or dangers against everyone travelling together (refused otherwise).'), name: S.str('Base name for the arrival sets.'), image: S.bool(), imageWidth: S.int() }, ['session', 'set']),
     run: (args, ctx) => develop(args, ctx),
   },
   {
