@@ -28,14 +28,20 @@ const round = (n: number, k = 100) => Math.round(n * k) / k;
 const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / Math.max(1, v.length);
 
 /** Counts per bar and per marching step at a count (4/4: 4 and 1; 6/8: 6 and 3; 7/8 2+2+3: 7 and about 2.3). */
-function barAt(project: Project, count: number): { bar: number; step: number; tempo: number } {
-  let bar = 4, step = 1;
+function barAt(project: Project, count: number): { bar: number; step: number; tempo: number; beats: number[] } {
+  let bar = 4, step = 1, beats = [0, 1, 2, 3];
   try {
     const meter = scoreSpanAt(compileScore(project), count).meter;
     bar = meter.denominator === 16 ? meter.numerator / 2 : meter.numerator;
-    if ((meter.denominator === 8 || meter.denominator === 16) && meter.numerator > 3) step = bar / meter.grouping.length;
+    beats = Array.from({ length: Math.max(1, Math.floor(bar)) }, (_, k) => k);
+    if ((meter.denominator === 8 || meter.denominator === 16) && meter.numerator > 3) {
+      step = bar / meter.grouping.length;
+      // Beat groups (2+2+3): gestures start where the beats fall.
+      const unit = meter.denominator === 16 ? .5 : 1;
+      beats = meter.grouping.reduce((acc: number[], g: number) => [...acc, acc[acc.length - 1] + g * unit], [0]).slice(0, -1);
+    }
   } catch { /* no score: 4/4 */ }
-  return { bar, step, tempo: tempoAt(project, count) };
+  return { bar, step, tempo: tempoAt(project, count), beats };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -336,13 +342,21 @@ type Step = { cue: string; counts?: number; toss?: string; ripple?: string; spre
 const GUARD_CUES = ['spin', 'toss', 'drop', 'flag-up', 'silk', 'kneel', 'lunge', 'lean', 'lean-back', 'contract', 'jump', 'turn', 'note'];
 
 type Laid = { step: Step; start: number; end: number };
+/** A section's part in a set: the lead (a feature, or the section that carries the phrase), an answer (throws a bar earlier, so
+ * tosses never coincide) or support (frames a feature: holds and body work, no toss over it). */
+type Voice = 'lead' | 'answer' | 'support';
+const TOSSES = ['single', 'double', 'triple', 'quad'] as const;
+/** Seconds in the air a toss needs, release to catch. */
+const AIR: Record<string, number> = { single: .7, double: 1.2, triple: 1.7, quad: 2.2 };
 /**
  * A guard phrase composed to the music rather than laid out in one-bar cells. The move is cut into musical phrases of four
- * bars (two when short). Each phrase states its equipment in bar 1 with a body gesture across the bar line, works it in
- * bar 2 (a named move, or on a feature a drop with body work while the equipment is down and a written pick-up), throws in
- * bar 3 to catch on the downbeat of bar 4 (or on a wind hit inside the phrase), and lands bar 4 with an accent. Ballads
- * sustain flag work and throw singles. The arrival is the biggest moment: a rippled double or triple for a feature, flags
- * up and a lunge for a frame.
+ * bars (a two-bar tag ends a six-bar move). The lead states its equipment in bar 1 with a body gesture on a beat across the
+ * bar line, works it in bar 2 (a named move, or on a feature a drop with body work and a written pick-up over two bars when
+ * the tempo allows), throws in bar 3 to catch on the downbeat of bar 4 (or on a wind hit inside the phrase) and lands bar 4
+ * with an accent. An answer works in bar 1, throws in bar 2 to catch on the downbeat of bar 3 and holds through the lead's
+ * throw; support frames: equipment held, body work while the feature throws, the accent on its catch. Every toss gets the
+ * air time it needs at the tempo (a double that does not fit becomes a single). At the climax (and the show's last set)
+ * the arrival is layered: the lead's biggest toss that fits, the others a size smaller, rippled.
  */
 const WORK: Record<string, string[]> = {
   flag: ['flag swings across the body', 'figure-eights', 'fan pass overhead', 'flag spins low to the floor'],
@@ -350,51 +364,117 @@ const WORK: Record<string, string[]> = {
   sabre: ['flourish', 'salute', 'slices', 'blade spins'],
   other: ['equipment work', 'equipment work', 'equipment work', 'equipment work'],
 };
-function composePhrase(kind: 'flag' | 'rifle' | 'sabre' | 'other', tempo: number, bar: number, C: number, featured: boolean, seed: number, style: string, size: number, hits: number[]): Laid[] {
-  const slow = tempo < 90 || style === 'ballad', fast = tempo >= 140 || style === 'drive', big = featured || style === 'feature' || style === 'impact';
-  const flag = kind === 'flag', out: Laid[] = [];
-  const put = (step: Step, start: number, end: number) => { const a = round(Math.max(0, start)), b = round(Math.min(C, end)); if (b - a >= .99) out.push({ step, start: a, end: b }); };
+interface PhraseInput { kind: 'flag' | 'rifle' | 'sabre' | 'other'; tempo: number; bar: number; beats: number[]; C: number; featured: boolean; voice: Voice; rank: number; climax: boolean; leadArrives: boolean; seed: number; style: string; size: number; hits: number[] }
+function composePhrase(o: PhraseInput): Laid[] {
+  const { kind, tempo, bar, beats, C, voice, seed, style, size, hits } = o;
+  const slow = tempo < 90 || style === 'ballad', fast = tempo >= 140 || style === 'drive';
+  const big = voice === 'lead' && (o.featured || style === 'feature' || style === 'impact'), climax = o.climax || style === 'impact';
+  const flag = kind === 'flag', out: Laid[] = [], cps = tempo / 60;
+  // Every boundary on a beat (the beat groups of 7/8 included).
+  const snap = (t: number) => {
+    if (t <= 0 || t >= C) return t;
+    const b = Math.floor(t / bar + 1e-9), off = t - b * bar;
+    let best = 0; for (const x of [...beats, bar]) if (Math.abs(x - off) < Math.abs(best - off) - 1e-9) best = x;
+    return b * bar + best;
+  };
+  const snapDown = (t: number) => { if (t <= 0) return 0; const b = Math.floor(t / bar + 1e-9), off = t - b * bar; let best = 0; for (const x of beats) if (x <= off + 1e-9) best = Math.max(best, x); return b * bar + best; };
+  const put = (step: Step, start: number, end: number) => { const a = round(Math.max(0, snap(start))), b = round(Math.min(C, snap(end))); if (b - a >= .99) out.push({ step, start: a, end: b }); };
   const bodies = ['lean', 'turn', 'contract', 'lean-back'], accents = big ? ['lunge', 'jump', 'kneel'] : ['lunge', 'contract', 'lean'];
-  const rippleOf = (k: number) => size >= 8 ? { ripple: (seed + k) % 2 ? 'side1-to-side2' : 'center-out', spread: Math.min(2, bar / 2) } : {};
+  // A ripple spreads over about half a second (a count or two), so each toss keeps its air time.
+  const spread = Math.min(2, bar / 2, Math.max(1, Math.round(cps) / 2));
+  const rippleOf = (k: number, order?: string) => size >= 8 ? { ripple: order ?? ((seed + k) % 2 ? 'side1-to-side2' : 'center-out'), spread } : {};
+  // A toss caught at `catchAt`, as big as wanted and as the air time at this tempo allows, released no sooner than
+  // `earliest`; a window too short for even a single becomes a spin.
+  const toss = (want: typeof TOSSES[number], catchAt: number, earliest: number, ripple: { spread?: number }) => {
+    const extra = ripple.spread ?? 0, room = catchAt - earliest;
+    // Released on a beat, early enough for the air time wanted when there is room.
+    const from = Math.max(snapDown(earliest + .001) >= earliest - 1e-9 ? snapDown(earliest + .001) : earliest, snapDown(catchAt - Math.max(Math.min(bar, room), AIR[want] * cps + extra)));
+    const len = catchAt - from;
+    let k = TOSSES.indexOf(want);
+    while (k >= 0 && AIR[TOSSES[k]] * cps + extra > len + 1e-9) k--;
+    if (k < 0) { if (len >= .99) out.push({ step: { cue: 'spin' }, start: round(from), end: round(catchAt) }); return; }
+    out.push({ step: { cue: 'toss', toss: TOSSES[k], ...ripple }, start: round(from), end: round(catchAt) });
+  };
+  const lead = voice === 'lead', support = voice === 'support';
+  // The arrival's toss at the climax: the biggest the lead can throw; the others a size smaller, layered under it.
+  const finalWant = (): typeof TOSSES[number] => lead ? (big || climax ? (fast ? 'triple' : 'quad') : 'double') : climax ? (big ? 'triple' : 'double') : 'single';
   const plen = C >= 4 * bar ? 4 * bar : Math.max(2 * bar, Math.min(C, 4 * bar));
   const starts: number[] = []; for (let t = 0; t < C - 1e-6; t += plen) starts.push(t);
   if (starts.length > 1 && C - starts[starts.length - 1] < 2 * bar) starts.pop();
   starts.forEach((P, k) => {
     const end = k + 1 < starts.length ? starts[k + 1] : C, L = end - P, last = k === starts.length - 1, s2 = seed + k;
-    const body = bodies[s2 % bodies.length], accent = accents[s2 % accents.length], work = WORK[kind][s2 % 4];
+    const body = bodies[s2 % bodies.length], accent = accents[s2 % accents.length], work = WORK[kind][(s2 + (lead ? 0 : 1)) % 4];
     const gesture = () => put({ cue: body }, P + bar / 2, P + bar + bar / 2);
-    if (L < 2 * bar) { put({ cue: last && big ? 'toss' : 'spin', ...(last && big ? { toss: 'double', ...rippleOf(k) } : {}) }, P, end); return; }
-    if (L < 4 * bar) {
-      // A short phrase: state the equipment, then throw (a feature) or show the flags (a frame) to the end.
-      put({ cue: 'spin' }, P, P + bar); gesture();
-      if (big) put({ cue: 'toss', toss: last ? 'double' : 'single', ...rippleOf(k) }, P + bar, end);
-      else { put(flag ? { cue: 'flag-up' } : { cue: 'note', text: work }, P + bar, end); put({ cue: accent }, end - Math.min(2, bar / 2), end); }
+    const arrival = last && (big || climax);
+    if (L < 2 * bar) {
+      if (arrival && !support) toss(finalWant(), end, P, rippleOf(k, 'center-out')); else put({ cue: lead ? 'spin' : accent }, P, end);
       return;
     }
-    // The catch: a wind hit in the second half of the phrase, else the downbeat of its last bar (the arrival on the last).
+    if (L < 4 * bar) {
+      // A tag (the 2 of a 4+2): a new move with a body gesture, then the landing on the arrival.
+      const tagWork = WORK[kind][(s2 + 2) % 4];
+      put(support ? (flag ? { cue: 'flag-up' } : { cue: 'note', text: 'equipment held, framing the feature' }) : { cue: 'note', text: tagWork }, P, P + bar); gesture();
+      if (arrival && (!support || climax)) toss(finalWant(), end, P + bar / 2, rippleOf(k, lead ? 'center-out' : 'side1-to-side2'));
+      else { put(flag ? { cue: 'flag-up' } : { cue: 'spin' }, P + bar, end - Math.min(2, bar / 2)); put({ cue: accent }, end - Math.min(2, bar / 2), end); }
+      return;
+    }
+    // The lead's catch: a wind hit in the second half of the phrase, else the downbeat of its last bar (the arrival when the
+    // phrase lands the move on a feature or the climax). Everyone lands their accent on it.
     const hit = hits.filter(h => h >= P + 2 * bar && h <= end - (last ? 0 : 1)).pop();
-    const catchAt = hit ?? (last && big ? C : P + 3 * bar), tossLen = Math.min(bar, catchAt - P - 2 * bar + bar);
+    const catchAt = hit ?? (last && (arrival || o.leadArrives) ? C : P + 3 * bar);
     if (slow) {
+      // Ballads: sustained flags and long lines; only the lead throws, a single (larger at the climax).
       put(flag ? { cue: 'flag-up' } : { cue: 'spin' }, P, P + 2 * bar); gesture();
-      put({ cue: 'note', text: work }, P + 2 * bar, catchAt - tossLen);
-      put({ cue: 'toss', toss: last && big ? 'double' : 'single', ...(last || big ? rippleOf(k) : {}) }, catchAt - tossLen, catchAt);
+      put({ cue: 'note', text: support ? 'equipment held, framing the feature' : work }, P + 2 * bar, catchAt - bar);
+      if (lead || (arrival && climax)) toss(arrival ? (lead ? (climax ? 'double' : 'single') : 'single') : 'single', catchAt, catchAt - bar - 1, last || big ? rippleOf(k) : {});
+      else put({ cue: body === 'lean' ? 'contract' : 'lean' }, catchAt - bar, catchAt);
       if (catchAt < end - 1) put({ cue: last ? 'kneel' : 'lean-back' }, catchAt, end);
       return;
     }
+    if (voice === 'answer') {
+      // Answers throw ahead of the lead, a bar apart (the first in bar 2 to catch on the downbeat of bar 3, the next in bar 1),
+      // so the tosses run in canon toward the lead's; then they hold through its throw and land the accent with it.
+      const answerAt = Math.max(P + bar, P + 2 * bar - (o.rank - 1) * bar);
+      put({ cue: 'note', text: work }, P, answerAt - 1); gesture();
+      if (arrival && climax) { put(flag ? { cue: 'flag-up' } : { cue: 'spin' }, P + bar, catchAt - 2 * bar); toss(finalWant(), catchAt, catchAt - 2 * bar, rippleOf(k, 'side1-to-side2')); return; }
+      toss(fast ? 'single' : 'double', answerAt, answerAt - P >= 2 * bar ? P + bar : P, {});
+      put(flag ? { cue: 'flag-up' } : { cue: 'spin' }, answerAt, catchAt);
+      put({ cue: accent }, catchAt, Math.min(end, catchAt + Math.max(1, bar / 2)));
+      if (catchAt + Math.max(1, bar / 2) < end - .5) put({ cue: 'spin' }, catchAt + Math.max(1, bar / 2), end);
+      return;
+    }
+    if (support) {
+      // Support frames the feature: equipment stated and held, body work while the feature throws, the accent on its catch.
+      put(flag ? { cue: 'flag-up' } : { cue: 'spin' }, P, P + bar); gesture();
+      put({ cue: 'note', text: work }, P + bar, P + 2 * bar);
+      if (arrival && climax) toss(finalWant(), catchAt, P + 2 * bar, rippleOf(k, 'ends-in'));
+      else { put({ cue: 'note', text: 'equipment held, framing the feature' }, P + 2 * bar, catchAt); put({ cue: s2 % 2 ? 'kneel' : 'contract' }, P + 2 * bar + bar / 2, catchAt); }
+      if (catchAt < end - .5) put({ cue: accent }, catchAt, Math.min(end, catchAt + Math.max(1, bar / 2)));
+      return;
+    }
     put({ cue: 'spin' }, P, P + bar); gesture();
-    if (big && L >= 4 * bar && s2 % 2 === 0 && catchAt - tossLen >= P + 2 * bar) {
-      // The feature puts the equipment down for a bar: body work while it is down, then the pick-up.
-      put({ cue: 'drop' }, P + bar, P + 2 * bar);
-      put({ cue: accent === 'kneel' ? 'kneel' : 'jump' }, P + bar + .5, P + 2 * bar - 1);
-      put({ cue: 'note', text: `pick up the ${kind === 'other' ? 'equipment' : kind}` }, P + 2 * bar - 1, P + 2 * bar);
-    } else put({ cue: 'note', text: work }, P + bar, catchAt - tossLen);
-    put({ cue: 'toss', toss: big ? (last ? (fast ? 'double' : 'triple') : 'double') : 'single', ...(big || last ? rippleOf(k) : {}) }, catchAt - tossLen, catchAt);
+    // A feature puts the equipment down over two bars when the tempo gives it time (2.5 s at least, a pick-up of 0.8 s):
+    // body work while it is down, then the pick-up; this phrase lands on the accent instead of a toss.
+    const dropSec = 2 * bar / cps, pick = Math.max(1, Math.ceil(.8 * cps));
+    if (big && !arrival && s2 % 2 === 0 && dropSec >= 2.5 && end - P >= 4 * bar && !hit) {
+      put({ cue: 'drop' }, P + bar, P + 3 * bar);
+      put({ cue: accent === 'kneel' ? 'kneel' : 'jump' }, P + bar + Math.max(1, bar / 4), P + 3 * bar - pick);
+      put({ cue: 'note', text: `pick up the ${kind === 'other' ? 'equipment' : kind}` }, P + 3 * bar - pick, P + 3 * bar);
+      put({ cue: accent }, P + 3 * bar, Math.min(end, P + 3 * bar + Math.max(1, bar / 2)));
+      if (P + 3 * bar + Math.max(1, bar / 2) < end - .5) put(flag ? { cue: 'flag-up' } : { cue: 'spin' }, P + 3 * bar + Math.max(1, bar / 2), end);
+      return;
+    }
+    put({ cue: 'note', text: work }, P + bar, catchAt - 1);
+    toss(arrival ? finalWant() : big ? 'double' : 'single', catchAt, P + 2 * bar - (arrival ? bar : 0), big || last ? rippleOf(k) : {});
     if (catchAt < end - .5) {
       put({ cue: accent }, catchAt, Math.min(end, catchAt + Math.max(1, bar / 2)));
       put(flag ? { cue: 'flag-up' } : { cue: 'spin' }, catchAt + Math.max(1, bar / 2), end);
     }
   });
-  return out.sort((x, y) => x.start - y.start || x.end - y.end);
+  // A toss released early for its air time cuts the equipment work before it short (body cues may run under it).
+  const held = (c: string) => c === 'note' || c === 'spin' || c === 'flag-up' || c === 'drop';
+  for (const t of out.filter(x => x.step.cue === 'toss')) for (const x of out) if (x !== t && held(x.step.cue) && x.end > t.start + 1e-9 && x.start < t.end - 1e-9) x.end = x.start < t.start - 1e-9 ? t.start : x.start;
+  return out.filter(x => x.end - x.start >= .99 || x.step.cue === 'toss').sort((x, y) => x.start - y.start || x.end - y.end);
 }
 
 /** Lays steps over a move: in order from count 0, repeating, with the arrival step (if marked) on the last counts. */
@@ -432,10 +512,11 @@ function guardPhrase(args: Record<string, unknown>, ctx: Context) {
   const winds = project.performers.filter(p => { const k = sectionKind(project.sections.find(x => x.id === p.sectionId)!); return (k === 'brass' || k === 'woodwind') && !s.fixed.has(p.id); }).map(p => p.id);
   const battery = project.performers.filter(p => sectionKind(project.sections.find(x => x.id === p.sectionId)!) === 'battery' && !s.fixed.has(p.id)).map(p => p.id);
   const bodyIds = winds.length >= 4 ? winds : battery;
-  const written: { set: number; section: string; cues: string[] }[] = [], skipped: string[] = [];
+  const written: { set: number; section: string; voice: Voice; cues: string[] }[] = [], skipped: string[] = [], around: string[] = [];
+  const climaxAt = args.climax === undefined ? -1 : setIndex(project, args.climax, 'climax');
   edit(s, `Guard phrases in ${sets.length === 1 ? setLabel(project, sets[0]) : `Sets ${sets[0] + 1}–${sets[sets.length - 1] + 1}`}`, draft => {
     for (const index of sets) {
-      const move = draft.moves[index - 1], C = move.counts, mid = setStartCount(draft, index - 1) + C / 2, { bar, tempo } = barAt(draft, mid);
+      const move = draft.moves[index - 1], C = move.counts, mid = setStartCount(draft, index - 1) + C / 2, { bar, tempo, beats } = barAt(draft, mid);
       let score = readScore(draft).filter(c => c.set === index);
       const chor = draft.choreography ?? [];
       // A section split across placed forms that play different parts (half the flags featured in front, half framing)
@@ -456,49 +537,77 @@ function guardPhrase(args: Record<string, unknown>, ctx: Context) {
         });
         else units.push({ sec, people });
       }
-      for (const { sec, people, form } of units) {
-        const ids = people.map(p => p.id), name = `${draft.sections.find(x => x.id === sec)?.name ?? sec}${form ? ` (${form})` : ''}`;
-        const has = score.some(c => c.performers.some(id => ids.includes(id))) || chor.some(c => c.moveId === move.id && c.performerIds.some(id => ids.includes(id)));
-        if (has && !args.replace) { skipped.push(`${setLabel(draft, index)} ${name}`); continue; }
-        if (has) {
+      // Each unit's part: a featured unit leads and the units framing it support (no toss over the feature); with no feature
+      // (or all featured) the flags, else the largest unit, lead and the others answer a bar earlier, so tosses never coincide.
+      const axis = draft.field.width / 2;
+      const info = units.map((u, n) => {
+        const ids = u.people.map(p => p.id), name = `${draft.sections.find(x => x.id === u.sec)?.name ?? u.sec}${u.form ? ` (${u.form})` : ''}`;
+        const flags = incompatibleFlagPerformers(draft, ids).length === 0;
+        const kind: PhraseInput['kind'] = flags ? 'flag' : /rifle/i.test(name) ? 'rifle' : /sabre|saber/i.test(name) ? 'sabre' : 'other';
+        return { ...u, n, ids, name, flags, kind, featured: bodyIds.length >= 4 && guardRole(draft.sets[index].positions, ids, bodyIds, axis) === 'feature' };
+      });
+      const feats = info.filter(u => u.featured), framed = feats.length > 0 && feats.length < info.length;
+      const leader = info.length ? (framed ? feats : info).reduce((b, u) => (u.flags && !b.flags) || (u.flags === b.flags && u.ids.length > b.ids.length) ? u : b) : undefined;
+      let answers = 0;
+      const voiceOf = new Map(info.map(u => [u.n, (u === leader ? 'lead' : framed && !u.featured ? 'support' : 'answer') as Voice]));
+      const rankOf = new Map(info.map(u => [u.n, voiceOf.get(u.n) === 'answer' ? ++answers : 0]));
+      const climax = index === draft.sets.length - 1 || index === climaxAt;
+      // Work already written stays: a unit is phrased around it (the busy members sit those cues out), and left alone only
+      // when most of it is already written.
+      const busy = new Map<string, [number, number][]>();
+      const mark = (id: string, a: number, b: number) => busy.set(id, [...(busy.get(id) ?? []), [a, b]]);
+      for (const c of score) if (c.end - c.start > 1e-6) for (const id of c.performers) mark(id, c.start, c.end);
+      for (const c of chor) if (c.moveId === move.id) for (const id of c.performerIds) mark(id, c.start, c.end);
+      const coverage = (ids: string[]) => ids.reduce((acc, id) => { const iv = [...(busy.get(id) ?? [])].sort((x, y) => x[0] - y[0]); let t = 0, sum = 0; for (const [a0, b0] of iv) { const st = Math.max(a0, t); if (b0 > st) { sum += b0 - st; t = b0; } } return acc + Math.min(1, sum / C); }, 0) / Math.max(1, ids.length);
+      for (const u of info) {
+        const { ids, name, flags, kind } = u, voice = voiceOf.get(u.n)!;
+        const has = ids.some(id => busy.has(id));
+        if (has && !args.replace && coverage(ids) >= .5) { skipped.push(`${setLabel(draft, index)} ${name}`); continue; }
+        if (has && args.replace) {
           score = score.flatMap(c => { const rest = c.performers.filter(id => !ids.includes(id)); return rest.length ? [{ ...c, performers: rest }] : []; });
           draft.choreography = (draft.choreography ?? []).flatMap(c => c.moveId !== move.id ? [c] : (() => { const rest = c.performerIds.filter(id => !ids.includes(id)); return rest.length ? [{ ...c, performerIds: rest }] : []; })());
           if (!draft.choreography.length) delete draft.choreography;
+          for (const id of ids) busy.delete(id);
         }
-        const flags = incompatibleFlagPerformers(draft, ids).length === 0;
-        const kind = flags ? 'flag' : /rifle/i.test(name) ? 'rifle' : /sabre|saber/i.test(name) ? 'sabre' : 'other';
-        const featured = bodyIds.length >= 4 && guardRole(draft.sets[index].positions, ids, bodyIds, draft.field.width / 2) === 'feature';
+        if (has && !args.replace) around.push(`${setLabel(draft, index)} ${name}`);
         // Wind hits in this move: where a horns-up or horn swing lands.
         const hits = [...new Set(score.filter(c => (c.kind === 'horns-up' || c.kind === 'horn-swing') && !c.performers.some(id => ids.includes(id))).map(c => round(c.end)))].sort((x, y) => x - y);
-        const laid = given ? layOut(given.map(x => ({ ...x })), C) : composePhrase(kind, tempo, bar, C, featured, index + units.findIndex(u => u.people === people), style, ids.length, hits), cues: string[] = [];
+        const laid = given ? layOut(given.map(x => ({ ...x })), C) : composePhrase({ kind, tempo, bar, beats, C, featured: u.featured, voice, rank: rankOf.get(u.n)!, climax, leadArrives: !!leader && (leader.featured || climax || style === 'feature' || style === 'impact'), seed: index + u.n, style, size: ids.length, hits }), cues: string[] = [];
+        // Members who already have work over a cue's counts sit that cue out; a cue most of the unit would sit out is dropped.
+        const free = (a0: number, b0: number) => ids.filter(id => !(busy.get(id) ?? []).some(([x, y]) => x < b0 - 1e-6 && y > a0 + 1e-6));
         for (const { step, start, end } of laid) {
           let cue = step.cue;
           if ((cue === 'flag-up' || cue === 'silk') && !flags) cue = cue === 'flag-up' ? 'spin' : '';
           if (!cue) continue;
+          const who = free(start, cue === 'silk' ? start + .01 : end);
+          if (who.length < Math.max(1, Math.ceil(ids.length / 2))) continue;
           if (cue === 'flag-up') {
             if (end - start < 2 * CHOREOGRAPHY_LIMITS.transitionMin) continue;
             const used = new Set((draft.choreography ?? []).map(c => c.id)); let n = used.size + 1; while (used.has(`cue-${n}`)) n++;
-            const entry: ChoreographyCue = { id: `cue-${n}`, moveId: move.id, fromSetId: move.fromSetId, toSetId: move.toSetId, performerIds: ids, start, end, transition: Math.max(CHOREOGRAPHY_LIMITS.transitionMin, Math.min(1, (end - start) / 2)), preset: 'flag-up' };
+            const entry: ChoreographyCue = { id: `cue-${n}`, moveId: move.id, fromSetId: move.fromSetId, toSetId: move.toSetId, performerIds: who, start, end, transition: Math.max(CHOREOGRAPHY_LIMITS.transitionMin, Math.min(1, (end - start) / 2)), preset: 'flag-up' };
             draft.choreography = [...(draft.choreography ?? []), entry]; cues.push(`${start}–${end} flag-up`); continue;
           }
-          const entry: ScoreCue = { set: index, start, end: cue === 'silk' ? start : end, kind: cue as ScoreKind, performers: ids };
+          const entry: ScoreCue = { set: index, start, end: cue === 'silk' ? start : end, kind: cue as ScoreKind, performers: who };
           if (cue === 'toss') entry.toss = step.toss ?? 'single';
           if (cue === 'silk') { if (!step.color) continue; entry.color = step.color; }
           if (cue === 'note') entry.text = String(step.text ?? 'work').slice(0, 80);
-          if (step.ripple && ids.length > 1 && cue !== 'silk') {
+          if (step.ripple && who.length > 1 && cue !== 'silk') {
             const spread = Math.min(step.spread ?? Math.min(2, (end - start) / 2), (end - start) - 1);
-            if (spread > 0) { entry.ripple = round(spread / (ids.length - 1), 10000); entry.order = step.ripple as ScoreCue['order']; }
+            if (spread > 0) { entry.ripple = round(spread / (who.length - 1), 10000); entry.order = step.ripple as ScoreCue['order']; }
           }
           score.push(entry); cues.push(cueText(entry));
         }
-        if (cues.length) written.push({ set: index + 1, section: name, cues });
+        if (cues.length) written.push({ set: index + 1, section: name, voice, cues });
       }
       draft.sets[index].notes = notesWith(draft, index, score);
     }
   });
-  if (!written.length) return { summary: `No phrase written: ${skipped.length ? `every section already has work in ${skipped.length === 1 ? 'that set' : 'those sets'} (replace: true rewrites it)` : 'nothing to write'}.`, data: { written, skipped } };
+  if (!written.length) return { summary: `No phrase written: ${skipped.length ? `every section already has most of its work in ${skipped.length === 1 ? 'that set' : 'those sets'} (replace: true rewrites it)` : 'nothing to write'}.`, data: { written, skipped } };
   const setsDone = [...new Set(written.map(w => w.set))], short = (w: typeof written[number]) => `${w.section} in Set ${w.set}: ${w.cues.map(c => c.replace(/^[\d.]+(–[\d.]+)? /, '')).join(', ')}`;
-  return { summary: `Wrote ${written.length} guard phrase(s) in ${setsDone.length === 1 ? `Set ${setsDone[0]}` : `Sets ${setsDone[0]}–${setsDone[setsDone.length - 1]}`}, for example ${written.slice(0, 2).map(short).join('; ')} (every cue with its counts in written[] and visual_score).${skipped.length ? ` Left ${skipped.length} section-set(s) that already had work (replace: true rewrites them).` : ''}`, data: { written, skipped } };
+  // Who leads where: the sets with a feature, then the first few others.
+  const parts = setsDone.map(n => { const ws = written.filter(w => w.set === n), lead = ws.find(w => w.voice === 'lead'), sup = ws.filter(w => w.voice === 'support'), ans = ws.filter(w => w.voice === 'answer'); return { n, sup: sup.length, text: lead ? `Set ${n}: ${lead.section} lead${sup.length ? `, ${sup.map(w => w.section).join(' and ')} frame it without tossing over it` : ''}${ans.length ? `, ${ans.map(w => w.section).join(' and ')} answer a bar earlier` : ''}` : '' }; }).filter(x => x.text);
+  const roles = [...parts.filter(x => x.sup), ...parts.filter(x => !x.sup)].slice(0, 2).map(x => x.text).join('; ');
+  return { summary: `Wrote ${written.length} guard phrase(s) in ${setsDone.length === 1 ? `Set ${setsDone[0]}` : `Sets ${setsDone[0]}–${setsDone[setsDone.length - 1]}`}${roles ? ` (${roles})` : ''}, for example ${written.slice(0, 2).map(short).join('; ')} (every cue with its counts in written[] and visual_score).${around.length ? ` Phrased around work already written in ${around.length} section-set(s): those members sit out the cues it overlaps.` : ''}${skipped.length ? ` Left ${skipped.length} section-set(s) whose work was mostly written already (replace: true rewrites them).` : ''}`, data: { written, skipped, ...(around.length ? { around } : {}) } };
 }
 
 const placementsS = { type: 'array', items: { type: 'object' }, description: 'Optional: place the new picture first, exactly as form_place placements.' };
@@ -511,8 +620,8 @@ export const phraseTools: Tool<Context>[] = [
   },
   {
     name: 'guard_phrase', title: 'Guard phrases',
-    description: 'Writes the guard’s work as phrases over the counts of each move: equipment (spin, toss flat to quad, drop, flag-up, silk changes) and body work (lunge, lean, lean-back, contract, kneel, jump, turn), rippled where a ripple reads. For each guard section (or the members given) in a set or a range of sets (set to through). phrase gives the steps in order, [{cue: "spin", counts: 4}, {cue: "toss", toss: "double", counts: 4, ripple: "center-out"}, {cue: "silk", color: "gold"}], laid from count 0 and repeated to the end of the move. Without phrase the tool writes one that suits each move: its tempo and bar length, the equipment, and whether the section is featured in the set it lands in (a feature lands on a big toss rippled from the centre; a frame on flags up or a spin), turned a step every set so neighbours differ; style drive, ballad, impact or feature leans it. Section-sets that already carry work are left alone unless replace: true, so a range fills every set.',
-    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'First destination set.' }, through: { type: ['integer', 'string'], description: 'Last destination set (default: set).' }, members: { description: 'Guard performers (default: every guard section, each phrased on its own).' }, phrase: { type: 'array', items: { type: 'object', properties: { cue: { type: 'string', enum: GUARD_CUES }, counts: { type: 'number' }, toss: { type: 'string', enum: ['flat', 'single', 'double', 'triple', 'quad'] }, ripple: { type: 'string', enum: [...RIPPLE_ORDERS] }, spread: { type: 'number' }, color: { type: 'string' }, text: { type: 'string' } }, required: ['cue'] }, description: 'Steps in order, repeated over the move.' }, style: S.enum(['auto', 'drive', 'ballad', 'impact', 'feature']), replace: S.bool('Rewrite work already written for these sections in these sets.') }, ['session', 'set']),
+    description: 'Writes the guard’s work as phrases over the counts of each move: equipment (spin, toss flat to quad, drop, flag-up, silk changes) and body work (lunge, lean, lean-back, contract, kneel, jump, turn), rippled where a ripple reads. For each guard section (or the members given) in a set or a range of sets (set to through). phrase gives the steps in order, [{cue: "spin", counts: 4}, {cue: "toss", toss: "double", counts: 4, ripple: "center-out"}, {cue: "silk", color: "gold"}], laid from count 0 and repeated to the end of the move. Without phrase it composes four-bar phrases to the music (a two-bar tag ends a six-bar move; cues start on the beats, the beat groups of 7/8 included): bar 1 states the equipment with a body gesture, bar 2 works it with a named move, bar 3 throws to catch on the downbeat of bar 4 or on a wind hit, bar 4 lands with an accent. Sections play parts: a featured section leads and the sections framing it support (equipment held and body work while it throws, the accent on its catch, no toss over it); with no feature the flags lead and the others answer, throwing a bar earlier so tosses never coincide. Every toss gets the air time it needs at the tempo (a double too short becomes a single), a feature may put its equipment down over two bars when the tempo allows, ballads throw only from the lead, and at the climax (climax, or the show’s last set) the arrival is layered: the lead’s biggest toss that fits, the others a size smaller, rippled. style drive, ballad, impact or feature leans it. Work already written stays: the members it involves sit out the cues it overlaps, and a section-set is left alone only when most of it is written (replace: true rewrites).',
+    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'First destination set.' }, through: { type: ['integer', 'string'], description: 'Last destination set (default: set).' }, members: { description: 'Guard performers (default: every guard section, each phrased on its own).' }, phrase: { type: 'array', items: { type: 'object', properties: { cue: { type: 'string', enum: GUARD_CUES }, counts: { type: 'number' }, toss: { type: 'string', enum: ['flat', 'single', 'double', 'triple', 'quad'] }, ripple: { type: 'string', enum: [...RIPPLE_ORDERS] }, spread: { type: 'number' }, color: { type: 'string' }, text: { type: 'string' } }, required: ['cue'] }, description: 'Steps in order, repeated over the move.' }, style: S.enum(['auto', 'drive', 'ballad', 'impact', 'feature']), climax: { type: ['integer', 'string'], description: 'The set that carries the climax: its arrival gets layered tosses (the show’s last set always does).' }, replace: S.bool('Rewrite work already written for these sections in these sets.') }, ['session', 'set']),
     run: (args, ctx) => guardPhrase(args, ctx),
   },
 ];

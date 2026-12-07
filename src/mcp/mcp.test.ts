@@ -1011,6 +1011,44 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     expect(g.closePasses.lintAfter).toBeLessThanOrEqual(g.closePasses.lintBefore);
     await expect(call('staggered_development', { session, set: dest + 2, members: 'Tubas' })).rejects.toThrow(/Nobody to develop/);
   }, 60000);
+  it('phrases the guard in parts: a feature leads, the frame holds, answers throw ahead, tosses fit the tempo and the beats', async () => {
+    const session = await corps();
+    await call('timing_import', { session, source: { kind: 'sections', sections: [{ label: 'A', measures: 6, meter: '4/4', tempo: 174 }, { label: 'B', measures: 4, meter: '7/8', tempo: 160, grouping: [2, 2, 3] }, { label: 'C', measures: 4, meter: '4/4', tempo: 152 }] } });
+    await call('form_place', { session, set: 1, placements: [{ members: 'brass', shape: { type: 'line', from: { x: 15, y: 18 }, to: { x: 85, y: 18 }, ranks: 2 } },
+      { members: 'Guard · flags', shape: { type: 'line', from: { x: 30, y: 40 }, to: { x: 70, y: 40 } } }, { members: ['Guard · rifles', 'Guard · sabres'], shape: { type: 'line', from: { x: 10, y: 8 }, to: { x: 90, y: 8 } } }] });
+    await call('set_add', { session, arriveAt: { mark: 'B' } });
+    await call('set_add', { session, arriveAt: { mark: 'C' } });
+    await call('set_add', { session, counts: 16 });
+    // A soloist's toss already written does not keep the rifles from being phrased: the soloist sits out what it overlaps.
+    await call('visual_cue', { session, set: 2, members: 'R1', cue: 'toss', toss: 'single', start: 8, end: 12 });
+    const r = await call('guard_phrase', { session, set: 2, through: 4 });
+    const parts = (set: number) => Object.fromEntries(r.written.filter((w: Out) => w.set === set).map((w: Out) => [w.section, w]));
+    expect(parts(2)['Guard · flags'].voice).toBe('lead');
+    expect(parts(2)['Guard · rifles'].voice).toBe('support');
+    expect(r.around.length).toBeGreaterThan(0);
+    // The frame never tosses over the feature, except in the layered arrival of the last set.
+    for (const set of [2, 3]) for (const sec of ['Guard · rifles', 'Guard · sabres']) expect(parts(set)[sec].cues.some((c: string) => /toss/.test(c))).toBe(false);
+    expect(parts(4)['Guard · rifles'].cues.some((c: string) => /toss/.test(c))).toBe(true);
+    expect(r.summary ?? '').toBeDefined();
+    // Every toss has its air time at the tempo; cues in 7/8 start on the beat groups (2+2+3).
+    const score = (await call('visual_score', { session })).cues as Out[];
+    const tempo: Record<number, number> = { 2: 174, 3: 160, 4: 152 }, air: Record<string, number> = { single: .7, double: 1.2, triple: 1.7, quad: 2.2 };
+    const count = (labels: string) => labels.split(', ').reduce((n, part) => { const m = /^([A-Z]+)(\d+)-[A-Z]+(\d+)$/.exec(part); return n + (m ? Number(m[3]) - Number(m[2]) + 1 : 1); }, 0);
+    const tossed = score.filter(x => / toss (single|double|triple|quad)/.test(x.cue));
+    expect(tossed.length).toBeGreaterThan(3);
+    for (const c of tossed) {
+      const kind = / toss (\w+)/.exec(c.cue)![1], each = c.end - c.start - Number((/ripple ([\d.]+)/.exec(c.cue) ?? [])[1] ?? 0) * (count(c.performers) - 1);
+      expect(each * 60 / tempo[c.set]).toBeGreaterThanOrEqual(air[kind] - 1e-6);
+    }
+    for (const c of score.filter(x => x.set === 3)) expect([0, 2, 4].includes(c.start % 7) || c.start === 0).toBe(true);
+    // With no feature, the others answer: their tosses come before the lead's, never on the same counts.
+    await call('guard_phrase', { session, set: 2, through: 3, replace: true, members: 'Guard · flags', phrase: [{ cue: 'flag-up', counts: 8 }] });
+    await call('form_place', { session, set: 3, placements: [{ members: 'Guard · flags', shape: { type: 'line', from: { x: 30, y: 4 }, to: { x: 70, y: 4 } } }] });
+    const a = await call('guard_phrase', { session, set: 3, replace: true });
+    const tosses = (sec: string) => a.written.find((w: Out) => w.section === sec).cues.filter((c: string) => /toss/.test(c)).map((c: string) => c.split(' ')[0]);
+    expect(a.written.find((w: Out) => w.section === 'Guard · rifles').voice).toBe('answer');
+    for (const t of tosses('Guard · rifles')) expect(tosses('Guard · flags')).not.toContain(t);
+  }, 90000);
   it('writes guard phrases over a range of sets, every guard section in every set', async () => {
     const session = await corps();
     await call('timing_import', { session, source: { kind: 'sections', sections: [{ label: 'A', measures: 8, meter: '4/4', tempo: 160 }, { label: 'B', measures: 8, tempo: 66 }] } });
