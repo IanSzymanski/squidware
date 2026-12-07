@@ -271,7 +271,15 @@ ripple (counts) starts each performer that much after the previous, in order (or
         rows.push({ set: i + 1, start: c.start, end: c.end, ...(m ? { measure: `m${m.measure}.${m.beat}` } : {}), cue: `${c.start}–${c.end} ${c.preset} (3D)`, performers: labelRanges(p, ids) });
       }
       rows.sort((a, b) => a.set - b.set || a.start - b.start);
-      return { summary: rows.length ? rows.slice(0, 80).map(r => `Set ${r.set}${r.measure ? ` ${r.measure}` : ''}: ${r.cue} · ${r.performers}`).join('\n') + (rows.length > 80 ? `\n… ${rows.length - 80} more` : '') : 'No visual cues yet.', data: { cues: rows } };
+      const line = (r: typeof rows[number]) => `Set ${r.set}${r.measure ? ` ${r.measure}` : ''}: ${r.cue} · ${r.performers}`;
+      if (rows.length <= 120) return { summary: rows.length ? rows.map(line).join('\n') : 'No visual cues yet.', data: { cues: rows } };
+      // A long sheet: every set in one line (how many cues of each kind), then how to list any range in full.
+      const kindOf = (cue: string) => /\(3D\)$/.test(cue) ? cue.replace(/^[\d.–]+ /, '').replace(/ \(3D\)$/, '') : (/^[\d.]+(?:–[\d.]+)? ([a-z-]+)/.exec(cue)?.[1] ?? 'cue');
+      const sets = [...new Set(rows.map(r => r.set))].map(n => {
+        const mine = rows.filter(r => r.set === n), kinds = new Map<string, number>(); for (const r of mine) kinds.set(kindOf(r.cue), (kinds.get(kindOf(r.cue)) ?? 0) + 1);
+        return `Set ${n}: ${mine.length} cue(s): ${[...kinds].sort((a, b) => b[1] - a[1]).map(([k, c]) => `${k} ×${c}`).join(', ')}`;
+      });
+      return { summary: `${rows.length} cue lines in ${sets.length} set(s), too many to list here; by set:\n${sets.join('\n')}\nvisual_score {sets: "5-8"} lists a range in full (data.cues holds every line now).`, data: { cues: rows } };
     },
   },
   {

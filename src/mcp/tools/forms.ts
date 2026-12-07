@@ -439,7 +439,7 @@ function voicedPlanner(s: Session, index: number, people: Performer[], spec: Sha
   return (sh: ShapeResult, quick: boolean): VoicedResult => {
     const layout: Layout = isDeep(spec) ? { kind: 'deep' } : { kind: 'lanes', lanes: lanesOf(sh.points, sh.parts) };
     const pinned = pinSlots(project, people, sh.points, o.pins, labelOf);
-    const run = (mode: typeof symmetric) => voicedAssign({ people, from, points: sh.points, layout, counts: C, laneSections: setup.laneSections, patterns: setup.patterns, oneWay: setup.oneWay, bands: setup.bands, order, symmetric: mode, axis, voice, pinned, spacing, others: quick ? [] : (memo ??= others()), limit, quick });
+    const run = (mode: typeof symmetric) => voicedAssign({ people, from, points: sh.points, layout, counts: C, laneSections: setup.laneSections, patterns: setup.patterns, oneWay: setup.oneWay, bands: setup.bands, order, symmetric: mode, axis, voice, pinned, spacing, others: quick ? [] : (memo ??= others()), limit, quick, sectionNames: new Map(project.sections.map(x => [x.id, x.name])) });
     try {
       // On a picture symmetric about the 50, sections may also split into mirrored halves (Side 1 and Side 2 trumpets):
       // both are tried unless order or a drumline pattern decides.
@@ -460,11 +460,16 @@ function voicingText(project: Project, points: Point[], r: VoicedResult, people?
   // On a block the layers fill rows in turn, so a bass line can straddle two rows: say so, and how to keep it whole.
   const straddle: string[] = [];
   if (people) for (const l of r.lanes.filter(x => x.kind === 'layers')) {
-    const rowOf = (k: number) => Math.round(points[k].y * 4) / 4, rows = [...new Set(l.slots.map(rowOf))], width = Math.max(...rows.map(y => l.slots.filter(k => rowOf(k) === y).length));
+    const rowOf = (k: number) => Math.round(points[k].y * 4) / 4, rows = [...new Set(l.slots.map(rowOf))], widths = rows.map(y => l.slots.filter(k => rowOf(k) === y).length), width = Math.max(...widths);
+    // Only a block has rows to straddle: rows at least three wide, all full but one (a scatter's dots each stand alone).
+    if (rows.length < 2 || width < 3 || widths.filter(w => w === width).length < rows.length - 1) continue;
     let at = 0;
     for (const sec of l.sections) {
-      const n = people.filter(p => p.sectionId === sec).length, run = l.slots.slice(at, at + n), spans = new Set(run.map(rowOf)).size; at += n;
-      if (spans > 1 && /bass drum|basses/i.test(name(sec))) straddle.push(`${name(sec)} straddle ${spans} rows (${n} on rows of ${width}): place the bass line as its own line behind the block, or give the block files so the rows before it fill exactly`);
+      const n = people.filter(p => p.sectionId === sec).length, run = l.slots.slice(at, at + n), spans = new Set(run.map(rowOf)).size, ahead = at; at += n;
+      if (spans < 2 || !/bass drum|basses/i.test(name(sec))) continue;
+      const before = l.sections.slice(0, l.sections.indexOf(sec)).map(x => name(x).toLowerCase()), listed = before.length > 1 ? `${before.slice(0, -1).join(', ')} and ${before[before.length - 1]}` : before.join('');
+      const why = ahead % width ? `the ${ahead} ${listed ? `${listed} ` : ''}ahead of them end mid-row` : `${n} do not fill whole rows of ${width}`;
+      straddle.push(`${name(sec)} straddle ${spans} rows (${n} on rows of ${width}: ${why}): place the bass line as its own line behind the block, or give the block files so the rows before it fill exactly`);
     }
   }
   const way = (l: VoicedResult['lanes'][number]) => {

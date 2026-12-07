@@ -746,7 +746,10 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     expect(bd[bd.length - 1][1] - bd[0][1]).toBe(bd.length - 1);
     expect(bd.map(([l]) => l).join()).toMatch(/^(BD1,BD2,BD3,BD4,BD5|BD5,BD4,BD3,BD2,BD1)$/);
     const block = await call('form_preview', { session, set: 2, placements: [{ members: 'battery', shape: { type: 'block', center: { x: 50, y: 20 }, columns: 4, interval: '2 steps' }, assign: 'battery' }] });
-    expect(block.placements[0].voicing).toMatch(/Bass drums straddle 2 rows \(5 on rows of 4\): place the bass line as its own line/);
+    expect(block.placements[0].voicing).toMatch(/Bass drums straddle 2 rows \(5 on rows of 4: the 15 snares and tenors ahead of them end mid-row\): place the bass line as its own line/);
+    // A scatter has no rows to straddle.
+    const scatter = await call('form_preview', { session, set: 2, placements: [{ members: 'battery', shape: { type: 'scatter', region: { type: 'rectangle', from: { x: 30, y: 10 }, to: { x: 70, y: 25 } }, spacing: '2.6 steps', seed: 'drums' }, assign: 'voiced' }] });
+    expect(scatter.placements[0].voicing ?? '').not.toMatch(/straddle/);
   }, 60000);
   it('closes the last few percent of a step with a nudge of the dot', async () => {
     const { session } = await call('project_create', { title: 'Nudge', sections: [{ name: 'Trumpets', count: 2, label: 'T', kind: 'brass' }] });
@@ -759,6 +762,22 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     const nudge = r.suggestions.find((x: Out) => x.strategy === 'nudge');
     expect(nudge.description).toMatch(/T1's dot comes 0\.\d+ yd closer along the travel/);
     await call('repair_apply', { session, suggestion: nudge.id });
+    expect((await call('analysis_run', { session, set: 2 })).counts.stride).toBe(0);
+  }, 60000);
+  it('offers the nudges for two members together in one suggestion', async () => {
+    const { session } = await call('project_create', { title: 'Nudges', sections: [{ name: 'Trumpets', count: 3, label: 'T', kind: 'brass' }] });
+    await call('rules_set', { session, profile: 'high-school' });
+    await call('dots_set', { session, set: 1, dots: { T1: { x: 30, y: 10 }, T2: { x: 50, y: 10 }, T3: { x: 70, y: 10 } } });
+    await call('set_add', { session, counts: 16 });
+    await call('dots_set', { session, set: 2, dots: { T1: { x: 30, y: 24.8 }, T2: { x: 50, y: 24.9 }, T3: { x: 70, y: 10 } } });
+    expect((await call('analysis_run', { session, set: 2 })).counts.stride).toBe(2);
+    const raw = await server.call('repair_suggest', { session, set: 2 }) as Out, r = raw.structuredContent;
+    const both = r.suggestions.find((x: Out) => x.strategy === 'combined');
+    expect(both.description).toMatch(/^T\d's dot comes 0\.\d+ yd closer along the travel; T\d's dot comes 0\.\d+ yd closer along the travel$/);
+    expect(both.strideAfter).toBe(0);
+    expect(r.suggestions[0].id).toBe(both.id);
+    expect(raw.content[0].text).toMatch(/best: T\d's dot comes .*; T\d's dot comes .* \(2 finding\(s\) → 0 finding\(s\)\)/);
+    await call('repair_apply', { session, suggestion: both.id });
     expect((await call('analysis_run', { session, set: 2 })).counts.stride).toBe(0);
   }, 60000);
   it('says when a transform replaces placed dots, voices Set 1 without a move, and fits the last set honestly', async () => {
@@ -1098,6 +1117,24 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     await call('wind_phrase', { session, set: 2, through: 5, tacet: 'Trombones', replace: true });
     expect(((await call('visual_score', { session })).cues as Out[]).filter(c => c.set >= 2 && !/^F|^R|^X/.test(c.performers)).length).toBe(winds.length);
   }, 90000);
+  it('reports what an edit did to the move out of the set it changed', async () => {
+    const session = await corps();
+    const line = (y: number) => [{ members: 'brass', shape: { type: 'line', from: { x: 15, y }, to: { x: 85, y } } }];
+    await call('form_place', { session, set: 1, placements: line(18) });
+    await call('set_add', { session, counts: 16 }); await call('form_place', { session, set: 2, placements: line(22) });
+    await call('set_add', { session, counts: 16 }); await call('form_place', { session, set: 3, placements: line(26) });
+    // Mirroring Set 2 sends the whole line through itself on the way to Set 3.
+    const r = await call('move_transform', { session, set: 2, members: 'brass', op: 'mirror-sides' });
+    expect(r.downstream[0].set).toBe(3);
+    expect(r.downstream[0].closePasses[1]).toBeGreaterThan(r.downstream[0].closePasses[0]);
+    const text = (await server.call('history_undo', { session }) as Out).content[0].text as string;
+    expect(text).not.toMatch(/Downstream/);
+    // A set added as a copy and not placed yet is named as such: place it next.
+    await call('set_add', { session, counts: 16 });
+    const p = await server.call('form_place', { session, set: 3, placements: [{ members: 'brass', shape: { type: 'line', from: { x: 85, y: 30 }, to: { x: 15, y: 30 } }, assign: 'keep-order' }] }) as Out;
+    const t = p.content[0].text as string;
+    expect(t).toMatch(/Downstream: Set 4 still stands where Set 3 stood before this edit, so the move into it now travels back .*place Set 4 next/);
+  }, 60000);
   it('writes guard phrases over a range of sets, every guard section in every set', async () => {
     const session = await corps();
     await call('timing_import', { session, source: { kind: 'sections', sections: [{ label: 'A', measures: 8, meter: '4/4', tempo: 160 }, { label: 'B', measures: 8, tempo: 66 }] } });

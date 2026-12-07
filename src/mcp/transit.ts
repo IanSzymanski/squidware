@@ -138,6 +138,8 @@ export interface VoicedInput {
   limit: (i: number, to: Point) => number | undefined;
   /** Patterns read one way only (a block's snares stay in front). */
   oneWay?: boolean;
+  /** Section names by id (cymbals may stand behind the bass line). */
+  sectionNames?: Map<string, string>;
   /** Take the best candidate by the cheap proxy without judging close passes (for fit's slide search). */
   quick?: boolean;
 }
@@ -299,7 +301,15 @@ export function voicedAssign(input: VoicedInput): VoicedResult {
     return { sections: c.order, slots: Array.from({ length: N }, (_, j) => sq.slots[(c.offset + j) % N]), kind: sq.kind };
   });
   if (input.quick) return { slotOf, lanes: laneList(), tally: { danger: 0, close: 0, crossings: 0 }, overs: 0, travel: 0, tried: 0 };
-  let best = evaluate(slotOf), tried = 1, second: ReturnType<typeof evaluate> | undefined;
+  // Drumline convention, worth one crossing: in a block filled front to back the bass line stands behind the snares and
+  // tenors (cymbals may stand behind it), so a tie in passes puts the basses back.
+  const ahead = (pr: Problem, c: Candidate) => {
+    if (pr.seqs[c.seq].kind !== 'layers') return 0;
+    const v = c.order.findIndex(sec => input.voice.has(sec));
+    return v >= 0 && c.order.slice(v + 1).some(sec => !input.voice.has(sec) && !/cymbal/i.test(input.sectionNames?.get(sec) ?? '')) ? 1 : 0;
+  };
+  const judge = (slots: number[], cs: Candidate[]) => { const e = evaluate(slots), pen = cs.reduce((a, c, k) => a + ahead(problems[k], c), 0); return { ...e, key: [e.key[0], e.key[1] + pen, e.key[2]] as const }; };
+  let best = judge(slotOf, chosen), tried = 1, second: ReturnType<typeof judge> | undefined;
   const seen = new Set([slotOf.join(',')]);
   // Coordinate descent across ranks: each rank picks its best candidate with the others held.
   for (let round = 0; round < (problems.length > 1 ? 2 : 1); round++) {
@@ -308,7 +318,7 @@ export function voicedAssign(input: VoicedInput): VoicedResult {
         if (c === chosen[k]) continue;
         const trial = [...slotOf]; apply(pr, c, trial);
         const sig = trial.join(','); if (seen.has(sig)) continue; seen.add(sig);
-        const e = evaluate(trial); tried++;
+        const e = judge(trial, chosen.map((x, j) => j === k ? c : x)); tried++;
         if (better(e.key, best.key)) { second = best; best = e; chosen[k] = c; apply(pr, c, slotOf); }
         else if (!second || better(e.key, second.key)) second = e;
       }

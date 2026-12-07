@@ -21,10 +21,13 @@ import { visualTools } from './tools/visual';
 import { critiqueTools } from './tools/critique';
 import { phraseTools } from './tools/phrase';
 import { windTools } from './tools/winds';
+import { withDownstream } from './downstream';
 import { parameterAdvice } from './advice';
 
 export const VERSION = '0.5.0';
-export const allTools: Tool<Context>[] = [...projectTools, ...formTools, ...motionTools, ...renderTools, ...analysisTools, ...lintTools, ...queryTools, ...visualTools, ...phraseTools, ...windTools, ...critiqueTools, ...audioTools];
+// Undo and redo restore a state the agent chose; every other call that moves dots reports what it did to the move after.
+const OWN_STATE = new Set(['history_undo', 'history_redo']);
+export const allTools: Tool<Context>[] = [...projectTools, ...formTools, ...motionTools, ...renderTools, ...analysisTools, ...lintTools, ...queryTools, ...visualTools, ...phraseTools, ...windTools, ...critiqueTools, ...audioTools].map(t => OWN_STATE.has(t.name) ? t : withDownstream(t));
 
 function root() { return process.env.SQUIDWARE_ROOT ?? process.cwd(); }
 export function resources(): Resource[] {

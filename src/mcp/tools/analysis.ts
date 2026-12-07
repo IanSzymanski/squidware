@@ -202,7 +202,7 @@ export const analysisTools: Tool<Context>[] = [
   },
   {
     name: 'repair_suggest', title: 'Suggest repairs',
-    description: 'Proposes concrete, validated fixes for the findings in the move into a set. Strategies: stagger (hold-then-go or arrive-early for one performer of a pair), detour (bow one path ±1–3 yd), nudge (for the last few percent: a destination moved up to about half a yard, toward the start for a step just over the limit, or sideways for a pass just inside the passing distance; or a held start released a count or two sooner), swap (exchange two same-section destinations), reassign (joint minimum-travel re-assignment of the cluster around the finding, same destination dots), clear-lane (stagger or bow a nearby third performer), wave (staggered departures for the whole group along its direction of travel, for systemic compression), regroup (a whole crossing form or section leaves late or arrives early, so two groups pass at different times), sequence (the sections in the findings leave in turn: "Tenors leave first; Bass drums hold 4", chosen within stride limits), revoice (a crossing placement re-assigned on its own dots with its sections kept together and the order and direction that pass fewest people, as form_place assign voiced), section-reassign (joint minimum-travel re-assignment of a whole section to its own dots), extend (add counts to the move: changes the show’s timing), combined (greedy sequence of the best fixes). Every suggestion is validated: it must lower the findings and may not add or worsen a step-size or close-pass lint warning in the move. Each suggestion lists the findings before and after and a diff; apply one with repair_apply.',
+    description: 'Proposes concrete, validated fixes for the findings in the move into a set. Strategies: stagger (hold-then-go or arrive-early for one performer of a pair), detour (bow one path ±1–3 yd), nudge (for the last few percent: a destination moved up to about half a yard, toward the start for a step just over the limit, or sideways for a pass just inside the passing distance; or a held start released a count or two sooner), swap (exchange two same-section destinations), reassign (joint minimum-travel re-assignment of the cluster around the finding, same destination dots), clear-lane (stagger or bow a nearby third performer), wave (staggered departures for the whole group along its direction of travel, for systemic compression), regroup (a whole crossing form or section leaves late or arrives early, so two groups pass at different times), sequence (the sections in the findings leave in turn: "Tenors leave first; Bass drums hold 4", chosen within stride limits), revoice (a crossing placement re-assigned on its own dots with its sections kept together and the order and direction that pass fewest people, as form_place assign voiced), section-reassign (joint minimum-travel re-assignment of a whole section to its own dots), extend (add counts to the move: changes the show’s timing), combined (the validated fixes that change different people applied together while each still helps, such as two nudges in one suggestion; and a greedy sequence of the best local fixes). Every suggestion is validated: it must lower the findings and may not add or worsen a step-size or close-pass lint warning in the move. Each suggestion lists the findings before and after and a diff; apply one with repair_apply.',
     inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to repair.' }, strategies: S.arr(S.enum(['stagger', 'detour', 'nudge', 'swap', 'reassign', 'clear-lane', 'wave', 'regroup', 'sequence', 'revoice', 'section-reassign', 'extend', 'combined'])), maxSuggestions: S.int('Default 8.') }, ['session', 'set']),
     async run(args, ctx) {
       const s = sessionOf(ctx, args), base = s.project, index = setIndex(base, args.set);
@@ -489,6 +489,32 @@ export const analysisTools: Tool<Context>[] = [
           if (!fastCurrent) break;
         }
         if (steps.length > 1) await offer({ strategy: 'combined', description: steps.join('; '), project: current });
+      }
+      // The validated fixes that change different people, applied together while each still helps: two nudges in one call.
+      if (strategies.has('combined') && out.length > 1) {
+        const key = (x: typeof out[number]) => [x.dangerAfter, x.strideAfter, x.closePassesAfter, x.findingsAfter];
+        const less = (a: number[], b: number[]) => { const k = a.findIndex((v, j) => v !== b[j]); return k >= 0 && a[k] < b[k]; };
+        const measure = async (p: Project) => { const f = await analyzeMove(p, index, undefined, undefined, s); return f.error ? undefined : [dangers(f.issues), f.issues.filter(i => i.type === 'stride').length, lintParts(p, index).passes, f.issues.length]; };
+        // A fix's paths and moved dots laid over the fixes kept so far (moved dots leave their live forms, as the fix did).
+        const merge = (current: Project, from: Project) => {
+          const d = light(current), src = from.moves[mi].paths, was = base.moves[mi].paths;
+          for (const id of new Set([...Object.keys(src), ...Object.keys(was)])) if (JSON.stringify(src[id]) !== JSON.stringify(was[id])) { if (src[id]) d.moves[mi].paths[id] = structuredClone(src[id]); else delete d.moves[mi].paths[id]; }
+          const prior = { ...d.sets[index].positions }, moved = Object.entries(from.sets[index].positions).filter(([id, q]) => dist(q, base.sets[index].positions[id]) > 1e-9);
+          if (moved.length) { Object.assign(d.sets[index].positions, Object.fromEntries(moved)); d.sets[index] = detachMoved(d.sets[index], prior); }
+          return d;
+        };
+        const ranked = out.filter(x => !['combined', 'wave', 'revoice', 'extend'].includes(x.strategy)).sort((a, b) => { const ka = key(a), kb = key(b); return less(ka, kb) ? -1 : less(kb, ka) ? 1 : 0; });
+        if (ranked.length > 1) {
+          let current = s.suggestions.get(ranked[0].id)!.project, best = key(ranked[0]);
+          const parts = [ranked[0].description], used = new Set(changedBy(current));
+          for (const x of ranked.slice(1, 7)) {
+            const from = s.suggestions.get(x.id)!.project, who = changedBy(from);
+            if (who.some(id => used.has(id))) continue;
+            const trial = merge(current, from), k = await measure(trial);
+            if (k && less(k, best)) { current = trial; best = k; parts.push(x.description); for (const id of who) used.add(id); }
+          }
+          if (parts.length > 1 && !seen.has(parts.join('; '))) await offer({ strategy: 'combined', description: parts.join('; '), project: current });
+        }
       }
       tick.combined = performance.now() - t0 - tick.generate - tick.local - tick.offers;
       if (process.env.SQUIDWARE_DEBUG_REPAIR) process.stderr.write(`repair ${index + 1}: ${candidates.length} candidates, ${scored.length} improve locally; ms ${JSON.stringify(Object.fromEntries(Object.entries(tick).map(([k, v]) => [k, Math.round(v)])))}\n`);
