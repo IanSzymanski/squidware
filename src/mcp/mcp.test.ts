@@ -1049,6 +1049,55 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     expect(a.written.find((w: Out) => w.section === 'Guard · rifles').voice).toBe('answer');
     for (const t of tosses('Guard · rifles')) expect(tosses('Guard · flags')).not.toContain(t);
   }, 90000);
+  it('phrases the winds in parts: the melody plays to the box, the accompaniment sweeps, the tacet move, the guard’s tosses stay clear', async () => {
+    const session = await corps();
+    await call('timing_import', { session, source: { kind: 'sections', sections: ['A', 'B', 'C', 'D'].map(label => ({ label, measures: 4, meter: '4/4', tempo: 150 })) } });
+    const block = (y: number, dx = 0) => [{ members: 'Sopranos', shape: { type: 'line', from: { x: 30 + dx, y }, to: { x: 70 + dx, y } } }, { members: 'Mellophones', shape: { type: 'line', from: { x: 35 + dx, y: y - 3 }, to: { x: 65 + dx, y: y - 3 } } },
+      { members: ['Trombones', 'Baritones', 'Euphoniums'], shape: { type: 'line', from: { x: 25 + dx, y: y - 6 }, to: { x: 75 + dx, y: y - 6 } } }, { members: 'Tubas', shape: { type: 'line', from: { x: 35 + dx, y: y - 9 }, to: { x: 65 + dx, y: y - 9 } } },
+      { members: 'Guard · flags', shape: { type: 'line', from: { x: 30, y: 44 }, to: { x: 70, y: 44 } } }, { members: ['Guard · rifles', 'Guard · sabres'], shape: { type: 'line', from: { x: 10, y: 6 }, to: { x: 90, y: 6 } } }];
+    await call('form_place', { session, set: 1, placements: block(32) });
+    await call('set_add', { session, arriveAt: { mark: 'B' } }); await call('form_place', { session, set: 2, placements: block(32, 8) });
+    await call('set_add', { session, arriveAt: { mark: 'C' } }); await call('form_place', { session, set: 3, placements: block(22, 8) });
+    await call('set_add', { session, arriveAt: { mark: 'D' } }); await call('form_place', { session, set: 4, placements: block(22, 8) });
+    await call('set_add', { session, counts: 16 }); await call('form_place', { session, set: 5, placements: block(30) });
+    // The flags' double in the air over 8–12 of the held move: nothing in the winds moves under it.
+    await call('visual_cue', { session, set: 4, members: 'Guard · flags', cue: 'toss', toss: 'double', start: 8, end: 12 });
+    expect(JSON.stringify(await fails('wind_phrase', { session, set: 2, melody: 'Trombones', tacet: 'Trombones' }))).toMatch(/cannot carry the melody while it rests/);
+    expect(JSON.stringify(await fails('wind_phrase', { session, set: 2, hits: [{ set: 2, count: 20 }] }))).toMatch(/outside the move/);
+    const r = await call('wind_phrase', { session, set: 2, through: 5, tacet: 'Trombones' });
+    expect(r.parts.melody).toEqual(['Sopranos and Mellophones']);
+    expect(r.parts.tacet).toEqual(['Trombones']);
+    const cues = (set: number, unit: string) => (r.written.find((w: Out) => w.set === set && w.unit === unit)?.cues ?? []) as string[];
+    // The melody slides to the box on the travel across the field and lifts into each arrival; travel toward the back is noted.
+    expect(cues(2, 'Sopranos and Mellophones').some(c => /horn-swing box/.test(c))).toBe(true);
+    for (const set of [2, 3, 4]) expect(cues(set, 'Sopranos and Mellophones').some(c => /^12–16 horns-up 25°.*center-out/.test(c))).toBe(true);
+    expect(r.notes.some((n: string) => /toward the back sideline in Set 3/.test(n))).toBe(true);
+    // The accompaniment sweeps its horns; the tacet section rests with its horns down and moves every set.
+    expect([2, 3, 4, 5].some(set => cues(set, 'Baritones, Euphoniums and Tubas').some(c => /horn-swing side [12]/.test(c)))).toBe(true);
+    for (const set of [2, 3, 4, 5]) {
+      expect(cues(set, 'Trombones').some(c => /horns-down/.test(c))).toBe(true);
+      expect(cues(set, 'Trombones').filter(c => /lean|contract|turn|lunge|jump|kneel/.test(c)).length).toBeGreaterThanOrEqual(2);
+    }
+    // Lunges, kneels and jumps only where the section holds (the move into Set 4).
+    for (const w of r.written as Out[]) if (w.set !== 4) expect(w.cues.some((c: string) => /lunge|kneel|jump/.test(c))).toBe(false);
+    expect(r.written.filter((w: Out) => w.set === 4).some((w: Out) => w.cues.some((c: string) => /lunge|kneel|jump/.test(c)))).toBe(true);
+    // Counterpoint: no body move or sweep under the flags' double; the climax (the last set) lifts every playing wind at 45°.
+    expect(r.blocked).toBeGreaterThan(0);
+    const span = (c: string) => (/^([\d.]+)–([\d.]+)/.exec(c) ?? []).slice(1).map(Number);
+    for (const w of r.written.filter((x: Out) => x.set === 4) as Out[]) for (const c of w.cues as string[]) if (/lean|contract|turn|lunge|jump|kneel|horn-swing side/.test(c)) { const [a, b] = span(c); expect(a >= 12 || b <= 8).toBe(true); }
+    expect(cues(5, 'All playing winds').some(c => /horns-up 45°.*center-out/.test(c))).toBe(true);
+    // Cues on the beats, all on the cue sheet; the guard written after catches on the wind hit.
+    const score = (await call('visual_score', { session })).cues as Out[];
+    const winds = score.filter(c => c.set >= 2 && !/^F|^R|^X/.test(c.performers));
+    expect(winds.length).toBe(r.written.reduce((n: number, w: Out) => n + w.cues.length, 0));
+    for (const c of winds) expect(c.start % 1).toBe(0);
+    const g = await call('guard_phrase', { session, set: 2, members: 'Guard · flags' });
+    expect(g.written[0].cues.some((c: string) => /–16 toss/.test(c))).toBe(true);
+    // Written once: a second call leaves it, replace rewrites it without doubling the sheet.
+    expect((await call('wind_phrase', { session, set: 2, through: 5 })).written).toHaveLength(0);
+    await call('wind_phrase', { session, set: 2, through: 5, tacet: 'Trombones', replace: true });
+    expect(((await call('visual_score', { session })).cues as Out[]).filter(c => c.set >= 2 && !/^F|^R|^X/.test(c.performers)).length).toBe(winds.length);
+  }, 90000);
   it('writes guard phrases over a range of sets, every guard section in every set', async () => {
     const session = await corps();
     await call('timing_import', { session, source: { kind: 'sections', sections: [{ label: 'A', measures: 8, meter: '4/4', tempo: 160 }, { label: 'B', measures: 8, tempo: 66 }] } });

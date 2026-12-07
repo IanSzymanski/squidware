@@ -28,7 +28,7 @@ const round = (n: number, k = 100) => Math.round(n * k) / k;
 const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / Math.max(1, v.length);
 
 /** Counts per bar and per marching step at a count (4/4: 4 and 1; 6/8: 6 and 3; 7/8 2+2+3: 7 and about 2.3). */
-function barAt(project: Project, count: number): { bar: number; step: number; tempo: number; beats: number[] } {
+export function barAt(project: Project, count: number): { bar: number; step: number; tempo: number; beats: number[] } {
   let bar = 4, step = 1, beats = [0, 1, 2, 3];
   try {
     const meter = scoreSpanAt(compileScore(project), count).meter;
@@ -465,7 +465,8 @@ function composePhrase(o: PhraseInput): Laid[] {
       return;
     }
     put({ cue: 'note', text: work }, P + bar, catchAt - 1);
-    toss(arrival ? finalWant() : big ? 'double' : 'single', catchAt, P + 2 * bar - (arrival ? bar : 0), big || last ? rippleOf(k) : {});
+    // A hit on the downbeat of bar 3 is thrown for in bar 2.
+    toss(arrival ? finalWant() : big ? 'double' : 'single', catchAt, Math.min(P + 2 * bar - (arrival ? bar : 0), catchAt - bar), big || last ? rippleOf(k) : {});
     if (catchAt < end - .5) {
       put({ cue: accent }, catchAt, Math.min(end, catchAt + Math.max(1, bar / 2)));
       put(flag ? { cue: 'flag-up' } : { cue: 'spin' }, catchAt + Math.max(1, bar / 2), end);
@@ -570,8 +571,8 @@ function guardPhrase(args: Record<string, unknown>, ctx: Context) {
           for (const id of ids) busy.delete(id);
         }
         if (has && !args.replace) around.push(`${setLabel(draft, index)} ${name}`);
-        // Wind hits in this move: where a horns-up or horn swing lands.
-        const hits = [...new Set(score.filter(c => (c.kind === 'horns-up' || c.kind === 'horn-swing') && !c.performers.some(id => ids.includes(id))).map(c => round(c.end)))].sort((x, y) => x - y);
+        // Wind hits in this move: where a horns-up lands (wind_phrase lifts the horns into each hit; swings and slides are not hits).
+        const hits = [...new Set(score.filter(c => c.kind === 'horns-up' && !c.performers.some(id => ids.includes(id))).map(c => round(c.end)))].sort((x, y) => x - y);
         const laid = given ? layOut(given.map(x => ({ ...x })), C) : composePhrase({ kind, tempo, bar, beats, C, featured: u.featured, voice, rank: rankOf.get(u.n)!, climax, leadArrives: !!leader && (leader.featured || climax || style === 'feature' || style === 'impact'), seed: index + u.n, style, size: ids.length, hits }), cues: string[] = [];
         // Members who already have work over a cue's counts sit that cue out; a cue most of the unit would sit out is dropped.
         const free = (a0: number, b0: number) => ids.filter(id => !(busy.get(id) ?? []).some(([x, y]) => x < b0 - 1e-6 && y > a0 + 1e-6));

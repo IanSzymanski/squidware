@@ -20,10 +20,11 @@ import { audioTools } from './tools/audio';
 import { visualTools } from './tools/visual';
 import { critiqueTools } from './tools/critique';
 import { phraseTools } from './tools/phrase';
+import { windTools } from './tools/winds';
 import { parameterAdvice } from './advice';
 
 export const VERSION = '0.5.0';
-export const allTools: Tool<Context>[] = [...projectTools, ...formTools, ...motionTools, ...renderTools, ...analysisTools, ...lintTools, ...queryTools, ...visualTools, ...phraseTools, ...critiqueTools, ...audioTools];
+export const allTools: Tool<Context>[] = [...projectTools, ...formTools, ...motionTools, ...renderTools, ...analysisTools, ...lintTools, ...queryTools, ...visualTools, ...phraseTools, ...windTools, ...critiqueTools, ...audioTools];
 
 function root() { return process.env.SQUIDWARE_ROOT ?? process.cwd(); }
 export function resources(): Resource[] {
