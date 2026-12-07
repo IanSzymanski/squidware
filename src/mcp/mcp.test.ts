@@ -801,8 +801,10 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     await call('set_add', { session, counts: 16 });
     const place = [{ members: 'brass', shape: { type: 'line', from: { x: 15, y: 29.5 }, to: { x: 85, y: 29.5 }, ranks: 2 } }];
     const refused = await fails('staggered_development', { session, set: 3, placements: place });
-    expect(refused.message).toMatch(/No room to develop 6 sections in turn a count apart .*Ways through: borrow: 5 \(the move into Set 2 then arrives 5 counts earlier.*a nearer picture .*about [\d.]+ yd shorter/);
-    const r = await call('staggered_development', { session, set: 3, placements: place, borrow: 8 });
+    expect(refused.message).toMatch(/No room to develop 6 sections in turn a count apart .*Ways through \(each checked\): borrow: 5 \(Set 2 then arrives 5 counts earlier, on beat 4 of m7.*; borrow: 8 keeps the downbeat \(Set 2 arrives on the downbeat of m7.*bring the picture nearer \(not tried: it is a new picture\).*about [\d.]+ yd shorter/);
+    const raw = await server.call('staggered_development', { session, set: 3, placements: place, borrow: 8 }) as Out;
+    expect(raw.content[0].text).toMatch(/\(over 24 counts: Set 2 now arrives 8 counts earlier, on the downbeat of m7\)/);
+    const r = raw.structuredContent;
     expect(r.groups.length).toBeGreaterThan(2);
     expect(sessionProject(session).moves.map(m => m.counts)).toEqual([24, 24]);
     const ends = r.groups.map((g: Out) => Number(String(g.travels).split('–')[1]));
@@ -1154,5 +1156,46 @@ describe('round 5: voiced transitions, sequencing and repairs that offer a way t
     const given = await call('guard_phrase', { session, set: 3, members: 'Guard · rifles', replace: true, phrase: [{ cue: 'spin', counts: 4 }, { cue: 'toss', toss: 'triple', counts: 4, ripple: 'center-out' }] });
     expect(given.written[0].cues.some((c: string) => /toss triple ripple [\d.]+ center-out/.test(c))).toBe(true);
     await expect(call('guard_phrase', { session, set: 3, phrase: [{ cue: 'horns-up' }] })).rejects.toThrow(/cue|not guard work/);
+  }, 60000);
+});
+
+describe('round 8: builds that land', () => {
+  // Six trumpets in a line whose next dots cross it over: each walks to the far end of the line.
+  const crossed = async () => {
+    const session = (await call('project_create', { title: 'Trades', sections: [{ name: 'Trumpets', count: 6, label: 'T', kind: 'brass' }] })).session as string;
+    await call('rules_set', { session, profile: 'high-school' });
+    const at = (y: number, flip: boolean) => Object.fromEntries(Array.from({ length: 6 }, (_, k) => [`T${k + 1}`, { x: flip ? 50 - 2 * k : 40 + 2 * k, y }]));
+    await call('dots_set', { session, set: 1, dots: at(20, false) });
+    await call('set_add', { session, counts: 16 });
+    await call('dots_set', { session, set: 2, dots: at(30, true) });
+    await call('set_add', { session, counts: 16 });
+    await call('dots_set', { session, set: 3, dots: at(40, true) });
+    await call('visual_cue', { session, set: 3, cue: 'horns-up', start: 0, end: 4, members: 'T6' });
+    return session;
+  };
+  const xs = async (session: string, set: number) => Object.fromEntries((await call('query_positions', { session, set, members: 'Trumpets' })).positions.map((p: Out) => [p.label, p.x]));
+  it('trades dots within a section so a member build lands in turn, and the later drill and cues follow the dots', async () => {
+    const kept = await crossed();
+    const k = await call('staggered_development', { session: kept, set: 2, members: 'Trumpets', by: 'member', order: 'side1-to-side2', reassign: false });
+    expect(k.traded).toBeUndefined();
+    expect(k.closePasses.lintAfter).toBeGreaterThan(0);
+    expect((await xs(kept, 2)).T1).toBe(50);
+    const session = await crossed();
+    const r = await call('staggered_development', { session, set: 2, members: 'Trumpets', by: 'member', order: 'side1-to-side2' });
+    expect(r.traded).toEqual(['T6↔T1', 'T5↔T2', 'T4↔T3']);
+    expect(r.closePasses).toMatchObject({ danger: 0, lintAfter: 0 });
+    // Each spot keeps its turn (side 1 lands first) and the time its new holder needs: nobody lands late.
+    expect(r.outOfTurn).toBeUndefined();
+    const two = await xs(session, 2);
+    expect(two).toEqual({ T1: 40, T2: 42, T3: 44, T4: 46, T5: 48, T6: 50 });
+    expect(r.groups.map((g: Out) => two[g.group])).toEqual([40, 42, 44, 46, 48, 50]);
+    expect(r.groups.map((g: Out) => g.travels)).toEqual(['0–11', '0–12', '0–13', '0–14', '0–15', '0–16']);
+    // From the developed set on, whoever stands on a dot has its drill and its cues.
+    expect(await xs(session, 3)).toEqual(two);
+    expect((await call('visual_score', { session, sets: 3 })).cues.map((c: Out) => c.performers)).toEqual(['T1']);
+    expect((await call('analysis_run', { session })).counts.stride).toBe(0);
+    // A single section has nothing to stagger: the way through is checked before it is offered.
+    const one = await fails('staggered_development', { session: await crossed(), set: 2, members: 'Trumpets' });
+    expect(one.message).toMatch(/^Only one section travels \(Trumpets\): nothing to land in turn\. Ways through \(each checked\): by: "member" \(6 arrivals 1 count\(s\) apart, lint close passes 12 → 0, 3 trade\(s\)\)\.$/);
   }, 60000);
 });
