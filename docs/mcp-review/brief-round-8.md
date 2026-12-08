@@ -17,7 +17,7 @@ its "changes that would raise the score most" (builds that land, phrase realism 
 repairs that clear a named warning) and leaves the rest; score what is there, gaps included.
 
 ## Where things are
-- Repository: /home/user/squidware (code at f145efd). Do not modify it. Write anything you make under
+- Repository: /home/user/squidware (code at 7cf2f25). Do not modify it. Write anything you make under
   <scratchpad>/review8/.
 - Server: `node scripts/squidware-mcp.mjs` (stdio MCP, version 0.5.0). Client: `scripts/mcp-client.mjs` (`new McpClient({
   cwd: '/home/user/squidware' })`, `await c.initialize()`, `await c.call(tool, args, { allowError: true })` returns
