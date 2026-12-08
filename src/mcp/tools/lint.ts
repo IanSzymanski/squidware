@@ -119,6 +119,14 @@ type Judge = Pick<Session, 'project' | 'fixed' | 'strideProfile'>;
 export function stepSizeWarnings(s: Judge, profile: LintProfile, p: Project, i: number, stats = trackStats(p, i - 1)): LintWarning[] {
   const move = p.moves[i - 1], tempo = moveTempo(p, i - 1), pulse = tempo.pulse, n = i + 1, out: LintWarning[] = [];
   const over: Record<string, { who: string[]; worst: number; limit: number; direction: string; at?: number }> = {}, inferred = new Set<string>();
+  // Legal strides that cost the winds' sound: past the profile's sound stride above its tempo (an info note).
+  const sound = profile.soundStride, loud: Record<string, { who: string[]; worst: number; tempo: number }> = {};
+  const heard = (person: { label: string; sectionId: string }, kind: string, stepsPer5: number, spm: number) => {
+    if (!sound || (kind !== 'brass' && kind !== 'woodwind') || spm <= sound.aboveTempo || stepsPer5 + 1e-6 >= sound.stepsPer5) return;
+    const e = loud[person.sectionId] ??= { who: [], worst: Infinity, tempo: spm };
+    if (!e.who.includes(person.label)) e.who.push(person.label);
+    if (stepsPer5 < e.worst) { e.worst = stepsPer5; e.tempo = spm; }
+  };
   // A move that changes pulse or tempo is judged count by count, each count against its own limit.
   const tempos = moveTempos(p, i - 1), frames = tempos ? moveFrames(p, i - 1, 2) : undefined;
   for (const t of stats) {
@@ -135,6 +143,7 @@ export function stepSizeWarnings(s: Judge, profile: LintProfile, p: Project, i: 
         const speed = dist(frames.frames[k0][t.id], frames.frames[Math.min(k0 + 1, k1)][t.id]) + dist(frames.frames[Math.min(k0 + 1, k1)][t.id], frames.frames[k1][t.id]);
         if (speed < 1e-6) return;
         const stepsPer5 = 5 / (speed * tc.group), ratio = lim / stepsPer5;
+        if (stepsPer5 + 1e-6 >= lim) heard(person, kind, stepsPer5, tc.stepsPerMinute);
         if (!worst || ratio > worst.ratio) worst = { ratio, stepsPer5, limit: lim, at: c };
       });
       if (worst && worst.stepsPer5 + 1e-6 < worst.limit) {
@@ -145,10 +154,15 @@ export function stepSizeWarnings(s: Judge, profile: LintProfile, p: Project, i: 
     }
     const limit = limitFor(profile, kind, j.direction, tempo.stepsPerMinute); if (!limit) continue;
     const stepsPer5 = 5 / (t.peakStride * tempo.group);
+    if (stepsPer5 + 1e-6 >= limit) heard(person, kind, stepsPer5, tempo.stepsPerMinute);
     if (stepsPer5 + 1e-6 < limit) {
       const key = `${person.sectionId}:${j.direction}`, e = over[key] ??= { who: [], worst: Infinity, limit, direction: j.direction };
       e.who.push(person.label); e.worst = Math.min(e.worst, stepsPer5);
     }
+  }
+  for (const [id, e] of Object.entries(loud)) {
+    const section = p.sections.find(x => x.id === id)!.name, r1 = (v: number) => Math.round(v * 10) / 10;
+    out.push({ rule: 'stride-sound', severity: 'info', set: n, performers: e.who, rationale: `${section} take up to ${r1(e.worst)} to 5 at ${Math.round(e.tempo)} steps/min: within this profile's limits, but past ${sound!.stepsPer5} to 5 above ${sound!.aboveTempo} the sound suffers. Give the move counts where the music is exposed.`, data: { tempo: Math.round(e.tempo), worstStepsPer5: r1(e.worst), soundStepsPer5: sound!.stepsPer5 } });
   }
   for (const [key, e] of Object.entries(over)) {
     const section = p.sections.find(x => x.id === key.split(':')[0])!.name;

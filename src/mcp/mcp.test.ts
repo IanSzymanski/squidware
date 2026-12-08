@@ -1302,3 +1302,34 @@ describe('round 8: builds that land', () => {
     expect(await hemmed(0, .85)).toMatch(/CL1\/CL2 widens to 0\.1 yd at best, short of 0\.75 \(CL1's dot comes 0\.3 yd back along the travel\)/);
   }, 30000);
 });
+
+describe('round 9: builds that read, hits on landings, repairs for every lint rule', () => {
+  it('caps backward strides above 150, lets a high school guard run to 3 to 5, and notes big strides at fast tempos', async () => {
+    const lintAt = async (tempo: number, yards: number, direction: 'forward' | 'backward') => {
+      const session = (await call('project_create', { title: 'Strides', sections: [{ name: 'Trumpets', count: 1, label: 'T', kind: 'brass' }, { name: 'Flags', count: 1, label: 'G', kind: 'guard' }] })).session as string;
+      await call('timing_import', { session, source: { kind: 'sections', sections: [{ measures: 4, tempo, meter: '4/4' }] } });
+      await call('rules_set', { session, profile: 'high-school' });
+      await call('dots_set', { session, set: 1, dots: { T1: { x: 40, y: 30 }, G1: { x: 60, y: 30 } } });
+      await call('set_add', { session, counts: 8 });
+      // Eight counts: the trumpet covers yards and the flag twice as far.
+      await call('dots_set', { session, set: 2, dots: { T1: { x: 40 + yards, y: 30 }, G1: { x: 60, y: 30 - 2 * yards } } });
+      await call('directions_set', { session, set: 2, members: 'T1', direction });
+      return (await call('drill_lint', { session, sets: [2] })).warnings as Out[];
+    };
+    const steps = (ws: Out[], who: string) => ws.filter(w => w.rule === 'step-size' && w.performers.includes(who));
+    // 7.3 yd in 8 counts is a 5.5 to 5 step: legal backward at 150, over the 6 to 5 allowed above it.
+    expect(steps(await lintAt(150, 7.3, 'backward'), 'T1')).toEqual([]);
+    const fast = steps(await lintAt(152, 7.3, 'backward'), 'T1');
+    expect(fast[0].rationale).toMatch(/Trumpets marching backward take up to 5\.5 to 5 .*allows steps up to 6 to 5/);
+    // Forward, 8.9 yd (a 4.5 to 5 step) is legal at any tempo; past 5 to 5 above 160 it is noted, not warned.
+    const forward = await lintAt(176, 8.9, 'forward');
+    expect(steps(forward, 'T1')).toEqual([]);
+    const sound = forward.find(w => w.rule === 'stride-sound');
+    expect(sound).toMatchObject({ severity: 'info', performers: ['T1'] });
+    expect(sound.rationale).toMatch(/Trumpets take up to 4\.5 to 5 at 176 steps\/min: within this profile's limits, but past 5 to 5 above 160 the sound suffers/);
+    expect((await lintAt(160, 8.9, 'forward')).find(w => w.rule === 'stride-sound')).toBeUndefined();
+    // The flag's 17.8 yd in 8 counts (a 2.2 to 5 step) is over; 12 yd (3.3 to 5) is a run a high school guard can take.
+    expect(steps(await lintAt(120, 8.9, 'forward'), 'G1')[0].rationale).toMatch(/allows steps up to 3 to 5/);
+    expect(steps(await lintAt(120, 6, 'forward'), 'G1')).toEqual([]);
+  }, 30000);
+});

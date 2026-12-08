@@ -16,6 +16,8 @@ export interface LintProfile {
   passes?: { winds: number; battery: number; guard: number };
   /** Staging checks: what counts as the same place and shape, how much framing the guard may do, how centred the battery may stay, how far apart basses may stand. */
   staging?: { regionYards?: number; shapeYards?: number; guardFrameShare?: number; batteryCentreYards?: number; batteryCentreShare?: number; bassGapYards?: number };
+  /** Strides past stepsPer5 above aboveTempo are legal but cost the winds' sound: an info note. */
+  soundStride?: { aboveTempo: number; stepsPer5: number };
   downbeats: boolean; backfieldImpact: { keywords: string[]; brassBehindBackHash: number };
   exceptions: { rule: string; sets?: number[]; performers?: string[]; reason: string }[];
 }

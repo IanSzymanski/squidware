@@ -1,7 +1,7 @@
 {
   "name": "high-school",
   "title": "High school competitive band: achievable steps, clean intervals, readable pictures",
-  "notes": "Bands are [maximum tempo in counts per minute, smallest allowed steps per 5 yards]. Strides up to 4-to-5 are doable at fast tempos marching forward (slides 4.5-to-5, backward 5-to-5); drums keep a step smaller (5-to-5 forward, 6-to-5 backward).",
+  "notes": "Bands are [maximum tempo in counts per minute, smallest allowed steps per 5 yards]. Strides up to 4-to-5 are doable at fast tempos marching forward (slides 4.5-to-5); backward up to 5-to-5, 6-to-5 above 150; drums keep a step smaller; the guard runs up to 3-to-5. Past 5-to-5 above 160 the winds can march it but the sound suffers (an info note).",
   "stepSize": [
     {
       "kinds": ["brass", "woodwind"],
@@ -21,7 +21,8 @@
       "kinds": ["brass", "woodwind"],
       "direction": "backward",
       "bands": [
-        [400, 5]
+        [150, 5],
+        [400, 6]
       ]
     },
     {
@@ -42,15 +43,15 @@
       "kinds": ["battery"],
       "direction": "backward",
       "bands": [
-        [400, 6]
+        [150, 6],
+        [400, 7]
       ]
     },
     {
       "kinds": ["guard", "other"],
       "direction": "any",
       "bands": [
-        [100, 3],
-        [400, 4]
+        [400, 3]
       ]
     }
   ],
@@ -108,5 +109,9 @@
   "interleave": {
     "impactCohesion": 0.5,
     "noteCohesion": 0.35
+  },
+  "soundStride": {
+    "aboveTempo": 160,
+    "stepsPer5": 5
   }
 }

@@ -1,7 +1,7 @@
 {
   "name": "dci-world-class",
   "title": "DCI World Class: large, fast, demanding drill for elite marchers",
-  "notes": "Step-size bands are [maximum tempo in counts per minute, smallest allowed steps per 5 yards]. 6 means a 6-to-5 step (0.83 yd per count). Strides up to 4-to-5 are doable at fast tempos marching forward (slides 4.5-to-5, backward 5-to-5); drums keep a step smaller. Edit freely; every number here is a rule of thumb, not a law.",
+  "notes": "Step-size bands are [maximum tempo in counts per minute, smallest allowed steps per 5 yards]. 6 means a 6-to-5 step (0.83 yd per count). Strides up to 4-to-5 are doable at fast tempos marching forward (slides 4.5-to-5); backward up to 5-to-5, 6-to-5 above 150; drums keep a step smaller. Past 5-to-5 above 160 the winds can march it but the sound suffers (an info note). Edit freely; every number here is a rule of thumb, not a law.",
   "stepSize": [
     {
       "kinds": ["brass", "woodwind"],
@@ -24,7 +24,8 @@
       "direction": "backward",
       "bands": [
         [90, 4.5],
-        [400, 5]
+        [150, 5],
+        [400, 6]
       ]
     },
     {
@@ -48,7 +49,8 @@
       "direction": "backward",
       "bands": [
         [90, 5.5],
-        [400, 6]
+        [150, 6],
+        [400, 7]
       ]
     },
     {
@@ -115,5 +117,9 @@
   "interleave": {
     "impactCohesion": 0.5,
     "noteCohesion": 0.35
+  },
+  "soundStride": {
+    "aboveTempo": 160,
+    "stepsPer5": 5
   }
 }
