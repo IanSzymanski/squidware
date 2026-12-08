@@ -60,6 +60,32 @@ export function stillness(project: Project, index: number, ids: string[]): (id: 
   return (id, a, b) => { const row = moving.get(id); if (!row) return true; for (let k = Math.max(0, Math.floor(a + 1e-9)); k < Math.min(n, Math.ceil(b - 1e-9)); k++) if (row[k]) return false; return true; };
 }
 
+/** When each member lands on its dot in the move into a set, to a quarter count: the count after which it stays there (0: it never left). */
+export function landingsOf(project: Project, index: number, ids: string[]): Map<string, number> {
+  const move = effectiveMove(project, index - 1), C = move.counts, from = project.sets[index - 1].positions, to = project.sets[index].positions, out = new Map<string, number>();
+  for (const id of ids) {
+    if (!from[id] || !to[id]) continue;
+    let land = 0;
+    for (let t = Math.ceil(C * 4 - 1e-9) / 4 - .25; t > -1e-9; t -= .25) {
+      const p = sampleMovement(from[id], to[id], move.paths[id], Math.min(C, t), C, move.transition);
+      if (Math.hypot(p.x - to[id].x, p.y - to[id].y) > .001) { land = Math.min(C, t + .25); break; }
+    }
+    out.set(id, round(land, 100));
+  }
+  return out;
+}
+
+/**
+ * The landings of a move that lands in turn (a build), or undefined: at least two members (four, or a quarter of those
+ * travelling) land a count or more before the arrival, on three or more counts spread over two or more, or on two a bar apart.
+ */
+export function buildLandings(project: Project, index: number, ids: string[], bar: number): Map<string, number> | undefined {
+  const land = landingsOf(project, index, ids), C = project.moves[index - 1].counts, movers = [...land.values()].filter(t => t > 1e-9);
+  const early = movers.filter(t => t <= C - 1 + 1e-9), marks = [...new Set(movers)].sort((a, b) => a - b);
+  const spread = marks.length >= 3 ? marks[marks.length - 1] - marks[0] >= 2 - 1e-9 : marks.length === 2 && marks[1] - marks[0] >= bar - 1e-9;
+  return early.length >= 2 && (early.length >= 4 || early.length >= movers.length / 4) && spread ? land : undefined;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Staggered development
 
@@ -688,6 +714,8 @@ const WORK: Record<string, string[]> = {
 };
 interface PhraseInput {
   kind: 'flag' | 'rifle' | 'sabre' | 'other'; tempo: number; bar: number; beats: number[]; C: number; featured: boolean; voice: Voice; rank: number; climax: boolean; leadArrives: boolean; seed: number; style: string; size: number; hits: number[];
+  /** In a build, the count the unit lands on: its catch there when that falls in the second half of a phrase. */
+  land?: number;
   /** Whether the whole unit stands still over [a, b) (equipment on the floor needs it). */
   still?: (a: number, b: number) => boolean;
   /** At the climax, the biggest toss the others may throw: a size under the lead's arrival toss (below a single, none). */
@@ -749,7 +777,8 @@ function composePhrase(o: PhraseInput): Laid[] {
     }
     // The lead's catch: a wind hit in the second half of the phrase, else the downbeat of its last bar (the arrival when the
     // phrase lands the move on a feature or the climax). Everyone lands their accent on it.
-    const hit = hits.filter(h => h >= P + 2 * bar && h <= end - (last ? 0 : 1)).pop();
+    const own = o.land !== undefined && o.land >= P + 2 * bar - 1e-9 && o.land <= end - (last ? 0 : 1) + 1e-9 ? o.land : undefined;
+    const hit = own ?? hits.filter(h => h >= P + 2 * bar && h <= end - (last ? 0 : 1)).pop();
     const catchAt = hit ?? (last && (arrival || o.leadArrives) ? C : P + 3 * bar);
     if (slow) {
       // Ballads: sustained flags and long lines; only the lead throws, a single (larger at the climax).
@@ -846,6 +875,7 @@ function guardPhrase(args: Record<string, unknown>, ctx: Context) {
   const travelNotes: { set: number; unit: string; cue: string; instead: string; members: string; counts: string }[] = [];
   const soloNotes: { set: number; unit: string; soloists: string; counts: string; holds: 'soloist' | 'section' }[] = [];
   const layered: { set: number; lead: string; toss: string; others: string }[] = [];
+  const landingNotes: { set: number; unit: string; at: number; how: 'catch' | 'accent' }[] = [];
   const solo = (id: string) => /solo/i.test(s.roles[id] ?? '');
   const labelOf = (ids: readonly string[]) => labelRanges(project, [...ids]);
   const climaxAt = args.climax === undefined ? -1 : setIndex(project, args.climax, 'climax');
@@ -896,10 +926,18 @@ function guardPhrase(args: Record<string, unknown>, ctx: Context) {
       const coverage = (ids: string[]) => ids.reduce((acc, id) => { const iv = [...(busy.get(id) ?? [])].sort((x, y) => x[0] - y[0]); let t = 0, sum = 0; for (const [a0, b0] of iv) { const st = Math.max(a0, t); if (b0 > st) { sum += b0 - st; t = b0; } } return acc + Math.min(1, sum / C); }, 0) / Math.max(1, ids.length);
       // Equipment on the floor and moves that need the feet go only to members standing still over their counts.
       const still = stillness(draft, index, info.flatMap(u => u.ids));
+      // A guard build: a unit that lands together (three quarters of it on one count before the arrival) catches there.
+      const landed = buildLandings(draft, index, info.flatMap(u => u.ids), bar);
+      const landOf = (ids: string[]) => {
+        if (!landed) return undefined;
+        const n = new Map<number, number>(); for (const id of ids) { const t = landed.get(id) ?? 0; if (t > 1e-9) n.set(t, (n.get(t) ?? 0) + 1); }
+        const top = [...n].sort((x, y) => y[1] - x[1] || y[0] - x[0])[0];
+        return top && top[1] >= .75 * ids.length && top[0] <= C - 1 + 1e-9 ? top[0] : undefined;
+      };
       const compose = (u: typeof info[number], cap?: number) => composePhrase({ kind: u.kind, tempo, bar, beats, C, featured: u.featured, voice: voiceOf.get(u.n)!, rank: rankOf.get(u.n)!, climax, leadArrives: !!leader && (leader.featured || climax || style === 'feature' || style === 'impact'), seed: index + u.n, style, size: u.ids.length,
         // Wind hits in this move: where a horns-up lands (wind_phrase lifts the horns into each hit; swings and slides are not hits).
         hits: [...new Set(score.filter(c => c.kind === 'horns-up' && !c.performers.some(id => u.ids.includes(id))).map(c => round(c.end)))].sort((x, y) => x - y),
-        still: (x, y) => u.ids.every(id => still(id, x, y)), cap });
+        still: (x, y) => u.ids.every(id => still(id, x, y)), cap, land: landOf(u.ids) });
       // At the climax the others throw a size under the lead's arrival toss, as composed (or as written, when the lead's is kept).
       let cap: number | undefined;
       if ((climax || style === 'impact') && leader && !given) {
@@ -927,6 +965,8 @@ function guardPhrase(args: Record<string, unknown>, ctx: Context) {
         }
         if (has && !args.replace) around.push(`${setLabel(draft, index)} ${name}`);
         const laid = given ? layOut(given.map(x => ({ ...x })), C) : compose(u, voice === 'lead' ? undefined : cap), cues: string[] = [];
+        const at = given ? undefined : landOf(ids);
+        if (at !== undefined) { const caught = laid.some(l => l.step.cue === 'toss' && Math.abs(l.end - at) < 1e-6); if (caught || laid.some(l => Math.abs(l.start - at) < 1e-6)) landingNotes.push({ set: index + 1, unit: name, at, how: caught ? 'catch' : 'accent' }); }
         const soloAir = score.filter(c => c.kind === 'toss' && solo1(c.performers)).map(c => [c.start, c.end, c.performers] as const);
         // Members who already have work over a cue's counts sit that cue out; a cue most of the unit would sit out is dropped.
         const free = (a0: number, b0: number) => ids.filter(id => !(busy.get(id) ?? []).some(([x, y]) => x < b0 - 1e-6 && y > a0 + 1e-6));
@@ -990,9 +1030,10 @@ function guardPhrase(args: Record<string, unknown>, ctx: Context) {
   const more = (n: number) => n > 3 ? ` and ${n - 3} more` : '';
   const feet = travelNotes.length ? ` Moves that need the feet only where members stand still: ${travelNotes.slice(0, 3).map(t => `Set ${t.set} ${t.unit} ${t.counts}, ${t.members === 'most of them' ? 'the section travels' : `${t.members} travel${/[,-]/.test(t.members) ? '' : 's'}`}: ${t.instead} instead of ${t.cue}`).join('; ')}${more(travelNotes.length)}.` : '';
   const solos = soloNotes.length ? ` Soloists never toss with their section: ${soloNotes.slice(0, 3).map(n => n.holds === 'soloist' ? `${n.soloists} holds while the ${n.unit} toss (Set ${n.set}, ${n.counts})` : `the ${n.unit} hold while ${n.soloists} tosses (Set ${n.set}, ${n.counts})`).join('; ')}${more(soloNotes.length)}.` : '';
+  const lands = landingNotes.length ? ` In the build${new Set(landingNotes.map(l => l.set)).size > 1 ? 's' : ''} each section lands its phrase on its own landing: ${landingNotes.slice(0, 4).map(l => `the ${l.unit} ${l.how === 'catch' ? 'catch' : 'accent'} on ${l.at} (Set ${l.set})`).join(', ')}${landingNotes.length > 4 ? ` and ${landingNotes.length - 4} more` : ''}.` : '';
   const peak = layered.length ? ` At the climax ${layered.map(l => `(Set ${l.set}) the ${l.lead} throw a ${l.toss} and the others ${l.others === 'none' ? 'spin under it' : `a ${l.others}`}`).join('; ')}.` : '';
-  return { summary: `Wrote ${written.length} guard phrase(s) in ${setsDone.length === 1 ? `Set ${setsDone[0]}` : `Sets ${setsDone[0]}–${setsDone[setsDone.length - 1]}`}${roles ? ` (${roles})` : ''}, for example ${written.slice(0, 2).map(short).join('; ')} (every cue with its counts in written[] and visual_score).${peak}${feet}${solos}${around.length ? ` Phrased around work already written in ${around.length} section-set(s): those members sit out the cues it overlaps.` : ''}${skipped.length ? ` Left ${skipped.length} section-set(s) whose work was mostly written already (replace: true rewrites them).` : ''}`,
-    data: { written, skipped, ...(around.length ? { around } : {}), ...(layered.length ? { climax: layered } : {}), ...(travelNotes.length ? { travelling: travelNotes } : {}), ...(soloNotes.length ? { soloists: soloNotes } : {}) } };
+  return { summary: `Wrote ${written.length} guard phrase(s) in ${setsDone.length === 1 ? `Set ${setsDone[0]}` : `Sets ${setsDone[0]}–${setsDone[setsDone.length - 1]}`}${roles ? ` (${roles})` : ''}, for example ${written.slice(0, 2).map(short).join('; ')} (every cue with its counts in written[] and visual_score).${lands}${peak}${feet}${solos}${around.length ? ` Phrased around work already written in ${around.length} section-set(s): those members sit out the cues it overlaps.` : ''}${skipped.length ? ` Left ${skipped.length} section-set(s) whose work was mostly written already (replace: true rewrites them).` : ''}`,
+    data: { written, skipped, ...(around.length ? { around } : {}), ...(layered.length ? { climax: layered } : {}), ...(landingNotes.length ? { landings: landingNotes } : {}), ...(travelNotes.length ? { travelling: travelNotes } : {}), ...(soloNotes.length ? { soloists: soloNotes } : {}) } };
 }
 
 const placementsS = { type: 'array', items: { type: 'object' }, description: 'Optional: place the new picture first, exactly as form_place placements.' };
@@ -1005,7 +1046,7 @@ export const phraseTools: Tool<Context>[] = [
   },
   {
     name: 'guard_phrase', title: 'Guard phrases',
-    description: 'Writes the guard’s work as phrases over the counts of each move: equipment (spin, toss flat to quad, drop, flag-up, silk changes) and body work (lunge, lean, lean-back, contract, kneel, jump, turn), rippled where a ripple reads. For each guard section (or the members given) in a set or a range of sets (set to through). phrase gives the steps in order, [{cue: "spin", counts: 4}, {cue: "toss", toss: "double", counts: 4, ripple: "center-out"}, {cue: "silk", color: "gold"}], laid from count 0 and repeated to the end of the move. Without phrase it composes four-bar phrases to the music (a two-bar tag ends a six-bar move; cues start on the beats, the beat groups of 7/8 included): bar 1 states the equipment with a body gesture, bar 2 works it with a named move, bar 3 throws to catch on the downbeat of bar 4 or on a wind hit, bar 4 lands with an accent. Sections play parts: a featured section leads and the sections framing it support (equipment held and body work while it throws, the accent on its catch, no toss over it); with no feature the flags lead and the others answer, throwing a bar earlier so tosses never coincide. Every toss gets the air time it needs at the tempo (a double too short becomes a single), a feature may put its equipment down over two bars when the tempo allows, ballads throw only from the lead, and at the climax (climax, or the show’s last set) the arrival is layered: the lead’s biggest toss that fits, the others a size under the lead’s (a spin under a single), rippled (data.climax). Moves that need the feet (kneel, lunge, jump) and equipment on the floor go only to members standing still over their counts; a member who travels contracts, leans, turns or spins instead (data.travelling). A soloist (cast_roles) never tosses with its section: it holds through the section’s tosses, the section holds while the soloist’s own toss is up, and replace keeps the solo (data.soloists). style drive, ballad, impact or feature leans it. Work already written stays: the members it involves sit out the cues it overlaps, and a section-set is left alone only when most of it is written (replace: true rewrites).',
+    description: 'Writes the guard’s work as phrases over the counts of each move: equipment (spin, toss flat to quad, drop, flag-up, silk changes) and body work (lunge, lean, lean-back, contract, kneel, jump, turn), rippled where a ripple reads. For each guard section (or the members given) in a set or a range of sets (set to through). phrase gives the steps in order, [{cue: "spin", counts: 4}, {cue: "toss", toss: "double", counts: 4, ripple: "center-out"}, {cue: "silk", color: "gold"}], laid from count 0 and repeated to the end of the move. Without phrase it composes four-bar phrases to the music (a two-bar tag ends a six-bar move; cues start on the beats, the beat groups of 7/8 included): bar 1 states the equipment with a body gesture, bar 2 works it with a named move, bar 3 throws to catch on the downbeat of bar 4 or on a wind hit, bar 4 lands with an accent. Sections play parts: a featured section leads and the sections framing it support (equipment held and body work while it throws, the accent on its catch, no toss over it); with no feature the flags lead and the others answer, throwing a bar earlier so tosses never coincide. Every toss gets the air time it needs at the tempo (a double too short becomes a single), a feature may put its equipment down over two bars when the tempo allows, ballads throw only from the lead, and at the climax (climax, or the show’s last set) the arrival is layered: the lead’s biggest toss that fits, the others a size under the lead’s (a spin under a single), rippled (data.climax). Moves that need the feet (kneel, lunge, jump) and equipment on the floor go only to members standing still over their counts; a member who travels contracts, leans, turns or spins instead (data.travelling). A soloist (cast_roles) never tosses with its section: it holds through the section’s tosses, the section holds while the soloist’s own toss is up, and replace keeps the solo (data.soloists). In a guard build (sections landing in turn) a section that lands together catches, or lands its accent, on its own landing when that falls in the second half of a phrase (data.landings). style drive, ballad, impact or feature leans it. Work already written stays: the members it involves sit out the cues it overlaps, and a section-set is left alone only when most of it is written (replace: true rewrites).',
     inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'First destination set.' }, through: { type: ['integer', 'string'], description: 'Last destination set (default: set).' }, members: { description: 'Guard performers (default: every guard section, each phrased on its own).' }, phrase: { type: 'array', items: { type: 'object', properties: { cue: { type: 'string', enum: GUARD_CUES }, counts: { type: 'number' }, toss: { type: 'string', enum: ['flat', 'single', 'double', 'triple', 'quad'] }, ripple: { type: 'string', enum: [...RIPPLE_ORDERS] }, spread: { type: 'number' }, color: { type: 'string' }, text: { type: 'string' } }, required: ['cue'] }, description: 'Steps in order, repeated over the move.' }, style: S.enum(['auto', 'drive', 'ballad', 'impact', 'feature']), climax: { type: ['integer', 'string'], description: 'The set that carries the climax: its arrival gets layered tosses (the show’s last set always does).' }, replace: S.bool('Rewrite work already written for these sections in these sets.') }, ['session', 'set']),
     run: (args, ctx) => guardPhrase(args, ctx),
   },

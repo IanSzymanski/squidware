@@ -1,7 +1,7 @@
 // Cues that keep their place in the music when set boundaries move (a split move, counts borrowed from the move before).
 import { setStartCount } from '../domain';
 import { CHOREOGRAPHY_LIMITS } from '../choreography';
-import { labelRanges, notesWith, readScore, type ScoreCue } from './visualScore';
+import { cueLabels, labelRanges, notesWith, readScore, type ScoreCue } from './visualScore';
 import type { ChoreographyCue, Project } from '../types';
 
 type Timed<T> = T & { abs0: number; abs1: number };
@@ -50,7 +50,7 @@ export function putCues(project: Project, first: number, last: number, taken: Ta
   };
   const bySet = new Map<number, ScoreCue[]>();
   for (const { abs0, abs1, ...c } of taken.score) {
-    const at = place(abs0, abs1, () => `${c.kind} ${c.text ?? c.toss ?? ''} (${labelRanges(project, c.performers)})`.replace(/\s+\(/, ' ('));
+    const at = place(abs0, abs1, () => `${c.kind} ${c.text ?? c.toss ?? ''} (${cueLabels(project, c)})`.replace(/\s+\(/, ' ('));
     bySet.set(at.set, [...(bySet.get(at.set) ?? []), { ...c, set: at.set, start: at.start, end: at.end }]);
   }
   for (const [i, cues] of bySet) project.sets[i] = { ...project.sets[i], notes: notesWith(project, i, [...readScore(project).filter(c => c.set === i), ...cues]) };

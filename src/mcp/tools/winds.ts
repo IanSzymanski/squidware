@@ -12,7 +12,7 @@ import { edit, members, sessionOf, type Context } from '../context';
 import { setIndex, setLabel } from '../resolve';
 import { sectionKind } from '../cast';
 import { BODY, HORN, cueText, labelRanges, notesWith, readScore, type ScoreCue, type ScoreKind } from '../visualScore';
-import { barAt, stillness } from './phrase';
+import { barAt, buildLandings, stillness } from './phrase';
 import type { Performer, Project, Section } from '../../types';
 
 const session = S.str('Session ID.');
@@ -25,11 +25,13 @@ const FAMILY_RANK: Record<Family, number> = { 'low brass': 0, woodwinds: 1, 'hig
 const HELD = new Set<string>(['lunge', 'kneel', 'jump']), BODY_SET = new Set<string>(BODY), HORN_SET = new Set<string>(HORN);
 const BIG_TOSS = new Set(['double', 'triple', 'quad']);
 
-interface WStep { cue: ScoreKind; angle?: number; toward?: string; order?: ScoreCue['order']; spread?: number; half?: 1 | 2; band?: boolean }
+interface WStep { cue: ScoreKind; angle?: number; toward?: string; order?: ScoreCue['order']; spread?: number; half?: 1 | 2; band?: boolean; who?: string[] }
 interface WLaid { step: WStep; start: number; end: number; prio: number }
 interface WindInput {
   part: Part; tempo: number; bar: number; beats: number[]; C: number; hits: number[]; climax: boolean; style: string;
   seed: number; rank: number; size: number; toward?: 'side 1' | 'side 2'; slides: [number, number][];
+  /** In a build: the unit's members landing a count or more before the arrival, by landing; the arrival's hit is for the rest. */
+  landings: { at: number; ids: string[] }[]; arrivers: string[];
   still: (a: number, b: number) => boolean; lateral: (a: number, b: number) => boolean; clear: (a: number, b: number) => boolean;
   blocked: { n: number };
 }
@@ -37,7 +39,8 @@ interface WindInput {
 /**
  * One unit's horn and body work over a move, in four-bar phrases (a two-bar tag ends a six-bar move). Every playing unit lifts
  * its horns into each hit, rippled (the arrival's lift takes a bar, two at the climax or in a ballad; a hit inside the move
- * pops on a beat), and plays to the box: a slide (a horn swing to the box) wherever it travels across the field. The melody
+ * pops on a beat; in a build each group lifts on its own landing and holds to the arrival, or pops there when it lands
+ * long before), and plays to the box: a slide (a horn swing to the box) wherever it travels across the field. The melody
  * keeps its body quiet: a lunge on the sustain where it holds, a lean back into the climax, a kneel at a ballad's held
  * ending. The accompaniment sweeps its horns for a bar (out from the centre, or toward the middle of the field; the units a
  * bar apart) and sways or lunges on the sustain. A resting unit has its horns down and the body carries the phrase: a
@@ -69,11 +72,21 @@ function composeWinds(o: WindInput): WLaid[] {
     if (!c || (HELD.has(c) && !o.still(x, y))) return false;
     out.push({ step: { cue: c }, start: x, end: y, prio: 3 }); return true;
   };
-  const lifts: [number, number][] = [];
+  const lifts: [number, number][] = [], rejoin: string[] = [];
+  // A group landing within reach of the arrival lifts on its landing and holds there; one landing long before pops on its
+  // landing and lifts again with the arrival.
+  const arrivalLift = o.climax || slow ? 2 * bar : bar, holdMax = Math.max((o.climax ? 4 : 2) * bar, arrivalLift + bar), pop = Math.max(1, beat);
+  if (playing) for (const g of o.landings) {
+    const hold = C - g.at <= holdMax + 1e-9, end = hold ? C : g.at;
+    if (put({ cue: 'horns-up', angle: o.climax ? 45 : big ? 30 : slow ? 20 : 25, who: g.ids }, g.at - pop, end, 0)) lifts.push([g.at - pop, end]);
+    if (!hold) rejoin.push(...g.ids);
+  }
+  const arriving = o.landings.length ? [...o.arrivers, ...rejoin] : undefined;
   if (playing) for (const h of o.hits) {
-    const arrival = h >= C - 1e-9, lift = Math.min(h, arrival ? (o.climax || slow ? 2 * bar : bar) : Math.max(1, beat));
-    const spread = size >= 6 ? Math.min(lift - 1, o.climax && arrival ? 2 : Math.max(.5, bar / 4)) : 0;
-    const step: WStep = { cue: 'horns-up', angle: o.climax && arrival ? 45 : big ? 30 : slow ? 20 : 25, ...(spread >= .25 ? { order: part === 'melody' ? 'center-out' : 'ends-in', spread } : {}), ...(o.climax && arrival ? { band: true } : {}) };
+    const arrival = h >= C - 1e-9, lift = Math.min(h, arrival ? arrivalLift : Math.max(1, beat)), n = arrival && arriving ? arriving.length : size;
+    if (arrival && arriving && !arriving.length) continue;
+    const spread = n >= 6 ? Math.min(lift - 1, o.climax && arrival ? 2 : Math.max(.5, bar / 4)) : 0;
+    const step: WStep = { cue: 'horns-up', angle: o.climax && arrival ? 45 : big ? 30 : slow ? 20 : 25, ...(spread >= .25 ? { order: part === 'melody' ? 'center-out' : 'ends-in', spread } : {}), ...(o.climax && arrival ? { band: true } : {}), ...(arrival && arriving ? { who: arriving } : {}) };
     if (put(step, h - lift, h, 0)) lifts.push([h - lift, h]);
   } else put({ cue: 'horns-down' }, 0, C, 1);
   const inLift = (a: number, b: number) => lifts.some(([x, y]) => a < y - 1e-9 && b > x + 1e-9);
@@ -229,7 +242,7 @@ function windPhrase(args: Record<string, unknown>, ctx: Context) {
   const written: { set: number; unit: string; part: Part; cues: string[] }[] = [], skipped: string[] = [], around: string[] = [], notes: string[] = [];
   const tally = { melody: new Map<string, number>(), accompaniment: new Map<string, number>(), tacet: new Map<string, number>() };
   const names = { melody: new Set<string>(), accompaniment: new Set<string>(), tacet: new Set<string>() };
-  const blocked = { n: 0 }, blockedSets = new Set<number>(), climaxSets: number[] = [], slideSets = new Set<number>();
+  const blocked = { n: 0 }, blockedSets = new Set<number>(), climaxSets: number[] = [], slideSets = new Set<number>(), builds = new Map<number, Map<string, number>>(), bandSets = new Set<number>();
   let trimmed = 0, melodyWhy = melodyGiven ? 'as given' : '';
   edit(s, `Wind phrases in ${sets.length === 1 ? setLabel(project, sets[0]) : `Sets ${sets[0] + 1}–${sets[sets.length - 1] + 1}`}`, draft => {
     for (const index of sets) {
@@ -249,6 +262,9 @@ function windPhrase(args: Record<string, unknown>, ctx: Context) {
         melodyWhy = !melodyWhy || melodyWhy === why ? why : 'by name, or staged in front where a section is';
       }
       const partOf = (id: string): Part => tacet.has(id) ? 'tacet' : melody!.has(id) ? 'melody' : 'accompaniment';
+      // A build (the winds landing in turn): each group's hit is on its own landing rather than on the set's arrival.
+      const landed = args.hits === undefined ? buildLandings(draft, index, chosen.filter(p => !tacet.has(p.id)).map(p => p.id), bar) : undefined;
+      if (landed) builds.set(index, landed);
       // Units: the melody as one; the others by family (low brass, woodwinds, high brass), answering in that order.
       const units = new Map<string, { part: Part; family: Family; people: Performer[] }>();
       for (const p of chosen) {
@@ -291,7 +307,11 @@ function windPhrase(args: Record<string, unknown>, ctx: Context) {
         const cx = centroid(ids.map(id => pos[id])).x, toward: 'side 1' | 'side 2' | undefined = Math.abs(cx - axis) > 4 ? (cx < axis ? 'side 2' : 'side 1') : undefined;
         const climax = index === draft.sets.length - 1 || index === climaxAt;
         const before = blocked.n;
+        const early = new Map<number, string[]>();
+        if (landed && u.part !== 'tacet') for (const id of ids) { const t = landed.get(id) ?? 0; if (t > 1e-9 && t <= C - 1 + 1e-9) early.set(t, [...(early.get(t) ?? []), id]); }
+        const landings = [...early].sort((x, y) => x[0] - y[0]).map(([at, who]) => ({ at, ids: who })), landers = new Set(landings.flatMap(g => g.ids));
         const laid = composeWinds({ part: u.part, tempo, bar, beats, C, hits, climax, style, seed: index + FAMILY_RANK[u.family], rank: u.part === 'accompaniment' ? answer++ : 0, size: ids.length, toward, slides,
+          landings, arrivers: ids.filter(id => !landers.has(id)),
           still: (x, y) => ks(x, y).every(k => m.moving[k] <= .25), lateral: (x, y) => { const v = ks(x, y); return v.length > 0 && v.reduce((acc, k) => acc + m.lateral[k], 0) / v.length >= .5; }, clear, blocked });
         if (blocked.n > before) blockedSets.add(index + 1);
         if (climax && u.part !== 'tacet' && !climaxSets.includes(index + 1)) climaxSets.push(index + 1);
@@ -299,7 +319,9 @@ function windPhrase(args: Record<string, unknown>, ctx: Context) {
         for (const l of laid) {
           // A sweep out from the centre: the half on the Side 1 side swings to Side 1, the other half to Side 2.
           // A lunge, kneel or jump is the section's only where it holds; a member still travelling there sits it out.
-          const pool = l.step.half ? ids.filter(id => (pos[id].x < cx) === (l.step.half === 1)) : ids, who = free(pool, l.start, l.end, HORN_SET.has(l.step.cue)).filter(id => !HELD.has(l.step.cue) || stands(id, l.start, l.end));
+          // A member whose horns came up within the bar before (a pop already written) does not lift again.
+          const pool = l.step.who ?? (l.step.half ? ids.filter(id => (pos[id].x < cx) === (l.step.half === 1)) : ids), who = free(pool, l.start, l.end, HORN_SET.has(l.step.cue)).filter(id => !HELD.has(l.step.cue) || stands(id, l.start, l.end))
+            .filter(id => l.step.cue !== 'horns-up' || !score.some(c => c.kind === 'horns-up' && c.performers.includes(id) && c.end >= l.start - bar - 1e-9 && c.end <= l.end + 1e-9));
           if (!who.length || who.length < Math.ceil(pool.length / 2)) continue;
           const entry: ScoreCue = { set: index, start: l.start, end: l.end, kind: l.step.cue, performers: who };
           if (l.step.angle !== undefined) entry.angle = l.step.angle;
@@ -312,6 +334,7 @@ function windPhrase(args: Record<string, unknown>, ctx: Context) {
       if (awayHere.length) notes.push(`${list(awayHere.flatMap(x => x.names))} travel toward the back sideline in Set ${index + 1} (counts ${Math.min(...awayHere.map(x => x.from))}–${Math.max(...awayHere.map(x => x.to))}) facing their travel, so they play away from the box; facings_set {face: "box"} marches them backward.`);
       // At the climax every playing wind lifts into the arrival in one ripple from the centre of the band.
       const band = fresh.filter(f => f.band);
+      if (band.length) bandSets.add(index + 1);
       if (band.length > 1) {
         const who = [...new Set(band.flatMap(f => f.entry.performers))], start = Math.min(...band.map(f => f.entry.start)), end = Math.max(...band.map(f => f.entry.end));
         const sp = Math.min(2, end - start - 1);
@@ -337,6 +360,16 @@ function windPhrase(args: Record<string, unknown>, ctx: Context) {
   });
   if (!written.length) return { summary: `No wind phrase written: ${skipped.length ? `every unit already has most of its work in ${skipped.length === 1 ? 'that set' : 'those sets'} (replace: true rewrites it)` : 'nothing to write'}.`, data: { written, skipped } };
   const setsDone = [...new Set(written.map(w => w.set))], range = setsDone.length === 1 ? `Set ${setsDone[0]}` : `Sets ${setsDone[0]}–${setsDone[setsDone.length - 1]}`;
+  // Each build's landings before the arrival.
+  const landingRows = [...builds].sort((x, y) => x[0] - y[0]).map(([i, m]) => {
+    const C = project.moves[i - 1].counts, by = new Map<number, string[]>();
+    for (const [id, t] of m) if (t > 1e-9 && t <= C - 1 + 1e-9) by.set(t, [...(by.get(t) ?? []), id]);
+    const rows = [...by].sort((x, y) => x[0] - y[0]);
+    return { set: i + 1, counts: rows.map(r => r[0]), groups: rows.map(([count, ids]) => ({ count, members: labelRanges(project, ids) })) };
+  }).filter(r => r.counts.length);
+  // At the climax: the arrival's lift in one ripple from the centre, and in a build each group's 45° lift on its landing.
+  const rippled = climaxSets.filter(n => bandSets.has(n)), stacked = climaxSets.filter(n => landingRows.some(r => r.set === n));
+  const climaxText = !rippled.length && !stacked.length ? '' : `; at the climax (Set ${climaxSets.join(', ')}) ${[stacked.length ? `each group lifts 45° on its landing and holds to the arrival${climaxSets.length > 1 ? ` (Set ${stacked.join(', ')})` : ''}` : '', rippled.length ? `every playing wind ${stacked.length ? 'still travelling ' : ''}lifts 45° into the arrival in one ripple from the centre${climaxSets.length > 1 && stacked.length ? ` (Set ${rippled.join(', ')})` : ''}` : ''].filter(Boolean).join(', and ')}`;
   const WORDS: Record<string, [string, string]> = { hit: ['horn lift into a hit', 'horn lifts into hits'], slide: ['slide to the box', 'slides to the box'], sweep: ['horn sweep', 'horn sweeps'] };
   const counted = (part: Part) => [...tally[part]].sort((x, y) => y[1] - x[1]).map(([k, n]) => k === 'horns-down' ? 'horns down' : `${n} ${(WORDS[k] ?? [k, `${k}s`])[n === 1 ? 0 : 1]}`).join(', ');
   const partText = (part: Part, label: string, why = '') => names[part].size ? `${label} ${list([...names[part]])}${why}: ${counted(part)}` : '';
@@ -344,7 +377,7 @@ function windPhrase(args: Record<string, unknown>, ctx: Context) {
   const lines = [
     `Wrote wind phrases in ${range} (${total} cues).`,
     `${[partText('melody', 'Melody', ` (${melodyWhy}; melody changes it)`), partText('accompaniment', 'Accompaniment'), partText('tacet', 'Resting (tacet)')].filter(Boolean).join('. ')}.`,
-    `Hits: ${args.hits === undefined ? 'each set’s arrival (hits puts them on the music)' : `${[...hitsFor].sort((x, y) => x[0] - y[0]).map(([i, h]) => `Set ${i + 1} at ${h.join(', ')}`).join('; ')}`}${climaxSets.length ? `; at the climax (Set ${climaxSets.join(', ')}) every playing wind lifts 45° into the arrival in one ripple from the centre` : ''}.`,
+    `Hits: ${args.hits === undefined ? 'each set’s arrival (hits puts them on the music)' : `${[...hitsFor].sort((x, y) => x[0] - y[0]).map(([i, h]) => `Set ${i + 1} at ${h.join(', ')}`).join('; ')}`}${landingRows.length ? `; in the build${landingRows.length > 1 ? 's' : ''} each group lifts on its own landing (${landingRows.map(r => `Set ${r.set}: ${r.counts.length > 6 ? `${r.counts.length} landings from ${r.counts[0]} to ${r.counts[r.counts.length - 1]}` : `at ${r.counts.join(', ')}`}`).join('; ')}) and holds its horns up to the arrival when it lands within two bars of it (four at the climax)` : ''}${climaxText}.`,
     slideSets.size ? `Slides (horns to the box while travelling across the field) in ${list([...slideSets].map(n => `Set ${n}`))}.` : '',
     blocked.n ? `Kept ${blocked.n} body move(s) or sweep(s) off the counts the guard’s doubles and bigger are in the air (${list([...blockedSets].map(n => `Set ${n}`))}), so the eye goes to the toss.` : '',
     `For example ${written.slice(0, 2).map(w => `${w.unit} in Set ${w.set}: ${w.cues.slice(0, 4).join(', ')}`).join('; ')} (every cue in written[] and visual_score).`,
@@ -353,14 +386,14 @@ function windPhrase(args: Record<string, unknown>, ctx: Context) {
     trimmed ? `Left out ${trimmed} body cue(s) where a set's notes would pass ${PROJECT_LIMITS.text.notes} characters.` : '',
     notes.length ? `Note: ${notes.slice(0, 3).join(' ')}${notes.length > 3 ? ` (${notes.length - 3} more in notes[])` : ''}` : '',
   ];
-  return { summary: lines.filter(Boolean).join(' '), data: { written, parts: { melody: [...names.melody], accompaniment: [...names.accompaniment], tacet: [...names.tacet] }, hits: Object.fromEntries([...sets].map(i => [i + 1, hitsFor.get(i) ?? (args.hits === undefined ? [project.moves[i - 1].counts] : [])])), blocked: blocked.n, ...(notes.length ? { notes } : {}), ...(skipped.length ? { skipped } : {}), ...(around.length ? { around } : {}), ...(trimmed ? { trimmed } : {}) } };
+  return { summary: lines.filter(Boolean).join(' '), data: { written, parts: { melody: [...names.melody], accompaniment: [...names.accompaniment], tacet: [...names.tacet] }, hits: Object.fromEntries([...sets].map(i => [i + 1, hitsFor.get(i) ?? (args.hits === undefined ? [project.moves[i - 1].counts] : [])])), ...(landingRows.length ? { landings: Object.fromEntries(landingRows.map(r => [r.set, r.groups])) } : {}), blocked: blocked.n, ...(notes.length ? { notes } : {}), ...(skipped.length ? { skipped } : {}), ...(around.length ? { around } : {}), ...(trimmed ? { trimmed } : {}) } };
 }
 
 export const windTools: Tool<Context>[] = [
   {
     name: 'wind_phrase', title: 'Wind phrases',
-    description: 'Writes the winds’ horn and body work as phrases over the counts of each move in a set or a range of sets (set to through), in parts, four-bar phrases with cues on the beats (the beat groups of 7/8 included). The melody (melody; default a wind section staged in front of the other winds, else the trumpets or sopranos and mellophones) plays to the box: a slide (horn swing to the box) wherever it travels across the field, horns up into every hit rippled from the centre, a lunge on the sustain only where it holds, a lean back into the climax, a kneel at a ballad’s held ending. The other playing winds accompany: a horn sweep for a bar each phrase (out from the centre, or toward the middle of the field; low brass, woodwinds and high brass a bar apart), a sway or a lunge on the sustain, the hits with the melody. Sections that rest (tacet) put their horns down and the body carries the phrase: a gesture, a turn, a lunge where they hold, an accent on the hit. hits: counts within each move ([12, 16]) or [{set, count}] where the band hits; default each set’s arrival. Body moves that need the feet (lunge, kneel, jump) are written only where the section holds, and never for a member still travelling there, and no body move or sweep starts while the guard’s doubles and bigger are in the air, so the eye goes to the toss. At the climax (climax, or the show’s last set) every playing wind lifts 45° into the arrival in one ripple. Work already written stays (its members sit out the cues it overlaps; replace: true rewrites). Run it before guard_phrase and the guard catches on the wind hits. Says where a section plays away from the box (travelling toward the back facing its travel).',
-    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'First destination set.' }, through: { type: ['integer', 'string'], description: 'Last destination set (default: set).' }, members: { description: 'Wind performers to phrase (default: every brass and woodwind section).' }, melody: { description: 'Who carries the melody in these sets (sections or members).' }, tacet: { description: 'Who rests in these sets (sections or members): horns down, body work.' }, hits: { type: 'array', items: { type: ['number', 'object'] }, description: 'Counts within each move where the band hits, or {set, count} for one set. Default: each set’s arrival.' }, style: S.enum(['auto', 'drive', 'ballad', 'impact', 'feature']), climax: { type: ['integer', 'string'], description: 'The set that carries the climax: its arrival gets the band’s 45° lift in one ripple (the show’s last set always does).' }, replace: S.bool('Rewrite wind work already written for these players in these sets.') }, ['session', 'set']),
+    description: 'Writes the winds’ horn and body work as phrases over the counts of each move in a set or a range of sets (set to through), in parts, four-bar phrases with cues on the beats (the beat groups of 7/8 included). The melody (melody; default a wind section staged in front of the other winds, else the trumpets or sopranos and mellophones) plays to the box: a slide (horn swing to the box) wherever it travels across the field, horns up into every hit rippled from the centre, a lunge on the sustain only where it holds, a lean back into the climax, a kneel at a ballad’s held ending. The other playing winds accompany: a horn sweep for a bar each phrase (out from the centre, or toward the middle of the field; low brass, woodwinds and high brass a bar apart), a sway or a lunge on the sustain, the hits with the melody. Sections that rest (tacet) put their horns down and the body carries the phrase: a gesture, a turn, a lunge where they hold, an accent on the hit. hits: counts within each move ([12, 16]) or [{set, count}] where the band hits; default each set’s arrival, and in a build (staggered_development, a cascade: the winds landing in turn) each group’s own landing: a group landing within two bars of the arrival (four at the climax) lifts there and holds its horns up to it, one landing earlier pops on its landing and lifts again with the arrival. Members whose horns came up in the bar before are not lifted again. Body moves that need the feet (lunge, kneel, jump) are written only where the section holds, and never for a member still travelling there, and no body move or sweep starts while the guard’s doubles and bigger are in the air, so the eye goes to the toss. At the climax (climax, or the show’s last set) every playing wind lifts 45° into the arrival in one ripple (in a build, on its landing). Work already written stays (its members sit out the cues it overlaps; replace: true rewrites). Run it before guard_phrase and the guard catches on the wind hits. Says where a section plays away from the box (travelling toward the back facing its travel).',
+    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'First destination set.' }, through: { type: ['integer', 'string'], description: 'Last destination set (default: set).' }, members: { description: 'Wind performers to phrase (default: every brass and woodwind section).' }, melody: { description: 'Who carries the melody in these sets (sections or members).' }, tacet: { description: 'Who rests in these sets (sections or members): horns down, body work.' }, hits: { type: 'array', items: { type: ['number', 'object'] }, description: 'Counts within each move where the band hits, or {set, count} for one set. Default: each set’s arrival, or in a build each group’s landing.' }, style: S.enum(['auto', 'drive', 'ballad', 'impact', 'feature']), climax: { type: ['integer', 'string'], description: 'The set that carries the climax: its arrival gets the band’s 45° lift in one ripple (the show’s last set always does).' }, replace: S.bool('Rewrite wind work already written for these players in these sets.') }, ['session', 'set']),
     run: (args, ctx) => windPhrase(args, ctx),
   },
 ];

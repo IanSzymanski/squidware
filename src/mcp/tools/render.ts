@@ -14,7 +14,7 @@ import { encodePng, type Canvas } from '../render/raster';
 import { encodeGif } from '../render/gif';
 import { measureOf, members, sessionOf, type Context } from '../context';
 import { point, setIndex } from '../resolve';
-import { posesAt, readScore, cueText, labelRanges, scoreTimeline } from '../visualScore';
+import { posesAt, readScore, cueText, cueLabels, labelRanges, scoreTimeline } from '../visualScore';
 import type { Point, Project } from '../../types';
 
 const session = S.str('Session ID.');
@@ -57,7 +57,7 @@ function focusPoint(s: ReturnType<typeof sessionOf>, positions: Record<string, P
 /** The move's visual cues in one line for chart captions. */
 export function cueCaption(project: Project, index: number, max = 3): string {
   if (index === 0) return '';
-  const list = readScore(project).filter(c => c.set === index).map(c => `${cueText(c)} (${labelRanges(project, c.performers)})`);
+  const list = readScore(project).filter(c => c.set === index).map(c => `${cueText(c)} (${cueLabels(project, c)})`);
   const core = (project.choreography ?? []).filter(c => c.toSetId === project.sets[index].id).map(c => `${c.start}–${c.end} ${c.preset} (${labelRanges(project, c.performerIds)})`);
   const all = [...list, ...core];
   return all.length ? `Visual: ${all.slice(0, max).join('; ')}${all.length > max ? ` +${all.length - max}` : ''}` : '';

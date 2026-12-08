@@ -17,7 +17,7 @@ import { ToolError, type Tool } from '../server';
 import type { Session } from '../session';
 import { edit, labels, measureOf, members, sessionOf, sortedLabels, type Context } from '../context';
 import { angle, length, point, setIndex, type PointInput } from '../resolve';
-import { HORN, RIPPLE_ORDERS, SCORE_KINDS, TOSS, cueText, cuesFor, labelRanges, notesWith, readScore, towardFacing, unsuited, type ScoreCue, type ScoreKind } from '../visualScore';
+import { HORN, RIPPLE_ORDERS, SCORE_KINDS, TOSS, cueLabels, cueText, cuesFor, labelRanges, notesWith, readScore, towardFacing, unsuited, type ScoreCue, type ScoreKind } from '../visualScore';
 import type { ChoreographyCue, MarchingDirection, Performer, Point, Project } from '../../types';
 
 const session = S.str('Session ID.');
@@ -246,7 +246,7 @@ ripple (counts) starts each performer that much after the previous, in order (or
       const each = (end - start) - (entry.ripple ?? 0) * (people.length - 1);
       if (entry.ripple && each < .5) throw new ToolError(`With ripple ${entry.ripple} over ${people.length} performers the last one starts at count ${round2(start + entry.ripple * (people.length - 1))}, leaving ${round2(Math.max(0, each))} count(s) for each; widen start–end or shorten the ripple.`);
       edit(s, `Cue ${kind} for ${people.length} in the move into Set ${index + 1}`, draft => { draft.sets[index].notes = notesWith(draft, index, [...readScore(draft).filter(c => c.set === index), entry]); });
-      return { summary: `${cueText(entry)} for ${people.length} performer(s) (${labelRanges(s.project, entry.performers)}), ${when}.`, data: { cue: { ...entry, set: index + 1, performers: labelRanges(s.project, entry.performers) } } };
+      return { summary: `${cueText(entry)} for ${people.length} performer(s) (${cueLabels(s.project, entry)}), ${when}.`, data: { cue: { ...entry, set: index + 1, performers: cueLabels(s.project, entry) } } };
     },
   },
   {
@@ -262,7 +262,7 @@ ripple (counts) starts each performer that much after the previous, in order (or
         if (range && !range.has(c.set)) continue;
         const ids = only ? c.performers.filter(id => only.has(id)) : c.performers; if (!ids.length) continue;
         const m = measureOf(p, setStartCount(p, c.set - 1) + c.start);
-        rows.push({ set: c.set + 1, start: c.start, end: c.end, ...(m ? { measure: `m${m.measure}.${m.beat}` } : {}), cue: cueText(c), performers: labelRanges(p, ids) });
+        rows.push({ set: c.set + 1, start: c.start, end: c.end, ...(m ? { measure: `m${m.measure}.${m.beat}` } : {}), cue: cueText(c), performers: cueLabels(p, { ...c, performers: ids }) });
       }
       for (const c of p.choreography ?? []) {
         const i = p.sets.findIndex(x => x.id === c.toSetId); if (range && !range.has(i)) continue;

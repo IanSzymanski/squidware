@@ -24,10 +24,10 @@ export interface ScoreCue {
 }
 
 const round = (n: number) => Math.round(n * 100) / 100;
-/** Labels compressed into ranges ("S1-S12, M3"). */
-export function labelRanges(project: Project, ids: string[]): string {
-  const set = new Set(ids), out: string[] = [];
-  const people = project.performers.filter(p => set.has(p.id));
+/** Labels compressed into ranges ("S1-S12, M3"); in the order given when `ordered` (a listed ripple), only rising runs compressed. */
+export function labelRanges(project: Project, ids: string[], ordered = false): string {
+  const set = new Set(ids), out: string[] = [], byId = new Map(project.performers.map(p => [p.id, p]));
+  const people = ordered ? [...set].flatMap(id => byId.get(id) ?? []) : project.performers.filter(p => set.has(p.id));
   let run: { prefix: string; from: number; to: number; first: string; last: string } | undefined;
   const flush = () => { if (run) out.push(run.from === run.to ? run.first : `${run.first}-${run.last}`); run = undefined; };
   for (const p of people) {
@@ -39,6 +39,8 @@ export function labelRanges(project: Project, ids: string[]): string {
   flush();
   return out.join(', ');
 }
+/** A cue's performers as labels: a listed ripple keeps its order. */
+export const cueLabels = (project: Project, c: Pick<ScoreCue, 'performers' | 'order' | 'ripple'>) => labelRanges(project, c.performers, !!c.ripple && c.order === 'listed');
 function parseLabels(project: Project, text: string): string[] {
   const byLabel = new Map(project.performers.map(p => [p.label.toLowerCase(), p.id])), ids: string[] = [];
   for (const token of text.split(/,\s*/).map(t => t.trim()).filter(Boolean)) {
@@ -97,7 +99,7 @@ export function withPlainNotes(current: string, text: string): { notes: string; 
 export function notesWith(project: Project, index: number, cues: ScoreCue[]): string {
   const notes = project.sets[index].notes, at = notes.indexOf(HEADER), plain = (at < 0 ? notes : notes.slice(0, at)).replace(/\s+$/, '');
   if (!cues.length) return plain;
-  const lines = [...cues].sort((a, b) => a.start - b.start).map(c => `• ${cueText(c)} | ${labelRanges(project, c.performers)}`);
+  const lines = [...cues].sort((a, b) => a.start - b.start).map(c => `• ${cueText(c)} | ${cueLabels(project, c)}`);
   return `${plain ? `${plain}\n\n` : ''}${HEADER}\n${lines.join('\n')}`;
 }
 

@@ -1330,10 +1330,71 @@ describe('round 9: builds that read, hits on landings, repairs for every lint ru
     expect(steps(forward, 'T1')).toEqual([]);
     const sound = forward.find(w => w.rule === 'stride-sound');
     expect(sound).toMatchObject({ severity: 'info', performers: ['T1'] });
-    expect(sound.rationale).toMatch(/Trumpets take up to 4\.5 to 5 at 176 steps\/min: within this profile's limits, but past 5 to 5 above 160 the sound suffers/);
+    expect(sound!.rationale).toMatch(/Trumpets take up to 4\.5 to 5 at 176 steps\/min: within this profile's limits, but past 5 to 5 above 160 the sound suffers/);
     expect((await lintAt(160, 8.9, 'forward')).find(w => w.rule === 'stride-sound')).toBeUndefined();
     // The flag's 17.8 yd in 8 counts (a 2.2 to 5 step) is over; 12 yd (3.3 to 5) is a run a high school guard can take.
     expect(steps(await lintAt(120, 8.9, 'forward'), 'G1')[0].rationale).toMatch(/allows steps up to 3 to 5/);
     expect(steps(await lintAt(120, 6, 'forward'), 'G1')).toEqual([]);
+  }, 30000);
+
+  // Three brass sections and two guard sections build into Set 2 a section at a time, four counts apart.
+  const building = async () => {
+    const session = (await call('project_create', { title: 'Build', sections: [
+      { name: 'Trumpets', count: 6, label: 'T', kind: 'brass' }, { name: 'Mellophones', count: 6, label: 'M', kind: 'brass' }, { name: 'Baritones', count: 6, label: 'B', kind: 'brass' },
+      { name: 'Flags', count: 6, label: 'F', kind: 'guard' }, { name: 'Rifles', count: 4, label: 'R', kind: 'guard' }] })).session as string;
+    await call('rules_set', { session, profile: 'high-school' });
+    const one: Record<string, { x: number; y: number }> = {}, two: Record<string, { x: number; y: number }> = {};
+    ['T', 'M', 'B'].forEach((l, k) => { for (let j = 0; j < 6; j++) { one[`${l}${j + 1}`] = { x: 35 + 2 * j + 12 * k, y: 12 }; two[`${l}${j + 1}`] = { x: 35 + 2 * j + 12 * k, y: 30 - 4 * k }; } });
+    for (let j = 0; j < 6; j++) { one[`F${j + 1}`] = { x: 30 + 3 * j, y: 40 }; two[`F${j + 1}`] = { x: 30 + 3 * j, y: 44 }; }
+    for (let j = 0; j < 4; j++) { one[`R${j + 1}`] = { x: 60 + 3 * j, y: 40 }; two[`R${j + 1}`] = { x: 60 + 3 * j, y: 36 }; }
+    await call('dots_set', { session, set: 1, dots: one });
+    await call('set_add', { session, counts: 32 });
+    await call('dots_set', { session, set: 2, dots: two });
+    await call('set_add', { session, counts: 16 });
+    await call('dots_set', { session, set: 3, dots: two });
+    await call('staggered_development', { session, set: 2, members: 'all', by: 'section', order: ['Baritones', 'Mellophones', 'Trumpets', 'Rifles', 'Flags'], gap: 4 });
+    return session;
+  };
+  const hornLines = async (session: string, set: number) => (await call('visual_score', { session, sets: set })).cues.filter((c: Out) => /horns-up/.test(c.cue)).map((c: Out) => `${c.cue} | ${c.performers}`);
+
+  it('puts each group’s horn lift on its own landing in a build, and the guard’s accent on its own', async () => {
+    const session = await building();
+    const w = await call('wind_phrase', { session, set: 2 });
+    // Baritones and mellophones land long before the arrival: they pop on the landing and lift again into it. The trumpets
+    // land within two bars of it and hold their horns up from the landing.
+    expect(await hornLines(session, 2)).toEqual([
+      '15–16 horns-up 25° | B1-B6', '19–20 horns-up 25° | M1-M6', '23–32 horns-up 25° | T1-T6',
+      '28–32 horns-up 25° ripple 0.2 ends-in | B1-B6', '28–32 horns-up 25° ripple 0.2 center-out | M1-M6']);
+    expect(w.landings).toEqual({ 2: [{ count: 16, members: 'B1-B6' }, { count: 20, members: 'M1-M6' }, { count: 24, members: 'T1-T6' }] });
+    const text = (await server.call('wind_phrase', { session, set: 3 }) as Out).content[0].text as string;
+    expect(text).not.toMatch(/landing/);
+    // Set 3 (the last, so the climax) has nobody travelling: the arrival's lift, as before.
+    expect(await hornLines(session, 3)).toEqual(['8–16 horns-up 45° ripple 0.12 center-out | T1-T6, M1-M6, B1-B6']);
+    // The rifles land at 28 and the flags at the arrival: the rifles' phrase lands its accent there, the flags catch on the arrival.
+    const g = await call('guard_phrase', { session, set: 2 });
+    expect(g.landings).toEqual([{ set: 2, unit: 'Rifles', at: 28, how: 'accent' }]);
+    expect(g.written.find((x: Out) => x.section === 'Rifles').cues).toContain('28–30 lunge');
+    expect(g.written.find((x: Out) => x.section === 'Flags').cues).toContain('27–32 toss quad');
+  }, 60000);
+
+  it('stacks the horns 45° on each landing at a climax build, and does not lift horns that just came up', async () => {
+    const session = await building();
+    const w = (await server.call('wind_phrase', { session, set: 2, climax: 2 }) as Out).content[0].text as string;
+    expect(await hornLines(session, 2)).toEqual(['15–32 horns-up 45° | B1-B6', '19–32 horns-up 45° | M1-M6', '23–32 horns-up 45° | T1-T6']);
+    expect(w).toMatch(/at the climax \(Set 2\) each group lifts 45° on its landing and holds to the arrival\./);
+    // A pop written by hand in the bar before the arrival's lift: those horns have just been up.
+    await call('visual_cue', { session, set: 3, members: 'Trumpets', cue: 'horns-up', start: 6, end: 7 });
+    await call('wind_phrase', { session, set: 3 });
+    expect(await hornLines(session, 3)).toEqual(['6–7 horns-up | T1-T6', '8–16 horns-up 45° ripple 0.18 center-out | M1-M6, B1-B6']);
+  }, 60000);
+
+  it('keeps a listed ripple in the order given', async () => {
+    const session = (await call('project_create', { title: 'Listed', sections: [{ name: 'Trumpets', count: 4, label: 'T', kind: 'brass' }] })).session as string;
+    await call('set_add', { session, counts: 16 });
+    const cue = await call('visual_cue', { session, set: 2, members: ['T3', 'T1', 'T4', 'T2'], cue: 'horns-up', start: 4, end: 8, ripple: 1, order: 'listed' });
+    expect(cue.cue.performers).toBe('T3, T1, T4, T2');
+    expect((await call('visual_score', { session, sets: 2 })).cues[0].performers).toBe('T3, T1, T4, T2');
+    const rows = (await call('dot_sheets', { session, members: ['T3', 'T2'] })).rows.filter((r: Out) => r.set === 2);
+    expect(rows.map((r: Out) => `${r.label} ${r.visual}`)).toEqual(['T2 7–8 horns-up', 'T3 4–5 horns-up']);
   }, 30000);
 });
