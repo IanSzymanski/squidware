@@ -1196,6 +1196,43 @@ describe('round 8: builds that land', () => {
     expect((await call('analysis_run', { session })).counts.stride).toBe(0);
     // A single section has nothing to stagger: the way through is checked before it is offered.
     const one = await fails('staggered_development', { session: await crossed(), set: 2, members: 'Trumpets' });
-    expect(one.message).toMatch(/^Only one section travels \(Trumpets\): nothing to land in turn\. Ways through \(each checked\): by: "member" \(6 arrivals 1 count\(s\) apart, lint close passes 12 → 0, 3 trade\(s\)\)\.$/);
+    expect(one.message).toMatch(/^Only one section travels \(Trumpets\): nothing to land in turn\. Ways through \(each checked\): by: "member" \(6 arrivals 1 count\(s\) apart, lint close passes 15 → 0, 3 trade\(s\)\)\.$/);
   }, 60000);
+  // A clarinet walks through two drum ranks that slide sideways (round 7's last close pass, made small). CL1 arrives two
+  // counts early, so it holds a timed path; the second rank stands `rank` yd behind the snares (negative: in front).
+  const drumline = async (rank: number) => {
+    const session = (await call('project_create', { title: 'Pass', sections: [{ name: 'Clarinets', count: 3, label: 'CL', kind: 'woodwind' }, { name: 'Snares', count: 4, label: 'SD', kind: 'battery' }, { name: 'Tenors', count: 4, label: 'TD', kind: 'battery' }] })).session as string;
+    await call('rules_set', { session, profile: 'high-school' });
+    const drums = (dx: number) => Object.fromEntries([0, 1, 2, 3].flatMap(k => [[`SD${k + 1}`, { x: 46.875 + 1.875 * k + dx, y: 25.875 }], [`TD${k + 1}`, { x: 46.875 + 1.875 * k + dx, y: 25.875 + rank }]]));
+    await call('dots_set', { session, set: 1, dots: { CL1: { x: 46.93, y: 17.88 }, CL2: { x: 43, y: 17.88 }, CL3: { x: 55, y: 17.88 }, ...drums(0) } });
+    await call('set_add', { session, counts: 27 });
+    await call('dots_set', { session, set: 2, dots: { CL1: { x: 49.29, y: 31.8 }, CL2: { x: 43, y: 31.8 }, CL3: { x: 55, y: 31.8 }, ...drums(-3.125) } });
+    await call('move_schedule', { session, set: 2, members: 'CL1', pattern: 'early', counts: 2 });
+    return session;
+  };
+  it('clears a named lint warning with timing, bows and dots together, and does not repeat advice already followed', async () => {
+    const session = await drumline(-1.5);
+    const lint = await call('drill_lint', { session, set: 2 });
+    expect(lint.warnings.find((w: Out) => w.rule === 'close-pass').data.count).toBe(2);
+    const r = await call('repair_suggest', { session, set: 2, lint: 'close-pass' });
+    expect(r.suggestions[0]).toMatchObject({ strategy: 'clear-pass', closePassesBefore: 2, closePassesAfter: 0, dangerAfter: 0, strideAfter: 0 });
+    expect(r.suggestions[0].description).toMatch(/bowing [\d.]+ yd .*; .*bow/);
+    await call('repair_apply', { session, suggestion: r.suggestions[0].id });
+    expect((await call('drill_lint', { session, set: 2 })).byRule['close-pass']).toBeUndefined();
+    // The default mode hands the last few passes to the same search when its own fixes leave them.
+    const d = await call('repair_suggest', { session: await drumline(-1.5), set: 2 });
+    expect(d.suggestions[0]).toMatchObject({ strategy: 'clear-pass', closePassesAfter: 0 });
+    // Re-voiced and sequenced as advised, the advice says so instead of sending the caller round again.
+    const again = await drumline(1.5);
+    const first = await call('repair_suggest', { session: again, set: 2, strategies: ['revoice', 'sequence'] });
+    expect(first.suggestions[0].strategy).toBe('sequence');
+    expect(first.structural.join(' ')).toMatch(/place both in one form_place call with assign: "voiced" and sequence: true/);
+    await call('repair_apply', { session: again, suggestion: first.suggestions[0].id });
+    const second = await call('repair_suggest', { session: again, set: 2, strategies: ['revoice', 'sequence'] });
+    expect(second.structural.join(' ')).toMatch(/already voiced against the other's paths and no stagger of their sections helps \(checked here\), so placing both again .* would not change this move: add a set halfway/);
+    expect(second.structural.join(' ')).not.toMatch(/: place both in one form_place call/);
+    const cleared = await call('repair_suggest', { session: again, set: 2, lint: 'close-pass' });
+    expect(cleared.suggestions[0].closePassesAfter).toBe(0);
+    await expect(call('repair_suggest', { session: again, set: 2, lint: 'close-pass', pairs: ['CL2/SD1'] })).rejects.toThrow(/None of CL2\/SD1 is in the close-pass warning of the move into Set 2 \(CL1\//);
+  }, 90000);
 });

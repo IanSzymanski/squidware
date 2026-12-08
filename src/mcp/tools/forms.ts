@@ -675,7 +675,7 @@ function report(project: Project, index: number, plans: Planned[]) {
  * step-size warnings. A tool that re-times a move keeps the result only if neither goes up. */
 export function moveLintCount(s: Session, project: Project, index: number): { passes: number; steps: number } {
   const w = moveLintWarnings(s, project, index);
-  return { passes: w.filter(x => x.rule === 'close-pass').reduce((a, x) => a + ((x.data?.pairs as unknown[] | undefined)?.length ?? 0), 0), steps: w.filter(x => x.rule === 'step-size').reduce((a, x) => a + x.performers.length, 0) };
+  return { passes: w.filter(x => x.rule === 'close-pass').reduce((a, x) => a + Number(x.data?.count ?? (x.data?.pairs as unknown[] | undefined)?.length ?? 0), 0), steps: w.filter(x => x.rule === 'step-size').reduce((a, x) => a + x.performers.length, 0) };
 }
 /** The project with one move's paths copied, so a re-timing can be tried on it. */
 export const withMoveCopy = (project: Project, mi: number): Project => ({ ...project, moves: project.moves.map((m, k) => k === mi ? { ...m, paths: { ...m.paths } } : m) });

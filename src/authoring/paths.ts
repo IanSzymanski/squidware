@@ -61,6 +61,16 @@ export function detourPath(from: Point, to: Point, offset: number, counts: numbe
   return { segments: [{ id: 'detour', kind: 'cubic', startCount: 0, endCount: counts, control1: c1, control2: c2 }] };
 }
 
+/** A bow (as detourPath) travelled only during [start, end), holding before and after. */
+export function bowWindowPath(from: Point, to: Point, offset: number, start: number, end: number, counts: number, field: FieldSize): PerformerPath | undefined {
+  const bow = detourPath(from, to, offset, counts, field); if (!bow) return undefined;
+  const segments: PathSegment[] = [];
+  if (start > 0) segments.push({ id: 'wait', kind: 'hold', startCount: 0, endCount: start });
+  segments.push({ ...bow.segments[0], startCount: start, endCount: end } as PathSegment);
+  if (end < counts) segments.push({ id: 'set', kind: 'hold', startCount: end, endCount: counts });
+  return { segments };
+}
+
 /** Hold for `wait` counts, then travel straight for the rest of the move. */
 export const latePath = (wait: number, counts: number): PerformerPath => ({ segments: [{ id: 'wait', kind: 'hold', startCount: 0, endCount: wait }, { id: 'go', kind: 'line', startCount: wait, endCount: counts }] });
 /** Travel straight and arrive `early` counts before the end, then hold. */

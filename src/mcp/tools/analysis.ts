@@ -15,8 +15,9 @@ import { setIndex, setLabel, steps } from '../resolve';
 import { sectionStrides, moveConflicts, stepText, pulseAt, longestGroupAt } from '../metrics';
 import { diffMarkdown, diffProjects } from '../patch';
 import { detachMoved, type FindingRecord, type Session } from '../session';
-import { judged, inferredIn } from '../strides';
-import { crampedPairs, moveLintWarnings } from './lint';
+import { judged, inferredIn, kindOf } from '../strides';
+import { crampedPairs, moveLintWarnings, profileFor } from './lint';
+import { searchPassFixes, type Change } from '../clearPass';
 import { remapLive, revoiceGroup } from './forms';
 import { applySequence, moversOf, planSequence, sequenceDelays, sequenceGroups, sequenceText, timingOnly, weight } from '../transit';
 import { stepLimitFor } from '../strides';
@@ -127,8 +128,21 @@ function pathNeighbourhood(project: Project, moveIndex: number, ids: string[], r
 }
 const score = (issues: TransitionIssue[]) => issues.reduce((n, i) => n + (i.severity === 'danger' ? 3 : 1), 0);
 
+/** A move's lint by rule: step-size warnings and the performers in them, close-pass pairs and the closest, every other rule. */
+function lintTally(s: Session, project: Project, k: number) {
+  const w = k < project.sets.length ? moveLintWarnings(s, project, k) : [], step = w.filter(x => x.rule === 'step-size'), pass = w.filter(x => x.rule === 'close-pass');
+  const pairs = pass.flatMap(x => (x.data?.pairs as { yards: number }[] | undefined) ?? []);
+  // Every other rule (cramped dots, guard spacing at the set and in the move, ...) counted too: a nudge may not add one.
+  const other: Record<string, number> = {}; for (const x of w) if (x.rule !== 'step-size' && x.rule !== 'close-pass' && x.severity === 'warning') other[x.rule] = (other[x.rule] ?? 0) + Math.max(1, x.performers.length);
+  // The warning lists the closest twelve pairs and counts them all.
+  return { step: step.length, stepPeople: step.reduce((a, x) => a + x.performers.length, 0), passes: pass.reduce((n, x) => n + Number(x.data?.count ?? (x.data?.pairs as unknown[] | undefined)?.length ?? 0), 0), closest: Math.min(1, ...pairs.map(x => x.yards)), other };
+}
+type LintTally = ReturnType<typeof lintTally>;
+/** Whether b is worse than a on any rule (a fixed close pass never pays for a new step-size warning). */
+const worseLint = (a: LintTally, b: LintTally) => b.step > a.step || b.stepPeople > a.stepPeople || b.passes > a.passes || (b.passes === a.passes && b.closest < a.closest - 1e-6) || Object.entries(b.other).some(([rule, n]) => n > (a.other[rule] ?? 0));
+
 /** Fixes beyond local tweaks: where the findings come from and what to restage. */
-function structuralHints(project: Project, mi: number, issues: TransitionIssue[], best?: { findingsAfter: number; dangerAfter: number }, offered: string[] = []): string[] {
+function structuralHints(project: Project, mi: number, issues: TransitionIssue[], best?: { findingsAfter: number; dangerAfter: number }, offered: string[] = [], checked?: { voiced: Map<string, 'same' | 'tried'>; sequenced: boolean }): string[] {
   const hints: string[] = [], dest = project.sets[mi + 1], label = new Map(project.performers.map(p => [p.id, p]));
   const formOf = (id: string) => dest.liveFormations?.find(f => f.members.some(m => m.performerId === id))?.name ?? project.sections.find(x => x.id === label.get(id)?.sectionId)?.name ?? 'dots';
   const pairs = issues.filter(i => i.performerIds.length === 2 && i.type === 'collision');
@@ -140,14 +154,139 @@ function structuralHints(project: Project, mi: number, issues: TransitionIssue[]
     if (a === b) within.set(a, (within.get(a) ?? 0) + 1); else { const key = [a, b].sort().join(' × '); across.set(key, (across.get(key) ?? 0) + 1); }
   }
   const inside = [...within].sort((x, y) => y[1] - x[1]).slice(0, 3);
+  // Advice already followed is not given again: a group re-voiced here without a better voicing on its dots, and sections
+  // that no stagger helps, are as a form_place call with assign "voiced" and sequence: true would leave them.
+  const settled = (name: string) => { const st = [...(checked?.voiced ?? [])].filter(([n]) => n === name || n.replace(/\s+\d+$/, '') === name).map(([, v]) => v); return !!checked?.sequenced && !offered.includes('sequence') && st.length > 0 && st.every(v => v === 'same' || !offered.includes('revoice')); };
+  const restage = 'add a set halfway (set_add after, arriveAt) so they pass at different times, or restage (another shape or assignment, or a destination that leaves a lane)';
   const tried = offered.some(x => x === 'revoice' || x === 'sequence') ? 'The suggestions above re-voice or sequence it; if none clears it' : 'Re-voicing it on its own dots and sequencing its sections did not clear it here';
-  if (inside.length) hints.push(`${inside.map(([k, n]) => `${k} (${n})`).join(', ')}: members of one placement cross each other on the way in. ${tried}: place it again with assign: "voiced" (sections together in the order and direction that pass fewest people) and sequence: true (sections leave in turn), or add a set halfway (set_add after, arriveAt).`);
+  const same = (name: string) => [...(checked?.voiced ?? [])].filter(([n]) => n === name || n.replace(/\s+\d+$/, '') === name).every(([, v]) => v === 'same');
+  const done = inside.filter(([k]) => settled(k)), open = inside.filter(([k]) => !settled(k));
+  if (done.length) hints.push(`${done.map(([k, n]) => `${k} (${n})`).join(', ')}: members of one placement cross each other on the way in. ${done.every(([k]) => same(k)) ? 'Each is already voiced on its dots' : 'Re-voicing on these dots does not clear it'} and no stagger of the sections helps (both checked here), so placing it again with assign: "voiced" and sequence: true would not change this move: ${restage}.`);
+  if (open.length) hints.push(`${open.map(([k, n]) => `${k} (${n})`).join(', ')}: members of one placement cross each other on the way in. ${tried}: place it again with assign: "voiced" (sections together in the order and direction that pass fewest people) and sequence: true (sections leave in turn), or add a set halfway (set_add after, arriveAt).`);
   const top = [...across].sort((x, y) => y[1] - x[1]).slice(0, 3);
-  if (top.length && top.reduce((n, [, k]) => n + k, 0) * 2 >= pairs.length) hints.push(`${top.map(([k, n]) => `${k} (${n})`).join(', ')}: these groups' paths cross. ${offered.some(x => x === 'revoice' || x === 'sequence' || x === 'regroup') ? 'The suggestions above re-voice one group on its own dots or start a group late or early; if none clears them' : 'Re-voicing each group on its own dots and starting either late or early did not clear them here'}: place both in one form_place call with assign: "voiced" and sequence: true, bring one group in from the other side of its form, or add a set halfway (set_add after, arriveAt).`);
+  if (top.length && top.reduce((n, [, k]) => n + k, 0) * 2 >= pairs.length) {
+    const both = top.filter(([k]) => k.split(' × ').every(settled)), rest = top.filter(([k]) => !k.split(' × ').every(settled));
+    if (both.length) hints.push(`${both.map(([k, n]) => `${k} (${n})`).join(', ')}: these groups' paths cross. ${both.every(([k]) => k.split(' × ').every(same)) ? "Each is already voiced against the other's paths" : "Re-voicing either on its dots does not clear them"} and no stagger of their sections helps (checked here), so placing both again in one form_place call with assign: "voiced" and sequence: true would not change this move: ${restage}.`);
+    if (rest.length) hints.push(`${rest.map(([k, n]) => `${k} (${n})`).join(', ')}: these groups' paths cross. ${offered.some(x => x === 'revoice' || x === 'sequence' || x === 'regroup') ? 'The suggestions above re-voice one group on its own dots or start a group late or early; if none clears them' : 'Re-voicing each group on its own dots and starting either late or early did not clear them here'}: place both in one form_place call with assign: "voiced" and sequence: true, bring one group in from the other side of its form, or add a set halfway (set_add after, arriveAt).`);
+  }
   const strides = issues.filter(i => i.type === 'stride').length;
   if (strides >= 3) hints.push(`${strides} step-size findings: add counts, split the move with a set halfway (set_add arriveAt), or bring the destination closer (form_place fit).`);
   if (best ? best.dangerAfter > 0 : issues.some(i => i.severity === 'danger')) hints.push('Dangers remain after every local fix: restage this move (another assignment such as section-runs, a different destination, or an intermediate set).');
   return hints;
+}
+
+/**
+ * repair_suggest lint: "close-pass": parts the pairs of the move's close-pass warning. Timing, bows and dots of either
+ * member, their form's timing, and two of these together are screened by the lint's own passing distances; the best are
+ * checked like every repair (no danger, step-size finding or other lint warning added, the next move no worse) and must
+ * leave fewer close passes. A pass that clears may stay inside the interval: the findings may rise by as many as it clears.
+ */
+async function clearPasses(s: Session, base: Project, index: number, only: string[] | undefined, max: number, register = true) {
+  const mi = index - 1, label = byLabel(base), idOf = new Map(base.performers.map(p => [p.label, p.id])), move = base.moves[mi];
+  const key = (pair: string) => pair.split('/').map(x => x.trim()).sort().join('/');
+  const wanted = only?.length ? new Set(only.map(key)) : undefined;
+  // The pairs of the move's close-pass warning (the ones asked for), closest first.
+  const passesIn = (project: Project) => ((moveLintWarnings(s, project, index).find(x => x.rule === 'close-pass')?.data?.pairs ?? []) as { pair: string; yards: number }[])
+    .map(x => ({ ...x, ids: x.pair.split('/').map(l => idOf.get(l)!) as [string, string] })).filter(x => x.ids.every(Boolean) && (!wanted || wanted.has(key(x.pair))));
+  const listed = passesIn(base);
+  if (!listed.length) {
+    if (!moveLintWarnings(s, base, index).some(x => x.rule === 'close-pass')) return { summary: `No close-pass warning in the move into ${setLabel(base, index)}.`, data: { suggestions: [] }, found: [] };
+    const all = (moveLintWarnings(s, base, index).find(x => x.rule === 'close-pass')!.data?.pairs ?? []) as { pair: string; yards: number }[];
+    throw new ToolError(`None of ${only!.join(', ')} is in the close-pass warning of the move into ${setLabel(base, index)} (${all.map(x => `${x.pair} ${x.yards} yd`).join(', ')}).`);
+  }
+  const profile = profileFor(s, base), lim = { winds: .75, battery: 1, guard: 1, ...profile.passes };
+  const kind = new Map(base.performers.map(p => [p.id, kindOf(base, s, p)]));
+  const needs = (id: string) => { const k = kind.get(id); return k === 'pit' ? 0 : k === 'battery' ? lim.battery : k === 'guard' ? lim.guard : lim.winds; };
+  const grouped = new Set(move.groupMotions?.flatMap(g => g.members) ?? []), jb = judged(s, mi, base), person = new Map(base.performers.map(p => [p.id, p]));
+  const fromP = base.sets[mi].positions;
+  let searched = 0;
+  const search = (project: Project, pairs: [string, string][]) => {
+    const t0 = performance.now(), dest = project.sets[index];
+    const formOf = (id: string) => dest.liveFormations?.find(f => f.members.some(m => m.performerId === id));
+    const r = searchPassFixes({
+      project, mi, pairs, field: base.field, label,
+      passing: (a, b) => needs(a) && needs(b) ? Math.max(needs(a), needs(b)) : 0,
+      limit: (id, to) => stepLimitFor(s, project, mi, person.get(id)!, fromP[id], to) ?? resolveAnalysisRules(jb, mi, person.get(id)!).maximumStride,
+      groupOf: id => { const f = formOf(id); if (f) return { name: f.name, ids: f.members.map(m => m.performerId) }; const sec = base.sections.find(x => x.id === person.get(id)!.sectionId); return sec ? { name: sec.name, ids: base.performers.filter(x => x.sectionId === sec.id).map(x => x.id) } : undefined; },
+      free: id => !grouped.has(id) && !s.fixed.has(id),
+    });
+    searched += performance.now() - t0;
+    return r;
+  };
+  const apply = (project: Project, changes: Change[]) => {
+    const d: Project = { ...project, sets: project.sets.map((st, k) => k === index ? { ...st, positions: { ...st.positions } } : st), moves: project.moves.map((m, k) => k === mi ? { ...m, paths: { ...m.paths } } : m) };
+    for (const c of changes) {
+      if (c.path === null) delete d.moves[mi].paths[c.id]; else if (c.path) d.moves[mi].paths[c.id] = structuredClone(c.path);
+      if (c.dot) { const prior = { ...d.sets[index].positions }; d.sets[index].positions[c.id] = c.dot; d.sets[index] = detachMoved(d.sets[index], prior); }
+    }
+    return d;
+  };
+  const dangers = (issues: TransitionIssue[]) => issues.filter(i => i.severity === 'danger').length, strides = (issues: TransitionIssue[]) => issues.filter(i => i.type === 'stride').length;
+  type State = { project: Project; lint: LintTally; issues: TransitionIssue[] };
+  const start: State = { project: base, lint: lintTally(s, base, index), issues: (await analyzeMove(base, index, undefined, undefined, s)).issues };
+  const nextLintBefore = lintTally(s, base, index + 1), crampedBefore = crampedPairs(s, base, index).length;
+  let nextBefore: number | undefined;
+  const nextScore = async (project: Project) => { const r = await analyzeMove(project, index + 1, undefined, undefined, s); return r.error ? Infinity : score(r.issues); };
+  type Checked = State & { text: string; pair: string; yards: [number, number]; changes: Change[] };
+  // The full analysis is the slow part: at most 24 per call, 10 when the move has more passes than a repair can part.
+  let analyses = 0, checks = 0;
+  const cap = start.lint.passes > 6 ? 6 : 24, checkCap = start.lint.passes > 6 ? 12 : 60;
+  // A fix is kept only if it leaves fewer close passes than the state it starts from, no other rule worse, no danger or
+  // step-size finding added, and the findings up by no more than the passes it cleared (a cleared pass may stay inside the interval).
+  const check = async (from: State, changes: Change[], text: string, pair: string, yards: [number, number]): Promise<Checked | undefined> => {
+    if (++checks > checkCap) return undefined;
+    let project: Project; try { project = validateProject(apply(from.project, changes)); } catch { return undefined; }
+    const lint = lintTally(s, project, index), was = from.lint;
+    if (lint.passes >= was.passes) return undefined;
+    if (lint.step > was.step || lint.stepPeople > was.stepPeople || Object.entries(lint.other).some(([r, n]) => n > (was.other[r] ?? 0))) return undefined;
+    const dotsMoved = Object.keys(base.sets[index].positions).some(id => dist(base.sets[index].positions[id], project.sets[index].positions[id]) > 1e-9);
+    if (dotsMoved && crampedPairs(s, project, index).length > crampedBefore) return undefined;
+    if (dotsMoved && index + 1 < base.sets.length && worseLint(nextLintBefore, lintTally(s, project, index + 1))) return undefined;
+    if (++analyses > cap) return undefined;
+    const full = await analyzeMove(project, index, undefined, undefined, s);
+    if (full.error || dangers(full.issues) > dangers(from.issues) || strides(full.issues) > strides(from.issues) || full.issues.length > from.issues.length + (was.passes - lint.passes)) return undefined;
+    if (dotsMoved && index + 1 < base.sets.length) { nextBefore ??= await nextScore(base); if (await nextScore(project) > nextBefore) return undefined; }
+    return { project, lint, issues: full.issues, text, pair, yards, changes };
+  };
+  // Round one: up to three checked fixes per pair, each from the move as it is. Then, fix by fix, the best for the closest
+  // pass left, searched again on the move as fixed so far, until no pass is left or none of the rest can be cleared.
+  const first = search(base, listed.map(x => x.ids)), singles: Checked[] = [], firstChecked = new Map<string, Checked | undefined>();
+  for (const f of first.fixes) {
+    const tries = first.fixes.filter(x => x.pair === f.pair && firstChecked.has(x.text)).length;
+    if (singles.filter(x => x.pair === f.pair).length >= 3 || tries >= 5) continue;
+    const c = await check(start, f.changes, f.text, f.pair, [f.before, f.after]); firstChecked.set(f.text, c); if (c) singles.push(c);
+  }
+  const steps: Checked[] = [];
+  let state: State = start, fixes = first.fixes;
+  for (let round = 0; round < 6; round++) {
+    let took: Checked | undefined;
+    for (const f of fixes.slice(0, 12)) { took = round === 0 && firstChecked.has(f.text) ? firstChecked.get(f.text) : await check(state, f.changes, f.text, f.pair, [f.before, f.after]); if (took) break; }
+    if (!took) break;
+    steps.push(took); state = took;
+    const left = passesIn(state.project);
+    if (!left.length) break;
+    fixes = search(state.project, left.map(x => x.ids)).fixes;
+  }
+  const offered: Checked[] = [];
+  if (steps.length > 1) offered.push({ ...state, text: steps.map(x => x.text).join('; '), pair: steps.map(x => x.pair).join(', '), yards: [Math.min(...steps.map(x => x.yards[0])), Math.min(...steps.map(x => x.yards[1]))], changes: steps.flatMap(x => x.changes) });
+  for (const c of singles) if (!offered.some(o => o.text === c.text)) offered.push(c);
+  offered.sort((a, b) => dangers(a.issues) - dangers(b.issues) || strides(a.issues) - strides(b.issues) || a.lint.passes - b.lint.passes || a.changes.length - b.changes.length || a.issues.length - b.issues.length);
+  offered.splice(max);
+  if (register) s.suggestions.clear();
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const out = offered.map((c, k) => {
+    const id = `R${index}.${k + 1}`;
+    if (register) s.suggestions.set(id, { id, label: c.text, project: c.project, moveIndex: mi, summary: {} });
+    return { id, strategy: 'clear-pass', description: c.text, pair: c.pair, yards: { before: r2(c.yards[0]), after: r2(c.yards[1]) }, findingsBefore: start.issues.length, findingsAfter: c.issues.length, dangerBefore: dangers(start.issues), dangerAfter: dangers(c.issues), strideAfter: strides(c.issues), closePassesBefore: start.lint.passes, closePassesAfter: c.lint.passes, remaining: c.issues.slice(0, 5).map((i, n) => findingRecord(judged(s, mi, c.project), mi, i, n + 1).data), diff: diffMarkdown(diffProjects(base, c.project)) };
+  });
+  const what = `${listed.length} close pass(es) in the move into ${setLabel(base, index)} (${listed.slice(0, 4).map(x => `${x.pair} ${x.yards} yd`).join(', ')}${listed.length > 4 ? '…' : ''})`;
+  const tried = 'staggers, window shifts, bows (timed members too), nudges and form timing, alone and two at a time';
+  if (!out.length) {
+    const near = [...first.nearest].sort((a, b) => b[1].after - a[1].after).slice(0, 2).map(([pair, n]) => `${pair} reaches ${r2(n.after)} yd at best (${n.text})`);
+    return { summary: `No change tried here clears ${what}: ${tried}${first.fixes.length ? `; ${first.fixes.length} cleared a pair in the samples but added a warning, a danger or findings elsewhere` : ''}.${near.length ? ` ${near.join('; ')}.` : ''} Restage the crossing: another assignment for one of the groups, a set halfway (set_add after, arriveAt) so they pass at different times, or a destination that leaves a lane.`, data: { suggestions: [], searchedMs: Math.round(searched) }, found: [] };
+  }
+  const best = out[0], left = best.closePassesAfter ? ` ${best.closePassesAfter} close pass(es) remain: none of ${tried} clears them${(() => { const n = [...first.nearest].find(([pair]) => !best.pair.includes(pair)); return n ? ` (${n[0]} reaches ${r2(n[1].after)} yd at best: ${n[1].text})` : ''; })()}.` : '';
+  return { summary: `${out.length} validated fix(es) for ${what}; best: ${best.description} (${best.pair} ${best.yards.before} → ${best.yards.after} yd; lint close passes ${best.closePassesBefore} → ${best.closePassesAfter}; findings ${best.findingsBefore} → ${best.findingsAfter}). Apply with repair_apply.${left}`, data: { suggestions: out, searchedMs: Math.round(searched) }, found: out.map((entry, k) => ({ entry, project: offered[k].project })) };
 }
 
 export const analysisTools: Tool<Context>[] = [
@@ -203,10 +342,11 @@ export const analysisTools: Tool<Context>[] = [
   {
     name: 'repair_suggest', title: 'Suggest repairs',
     description: 'Proposes concrete, validated fixes for the findings in the move into a set. Strategies: stagger (hold-then-go or arrive-early for one performer of a pair), detour (bow one path ±1–3 yd), nudge (for the last few percent: a destination moved up to about half a yard, toward the start for a step just over the limit, or sideways for a pass just inside the passing distance; or a held start released a count or two sooner), swap (exchange two same-section destinations), reassign (joint minimum-travel re-assignment of the cluster around the finding, same destination dots), clear-lane (stagger or bow a nearby third performer), wave (staggered departures for the whole group along its direction of travel, for systemic compression), regroup (a whole crossing form or section leaves late or arrives early, so two groups pass at different times), sequence (the sections in the findings leave in turn: "Tenors leave first; Bass drums hold 4", chosen within stride limits), revoice (a crossing placement re-assigned on its own dots with its sections kept together and the order and direction that pass fewest people, as form_place assign voiced), section-reassign (joint minimum-travel re-assignment of a whole section to its own dots), extend (add counts to the move: changes the show’s timing), combined (the validated fixes that change different people applied together while each still helps, such as two nudges in one suggestion; and a greedy sequence of the best local fixes). Every suggestion is validated: it must lower the findings and may not add or worsen a step-size or close-pass lint warning in the move. Each suggestion lists the findings before and after and a diff; apply one with repair_apply.',
-    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to repair.' }, strategies: S.arr(S.enum(['stagger', 'detour', 'nudge', 'swap', 'reassign', 'clear-lane', 'wave', 'regroup', 'sequence', 'revoice', 'section-reassign', 'extend', 'combined'])), maxSuggestions: S.int('Default 8.') }, ['session', 'set']),
+    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to repair.' }, strategies: S.arr(S.enum(['stagger', 'detour', 'nudge', 'swap', 'reassign', 'clear-lane', 'wave', 'regroup', 'sequence', 'revoice', 'section-reassign', 'extend', 'combined'])), maxSuggestions: S.int('Default 8.'), lint: S.enum(['close-pass'], 'Clear this lint warning in the move instead of lowering the findings: for each pair in it, staggers and window shifts, bows (timed members too), nudges and the form\'s timing, alone and two at a time, each checked; a fix must leave fewer close passes and add no danger, step-size finding or other warning.'), pairs: S.arr(S.str(), 'With lint: only these pairs ("CL8/SD3").') }, ['session', 'set']),
     async run(args, ctx) {
       const s = sessionOf(ctx, args), base = s.project, index = setIndex(base, args.set);
       if (index === 0) throw new ToolError('Set 1 has no incoming move.');
+      if (args.lint === 'close-pass') { const r = await clearPasses(s, base, index, args.pairs as string[] | undefined, Number(args.maxSuggestions ?? 8)); return { summary: r.summary, data: r.data }; }
       const mi = index - 1, strategies = new Set((args.strategies as string[] | undefined) ?? ['stagger', 'detour', 'nudge', 'swap', 'reassign', 'clear-lane', 'regroup', 'sequence', 'revoice', 'section-reassign', 'combined']);
       const before = await analyzeMove(base, index, undefined, undefined, s);
       if (before.error) throw new ToolError(`The move could not be analysed: ${before.error}`);
@@ -347,9 +487,13 @@ export const analysisTools: Tool<Context>[] = [
         }
       }
       // Sections leave in turn: the sections in the findings (and in the close passes), timed within their stride limits.
+      // What re-voicing and sequencing found here, so the structural advice does not send the caller round to them again.
+      const voiced = new Map<string, 'same' | 'tried'>();
+      let sequenced = false;
       if (strategies.has('sequence')) {
         const secs = new Set([...before.issues, ...passPairs].flatMap(i => i.performerIds).map(id => base.performers.find(p => p.id === id)?.sectionId).filter(Boolean));
         const groups = sequenceGroups(jb, index, base.performers.filter(p => secs.has(p.sectionId) && free(p.id)).map(p => p.id), limitOf);
+        sequenced = true;
         if (groups.length) {
           const ids = new Set(groups.flatMap(g => g.members.map(m => m.id))), others = moversOf(jb, index, ids);
           focusNow = new Set([...around, ...ids]);
@@ -365,8 +509,8 @@ export const analysisTools: Tool<Context>[] = [
         }
       }
       // A crossing placement re-voiced on its own dots against everyone else's paths.
-      if (strategies.has('revoice')) for (const [name] of [...involved].sort((a, b) => b[1] - a[1]).slice(0, 3)) {
-        const r = revoiceGroup(s, base, index, name); if (!r) continue;
+      if (strategies.has('revoice')) for (const [name] of [...involved, ...passPairs.flatMap(i => i.performerIds.map(id => [formOf(id), 0] as const))].sort((a, b) => b[1] - a[1]).filter(([n], k, all) => all.findIndex(([m]) => m === n) === k).slice(0, 3)) {
+        const r = revoiceGroup(s, base, index, name); voiced.set(name, r ? 'tried' : 'same'); if (!r) continue;
         focusNow = new Set([...around, ...Object.keys(r.updates)]);
         variantFull('revoice', `Re-voice ${name} on its own dots: ${r.text}`, p => {
           const prior = { ...p.sets[index].positions };
@@ -420,14 +564,7 @@ export const analysisTools: Tool<Context>[] = [
       s.suggestions.clear();
       // A repair is offered only if it lowers the findings and makes no lint rule worse, rule by rule (a fixed close pass
       // never pays for a new step-size warning): step-size warnings and the performers in them, and close-pass pairs.
-      const lintParts = (project: Project, k: number) => {
-        const w = k < project.sets.length ? moveLintWarnings(s, project, k) : [], step = w.filter(x => x.rule === 'step-size'), pass = w.filter(x => x.rule === 'close-pass');
-        const pairs = pass.flatMap(x => (x.data?.pairs as { yards: number }[] | undefined) ?? []);
-        // Every other rule (cramped dots, guard spacing at the set and in the move, ...) counted too: a nudge may not add one.
-        const other: Record<string, number> = {}; for (const x of w) if (x.rule !== 'step-size' && x.rule !== 'close-pass' && x.severity === 'warning') other[x.rule] = (other[x.rule] ?? 0) + Math.max(1, x.performers.length);
-        return { step: step.length, stepPeople: step.reduce((a, x) => a + x.performers.length, 0), passes: pairs.length, closest: Math.min(1, ...pairs.map(x => x.yards)), other };
-      };
-      const worseLint = (a: ReturnType<typeof lintParts>, b: ReturnType<typeof lintParts>) => b.step > a.step || b.stepPeople > a.stepPeople || b.passes > a.passes || (b.passes === a.passes && b.closest < a.closest - 1e-6) || Object.entries(b.other).some(([rule, n]) => n > (a.other[rule] ?? 0));
+      const lintParts = (project: Project, k: number) => lintTally(s, project, k);
       const lintBefore = lintParts(base, index), nextLintBefore = lintParts(base, index + 1);
       // A repair that moves destination dots also changes where the next move starts: it must not make that move worse.
       let nextBefore: number | undefined;
@@ -518,17 +655,28 @@ export const analysisTools: Tool<Context>[] = [
       }
       tick.combined = performance.now() - t0 - tick.generate - tick.local - tick.offers;
       if (process.env.SQUIDWARE_DEBUG_REPAIR) process.stderr.write(`repair ${index + 1}: ${candidates.length} candidates, ${scored.length} improve locally; ms ${JSON.stringify(Object.fromEntries(Object.entries(tick).map(([k, v]) => [k, Math.round(v)])))}\n`);
+      // A lint close pass left by every fix above: the close-pass search parts it directly (staggers, bows and dots together).
+      let passNote = '';
+      // Only the last few: a move with many close passes needs restaging, not a bow for each.
+      if (!args.strategies && lintBefore.passes > 0 && lintBefore.passes <= 6 && (out.length ? Math.min(...out.map(x => x.closePassesAfter)) : lintBefore.passes) > 0) {
+        const r = await clearPasses(s, base, index, undefined, 4, false);
+        for (const f of r.found) { const id = `P${out.length + 1}`; s.suggestions.set(id, { id, label: f.entry.description, project: f.project, moveIndex: mi, summary: {} }); out.push({ ...f.entry, id }); }
+        if (!r.found.length) passNote = ` Close passes: ${r.summary}`;
+      }
       // The ship gate counts dangers, step-size findings and close passes, in that order of harm.
       out.sort((a, b) => a.dangerAfter - b.dangerAfter || a.strideAfter - b.strideAfter || a.closePassesAfter - b.closePassesAfter || a.findingsAfter - b.findingsAfter);
       out.splice(Number(args.maxSuggestions ?? 8));
       const stored = out.map(x => s.suggestions.get(x.id)!);
       s.suggestions.clear();
       out.forEach((x, k) => { x.id = `R${index}.${k + 1}`; s.suggestions.set(x.id, { ...stored[k], id: x.id }); });
-      // When the best suggestion clears the move, the structural options are noise.
-      const structural = out[0]?.findingsAfter === 0 ? [] : structuralHints(base, mi, before.issues, out[0], out.map(x => x.strategy));
+      // When the best suggestion clears the move, or leaves only passes inside the interval (no danger, step-size finding or
+      // lint warning), the structural options are noise.
+      const clean = (x: typeof out[number] | undefined) => !!x && (x.findingsAfter === 0 || (x.dangerAfter === 0 && x.strideAfter === 0 && x.closePassesAfter === 0 && lintBefore.step === 0));
+      const structural = clean(out[0]) ? [] : structuralHints(base, mi, before.issues, out[0], out.map(x => x.strategy), { voiced, sequenced });
       const tally = (n: number, d: number) => `${n} finding(s)${d ? `, ${d} danger` : ''}`;
-      const head = out[0] ? (out[0].findingsAfter < out[0].findingsBefore || out[0].dangerAfter < out[0].dangerBefore ? `best: ${out[0].description} (${tally(out[0].findingsBefore, out[0].dangerBefore)} → ${tally(out[0].findingsAfter, out[0].dangerAfter)})` : `no local fix lowers the count; least bad: ${out[0].description}`) : 'no local fix helps';
-      return { summary: `${out.length} validated suggestion(s) for ${tally(before.issues.length, dangers(before.issues))} in the move into ${setLabel(base, index)}; ${head}.${structural.length ? ` Structural options: ${structural.join(' ')}` : ''}`, data: { set: setFacts(base, index), ...(structural.length ? { structural } : {}), findings: before.issues.map((i, k) => findingRecord(judged(s, mi, base), mi, i, k + 1).data), suggestions: out } };
+      const better = (x: typeof out[number]) => x.findingsAfter < x.findingsBefore || x.dangerAfter < x.dangerBefore || x.closePassesAfter < x.closePassesBefore;
+      const head = out[0] ? (better(out[0]) ? `best: ${out[0].description} (${tally(out[0].findingsBefore, out[0].dangerBefore)} → ${tally(out[0].findingsAfter, out[0].dangerAfter)}${out[0].closePassesAfter !== out[0].closePassesBefore ? `; lint close passes ${out[0].closePassesBefore} → ${out[0].closePassesAfter}` : ''})` : `no local fix lowers the count; least bad: ${out[0].description}`) : 'no local fix helps';
+      return { summary: `${out.length} validated suggestion(s) for ${tally(before.issues.length, dangers(before.issues))} in the move into ${setLabel(base, index)}; ${head}.${passNote}${structural.length ? ` Structural options: ${structural.join(' ')}` : ''}`, data: { set: setFacts(base, index), ...(structural.length ? { structural } : {}), findings: before.issues.map((i, k) => findingRecord(judged(s, mi, base), mi, i, k + 1).data), suggestions: out } };
     },
   },
   {
