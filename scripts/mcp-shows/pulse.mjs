@@ -173,7 +173,7 @@ await show('pulse', async call => {
     { members: ['Snares', 'Tenors'], shape: { type: 'block', center: ft(40, 20), columns: 4, interval: '2.6 steps' }, name: 'Engine', assign: 'section-layers', sectionOrder: ['Snares', 'Tenors'] },
     { members: 'Cymbals', shape: { type: 'points', points: [ft(16, 28), ft(56, 28)] }, name: 'Sparks' }]);
   await cue(12, ['Snares', 'Tenors'], 'note', { start: 8, end: 16, text: 'back-sticking, heads down' });
-  await notes(12, 'm56 (accelerating): an engine block just Side 1 of centre, the basses a line across its front in voice order, snares then tenors behind; the cymbals flank it.');
+  await notes(12, 'Accelerating (152 → 168): an engine block just Side 1 of centre, the basses a line across its front in voice order, snares then tenors behind; the cymbals flank it.');
 
   await add({ arriveAt: { mark: 'Hit' }, name: 'Arrow' });
   // A blunt arrowhead: the bass line is the head, the snares and tenors its swept-back arms.
