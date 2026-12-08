@@ -1235,4 +1235,40 @@ describe('round 8: builds that land', () => {
     expect(cleared.suggestions[0].closePassesAfter).toBe(0);
     await expect(call('repair_suggest', { session: again, set: 2, lint: 'close-pass', pairs: ['CL2/SD1'] })).rejects.toThrow(/None of CL2\/SD1 is in the close-pass warning of the move into Set 2 \(CL1\//);
   }, 90000);
+  it('keeps the guard’s feet off its travel, the others’ climax toss a size under the lead’s, and a soloist off the section’s tosses', async () => {
+    const { session } = await call('project_create', { title: 'Feet', sections: [{ name: 'Trumpets', count: 8, label: 'T', kind: 'brass' }, { name: 'Flags', count: 8, label: 'G', kind: 'guard' }, { name: 'Rifles', count: 4, label: 'R', kind: 'guard' }] });
+    await call('rules_set', { session, profile: 'high-school' });
+    await call('timing_import', { session, source: { kind: 'sections', sections: [{ label: 'A', measures: 16, meter: '4/4', tempo: 120 }] } });
+    await call('equipment_set', { session, members: 'Flags', equipment: 'flag' });
+    await call('equipment_set', { session, members: 'Rifles', equipment: 'rifle' });
+    await call('cast_roles', { session, roles: { G1: 'soloist' } });
+    const pic = [{ members: 'Trumpets', shape: { type: 'line', from: { x: 35, y: 30 }, to: { x: 65, y: 30 } } }, { members: 'Flags', shape: { type: 'line', from: { x: 40, y: 40 }, to: { x: 60, y: 40 } } }, { members: 'Rifles', shape: { type: 'line', from: { x: 42, y: 20 }, to: { x: 58, y: 20 } } }];
+    await call('form_place', { session, set: 1, placements: pic });
+    for (const n of [2, 3, 4]) { await call('set_add', { session, counts: 16 }); await call('form_place', { session, set: n, placements: pic }); }
+    const sheet = async (set: number) => ((await call('visual_score', { session })).cues as Out[]).filter(c => c.set === set).map(c => `${c.cue} | ${c.performers}`);
+    // R1 alone travels into Set 2 (and back into Set 3): the rifles who hold kneel, R1 contracts on the same counts.
+    const r1 = (await call('query_positions', { session, set: 2, members: 'R1' })).positions[0];
+    await call('dots_set', { session, set: 2, dots: { R1: { x: r1.x - 6, y: r1.y } } });
+    const k = await call('guard_phrase', { session, set: 2, members: 'Rifles', phrase: [{ cue: 'kneel', counts: 8 }, { cue: 'spin', counts: 8 }] });
+    expect(k.travelling).toEqual([{ set: 2, unit: 'Rifles', cue: 'kneel', instead: 'contract', members: 'R1', counts: '0–8' }]);
+    expect(await sheet(2)).toEqual(expect.arrayContaining(['0–8 kneel | R2-R4', '0–8 contract | R1']));
+    // The soloist's own double stands alone: the flags hold while it is up; the soloist holds through the flags' tosses.
+    await call('visual_cue', { session, set: 3, members: 'G1', cue: 'toss', toss: 'double', start: 8, end: 12 });
+    const g = await call('guard_phrase', { session, set: 3, through: 4 });
+    const flagTosses = [...await sheet(3), ...await sheet(4)].filter(c => / toss .*\| G/.test(c) && !/\| G1$/.test(c));
+    expect(flagTosses.length).toBeGreaterThan(0);
+    for (const c of flagTosses) expect(c).toMatch(/\| G2-G8$/);
+    expect((await sheet(3)).filter(c => /\| G/.test(c) && / toss /.test(c)).map(c => c.split(' ')[0])).toEqual(['8–12']);
+    expect(g.soloists).toEqual(expect.arrayContaining([expect.objectContaining({ set: 3, holds: 'section', soloists: 'G1', counts: '8–12' }), expect.objectContaining({ set: 4, holds: 'soloist', soloists: 'G1' })]));
+    // At the climax the rifles throw a size under the flags' arrival toss, as the summary says.
+    const [peak] = g.climax, sizes = ['single', 'double', 'triple', 'quad'];
+    expect(peak).toMatchObject({ set: 4, lead: 'Flags' });
+    expect(sizes.indexOf(peak.others)).toBe(sizes.indexOf(peak.toss) - 1);
+    const last = await sheet(4), arrival = (who: RegExp) => last.filter(c => / toss /.test(c) && who.test(c) && /^[\d.]+–16 /.test(c)).map(c => / toss (\w+)/.exec(c)![1]);
+    expect(arrival(/\| G2-G8$/)).toEqual([peak.toss]);
+    expect(arrival(/\| R/)).toEqual([peak.others]);
+    // Rewriting the section keeps the soloist's solo.
+    await call('guard_phrase', { session, set: 3, replace: true });
+    expect(await sheet(3)).toContain('8–12 toss double | G1');
+  }, 60000);
 });

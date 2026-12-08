@@ -12,7 +12,7 @@ import { edit, members, sessionOf, type Context } from '../context';
 import { setIndex, setLabel } from '../resolve';
 import { sectionKind } from '../cast';
 import { BODY, HORN, cueText, labelRanges, notesWith, readScore, type ScoreCue, type ScoreKind } from '../visualScore';
-import { barAt } from './phrase';
+import { barAt, stillness } from './phrase';
 import type { Performer, Project, Section } from '../../types';
 
 const session = S.str('Session ID.');
@@ -283,7 +283,7 @@ function windPhrase(args: Record<string, unknown>, ctx: Context) {
           for (const id of ids) busy.delete(id);
         }
         if (has && !args.replace) around.push(`${setLabel(draft, index)} ${name}`);
-        const m = motionOf(draft, index, ids), ks = (x: number, y: number) => { const out: number[] = []; for (let k = Math.max(0, Math.floor(x + 1e-9)); k < Math.min(m.n, Math.ceil(y - 1e-9)); k++) out.push(k); return out; };
+        const stands = stillness(draft, index, ids), m = motionOf(draft, index, ids), ks = (x: number, y: number) => { const out: number[] = []; for (let k = Math.max(0, Math.floor(x + 1e-9)); k < Math.min(m.n, Math.ceil(y - 1e-9)); k++) out.push(k); return out; };
         const slides = u.part === 'tacet' ? [] : runs(m.lateral, x => x >= .5, Math.min(4, bar));
         if (slides.length) slideSets.add(index + 1);
         const awayRuns = u.part === 'tacet' ? [] : runs(m.away, x => x >= .5, 4);
@@ -298,7 +298,8 @@ function windPhrase(args: Record<string, unknown>, ctx: Context) {
         const free = (who: string[], x: number, y: number, horn: boolean) => who.filter(id => !(busy.get(id) ?? []).some(([p, q, h]) => h === horn && p < y - 1e-6 && q > x + 1e-6));
         for (const l of laid) {
           // A sweep out from the centre: the half on the Side 1 side swings to Side 1, the other half to Side 2.
-          const pool = l.step.half ? ids.filter(id => (pos[id].x < cx) === (l.step.half === 1)) : ids, who = free(pool, l.start, l.end, HORN_SET.has(l.step.cue));
+          // A lunge, kneel or jump is the section's only where it holds; a member still travelling there sits it out.
+          const pool = l.step.half ? ids.filter(id => (pos[id].x < cx) === (l.step.half === 1)) : ids, who = free(pool, l.start, l.end, HORN_SET.has(l.step.cue)).filter(id => !HELD.has(l.step.cue) || stands(id, l.start, l.end));
           if (!who.length || who.length < Math.ceil(pool.length / 2)) continue;
           const entry: ScoreCue = { set: index, start: l.start, end: l.end, kind: l.step.cue, performers: who };
           if (l.step.angle !== undefined) entry.angle = l.step.angle;
@@ -358,7 +359,7 @@ function windPhrase(args: Record<string, unknown>, ctx: Context) {
 export const windTools: Tool<Context>[] = [
   {
     name: 'wind_phrase', title: 'Wind phrases',
-    description: 'Writes the winds’ horn and body work as phrases over the counts of each move in a set or a range of sets (set to through), in parts, four-bar phrases with cues on the beats (the beat groups of 7/8 included). The melody (melody; default a wind section staged in front of the other winds, else the trumpets or sopranos and mellophones) plays to the box: a slide (horn swing to the box) wherever it travels across the field, horns up into every hit rippled from the centre, a lunge on the sustain only where it holds, a lean back into the climax, a kneel at a ballad’s held ending. The other playing winds accompany: a horn sweep for a bar each phrase (out from the centre, or toward the middle of the field; low brass, woodwinds and high brass a bar apart), a sway or a lunge on the sustain, the hits with the melody. Sections that rest (tacet) put their horns down and the body carries the phrase: a gesture, a turn, a lunge where they hold, an accent on the hit. hits: counts within each move ([12, 16]) or [{set, count}] where the band hits; default each set’s arrival. Body moves that need the feet (lunge, kneel, jump) are written only where the section holds, and no body move or sweep starts while the guard’s doubles and bigger are in the air, so the eye goes to the toss. At the climax (climax, or the show’s last set) every playing wind lifts 45° into the arrival in one ripple. Work already written stays (its members sit out the cues it overlaps; replace: true rewrites). Run it before guard_phrase and the guard catches on the wind hits. Says where a section plays away from the box (travelling toward the back facing its travel).',
+    description: 'Writes the winds’ horn and body work as phrases over the counts of each move in a set or a range of sets (set to through), in parts, four-bar phrases with cues on the beats (the beat groups of 7/8 included). The melody (melody; default a wind section staged in front of the other winds, else the trumpets or sopranos and mellophones) plays to the box: a slide (horn swing to the box) wherever it travels across the field, horns up into every hit rippled from the centre, a lunge on the sustain only where it holds, a lean back into the climax, a kneel at a ballad’s held ending. The other playing winds accompany: a horn sweep for a bar each phrase (out from the centre, or toward the middle of the field; low brass, woodwinds and high brass a bar apart), a sway or a lunge on the sustain, the hits with the melody. Sections that rest (tacet) put their horns down and the body carries the phrase: a gesture, a turn, a lunge where they hold, an accent on the hit. hits: counts within each move ([12, 16]) or [{set, count}] where the band hits; default each set’s arrival. Body moves that need the feet (lunge, kneel, jump) are written only where the section holds, and never for a member still travelling there, and no body move or sweep starts while the guard’s doubles and bigger are in the air, so the eye goes to the toss. At the climax (climax, or the show’s last set) every playing wind lifts 45° into the arrival in one ripple. Work already written stays (its members sit out the cues it overlaps; replace: true rewrites). Run it before guard_phrase and the guard catches on the wind hits. Says where a section plays away from the box (travelling toward the back facing its travel).',
     inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'First destination set.' }, through: { type: ['integer', 'string'], description: 'Last destination set (default: set).' }, members: { description: 'Wind performers to phrase (default: every brass and woodwind section).' }, melody: { description: 'Who carries the melody in these sets (sections or members).' }, tacet: { description: 'Who rests in these sets (sections or members): horns down, body work.' }, hits: { type: 'array', items: { type: ['number', 'object'] }, description: 'Counts within each move where the band hits, or {set, count} for one set. Default: each set’s arrival.' }, style: S.enum(['auto', 'drive', 'ballad', 'impact', 'feature']), climax: { type: ['integer', 'string'], description: 'The set that carries the climax: its arrival gets the band’s 45° lift in one ripple (the show’s last set always does).' }, replace: S.bool('Rewrite wind work already written for these players in these sets.') }, ['session', 'set']),
     run: (args, ctx) => windPhrase(args, ctx),
   },
