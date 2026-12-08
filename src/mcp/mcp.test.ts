@@ -1388,6 +1388,50 @@ describe('round 9: builds that read, hits on landings, repairs for every lint ru
     expect(await hornLines(session, 3)).toEqual(['6–7 horns-up | T1-T6', '8–16 horns-up 45° ripple 0.18 center-out | M1-M6, B1-B6']);
   }, 60000);
 
+  // Three brass sections of four, each travelling in a line from its block (a search found this one).
+  const brass3 = async (tempo?: number) => {
+    const session = (await call('project_create', { title: 'Brass', sections: [{ name: 'Trumpets', count: 4, label: 'T', kind: 'brass' }, { name: 'Mellophones', count: 4, label: 'M', kind: 'brass' }, { name: 'Baritones', count: 4, label: 'B', kind: 'brass' }] })).session as string;
+    if (tempo) await call('timing_import', { session, source: { kind: 'sections', sections: [{ measures: 8, tempo, meter: '4/4' }] } });
+    await call('rules_set', { session, profile: 'high-school' });
+    return session;
+  };
+  it('lands a build at the widest gap that passes when the widest the strides allow is worse', async () => {
+    const crossing = async () => {
+      const session = await brass3();
+      await call('dots_set', { session, set: 1, dots: { T1: { x: 39, y: 11.75 }, T2: { x: 41, y: 11.75 }, T3: { x: 43, y: 11.75 }, T4: { x: 45, y: 11.75 }, M1: { x: 48.75, y: 34.25 }, M2: { x: 50.75, y: 34.25 }, M3: { x: 52.75, y: 34.25 }, M4: { x: 54.75, y: 34.25 }, B1: { x: 45.5, y: 28.5 }, B2: { x: 47.5, y: 28.5 }, B3: { x: 49.5, y: 28.5 }, B4: { x: 51.5, y: 28.5 } } });
+      await call('set_add', { session, counts: 32 });
+      await call('dots_set', { session, set: 2, dots: { T1: { x: 31.75, y: 12.75 }, T2: { x: 31.75, y: 14.75 }, T3: { x: 31.75, y: 16.75 }, T4: { x: 31.75, y: 18.75 }, M1: { x: 59, y: 25.25 }, M2: { x: 59, y: 27.25 }, M3: { x: 59, y: 29.25 }, M4: { x: 59, y: 31.25 }, B1: { x: 68.5, y: 33 }, B2: { x: 68.5, y: 35 }, B3: { x: 68.5, y: 37 }, B4: { x: 68.5, y: 39 } } });
+      return session;
+    };
+    const args = { set: 2, members: 'all', by: 'section', order: 'side1-to-side2' };
+    expect((await fails('staggered_development', { session: await crossing(), ...args, gap: 9 })).message).toMatch(/lint close passes 0 → 3/);
+    const r = await server.call('staggered_development', { session: await crossing(), ...args }) as Out;
+    expect(r.content[0].text).toMatch(/^Developed in Set 2: Trumpets in at 16, Mellophones in at 24, Baritones land at 32 \(gap 8, the widest that passes: at 9, the widest the strides allow, lint close passes 0 → 3\)\. Lint close passes 0 → 0/);
+    expect(r.structuredContent).toMatchObject({ gap: 8, widestPassing: true, closePasses: { lintAfter: 0 } });
+  }, 60000);
+
+  it('says when sections landing a count apart will read as one ripple at tempo, with the changes that space them out checked', async () => {
+    const lines = async (tempo: number) => {
+      const session = (await call('project_create', { title: 'Lines', sections: ['Trumpets', 'Mellophones', 'Baritones', 'Tubas'].map((name, k) => ({ name, count: 4, label: 'TMBU'[k], kind: 'brass' })) })).session as string;
+      await call('timing_import', { session, source: { kind: 'sections', sections: [{ measures: 8, tempo, meter: '4/4' }] } });
+      await call('rules_set', { session, profile: 'high-school' });
+      const at = (y: number) => Object.fromEntries(['T', 'M', 'B', 'U'].flatMap((l, k) => [0, 1, 2, 3].map(j => [`${l}${j + 1}`, { x: 30 + 10 * k + 2 * j, y }])));
+      await call('dots_set', { session, set: 1, dots: at(20) });
+      await call('set_add', { session, counts: 16 });
+      await call('dots_set', { session, set: 2, dots: at(24) });
+      return session;
+    };
+    const args = { set: 2, members: 'all', by: 'section', order: 'side1-to-side2', gap: 1 };
+    const fast = await server.call('staggered_development', { session: await lines(180), ...args }) as Out;
+    expect(fast.content[0].text).toMatch(/At 180 steps\/min arrivals 1 count\(s\) apart come 0\.33 s apart: from the box the sections landing read as one ripple\. Half a second or more apart \(each checked\): gap: 2 \(4 arrivals 2 count\(s\) apart, lint close passes 0 → 0\); size: 2 with no gap \(2 arrivals 10 count\(s\) apart, lint close passes 0 → 0\)\.\n/);
+    expect(fast.structuredContent.readsAsRipple).toMatchObject({ secondsApart: .33, tempo: 180 });
+    // At 100 a count is 0.6 s: the landings read.
+    expect((await call('staggered_development', { session: await lines(100), ...args })).readsAsRipple).toBeUndefined();
+    // Members leaving: the count they go and the order, not a list of labels.
+    const leave = await server.call('staggered_development', { session: await lines(100), set: 2, members: ['Trumpets', 'Mellophones'], by: 'member', style: 'leave', order: 'side1-to-side2' }) as Out;
+    expect(leave.content[0].text).toMatch(/^Developed in Set 2: 8 members leave one by one in 8 departures 1 count\(s\) apart, from count 0 to 7, side1 to side2, and land together\./);
+  }, 60000);
+
   it('keeps a listed ripple in the order given', async () => {
     const session = (await call('project_create', { title: 'Listed', sections: [{ name: 'Trumpets', count: 4, label: 'T', kind: 'brass' }] })).session as string;
     await call('set_add', { session, counts: 16 });
