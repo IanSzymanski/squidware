@@ -346,7 +346,8 @@ async function develop(args: Record<string, unknown>, ctx: Context, dry = false)
   if (groups.length < 2) {
     const ways: [string, Record<string, unknown>][] = [['by: "member"', { by: 'member' }]];
     if (by === 'section' && new Set(movers.map(formName)).size > 1) ways.unshift(['by: "form"', { by: 'form' }]);
-    throw new ToolError(`Only one ${by} travels (${groups[0].name}): nothing to land in turn.${await checkedWays(tryWay, ways)}`);
+    const checked = await checkedWays(tryWay, ways);
+    throw new ToolError(`Only one ${by} travels (${groups[0].name}): nothing to land in turn.${checked.text}`, waysData(checked.list));
   }
   const orderArg =args.order ?? (style === 'grow' || by === 'member' ? 'center-out' : 'clear');
   if (orderArg !== 'clear') groups = orderGroups(groups, to, from, orderArg);
@@ -382,7 +383,7 @@ async function develop(args: Record<string, unknown>, ctx: Context, dry = false)
     else for (let round2 = 0; round2 < 3; round2++) for (let i = 0; i + 1 < best.gs.length; i++) { const gs = [...best.gs]; [gs[i], gs[i + 1]] = [gs[i + 1], gs[i]]; const t = tryOrder(gs); if (t.score < best.score) best = t; }
     plan = best.sc; planOrder = best.gs;
   }
-  if ('short' in plan) throw new ToolError(await noRoom(s, draft, index, style, by, groups, needOf, tripOf, C, beat, plan, borrow, new Set(movers.map(formName)).size, tryWay));
+  if ('short' in plan) { const nr = await noRoom(s, draft, index, style, by, groups, needOf, tripOf, C, beat, plan, borrow, new Set(movers.map(formName)).size, tryWay); throw new ToolError(nr.text, waysData(nr.list)); }
   // Close passes with everyone travelling straight, and as developed.
   const straight = tally(movers.map(p => ({ id: p.id, spacing: spacing(p.id), track: timedTrack(from[p.id], to[p.id], C, 0, C) })), others);
   const developedOf = (w: Map<string, [number, number]>) => tally(movers.map(p => { const [a, b] = w.get(p.id)!; return { id: p.id, spacing: spacing(p.id), track: timedTrack(from[p.id], to[p.id], C, a, b) }; }), others);
@@ -526,14 +527,16 @@ async function develop(args: Record<string, unknown>, ctx: Context, dry = false)
       const merged = typeof am === 'object' && !Array.isArray(am) ? { ...(am as Record<string, unknown>), include: [...list((am as Record<string, unknown>).include), ...secs] } : [...list(am), ...secs];
       ways.push([`members: ${JSON.stringify(merged)} (${secs.join(' and ')} cross the build: developed with it, they are timed with it)`, { members: merged }]);
     }
-    throw new ToolError(`Developing ${groups.length} group(s) in turn into ${setLabel(s.project, index)} would make the move worse than everyone travelling together (${developed.danger > straight.danger ? `dangers ${straight.danger} → ${developed.danger}; ` : ''}lint close passes ${was.passes} → ${now.passes}${now.steps > was.steps ? `, step-size warnings for ${was.steps} → ${now.steps} performer(s)` : ''}${traded ? ', even with members trading dots' : ''}); nothing changed.${await checkedWays(tryWay, ways)} force: true develops anyway.`);
+    const checked = await checkedWays(tryWay, ways);
+    throw new ToolError(`Developing ${groups.length} group(s) in turn into ${setLabel(s.project, index)} would make the move worse than everyone travelling together (${developed.danger > straight.danger ? `dangers ${straight.danger} → ${developed.danger}; ` : ''}lint close passes ${was.passes} → ${now.passes}${now.steps > was.steps ? `, step-size warnings for ${was.steps} → ${now.steps} performer(s)` : ''}${traded ? ', even with members trading dots' : ''}); nothing changed.${checked.text} force: true develops anyway.`, waysData(checked.list));
   }
   // A build lands (or leaves) in turn: when the groups that cannot make an earlier turn all end up on one count, there is no build.
   const marks = [...new Set(windows.map(w => round(style === 'leave' ? w[0] : w[1])))].sort((x, y) => x - y);
   const oneCount = groups.length > 1 && marks.length < 2;
   if (oneCount && (!args.force || dry)) {
     const ways: [string, Record<string, unknown>][] = dry ? [] : [...(orderArg !== 'clear' ? [['order: "clear" (the order that passes fewest people)', { order: 'clear' }] as [string, Record<string, unknown>]] : []), ...(style !== 'leave' ? [['style: "leave"', { style: 'leave' }] as [string, Record<string, unknown>]] : [])];
-    throw new ToolError(`Developing ${groups.length} group(s) in turn into ${setLabel(s.project, index)} would ${style === 'leave' ? 'have them all leave' : 'land them all'} at count ${marks[0]}${outOfTurn.length ? ` (${outOfTurn.slice(0, 3).join(', ')}${outOfTurn.length > 3 ? '…' : ''} ${style === 'leave' ? 'leave before their turn: they travel farthest' : 'land after their turn: they travel farthest, or wait until no one still travelling will pass their spot'})` : ''}, so there is no build to see; nothing changed.${await checkedWays(tryWay, ways)}`);
+    const checked = await checkedWays(tryWay, ways);
+    throw new ToolError(`Developing ${groups.length} group(s) in turn into ${setLabel(s.project, index)} would ${style === 'leave' ? 'have them all leave' : 'land them all'} at count ${marks[0]}${outOfTurn.length ? ` (${outOfTurn.slice(0, 3).join(', ')}${outOfTurn.length > 3 ? '…' : ''} ${style === 'leave' ? 'leave before their turn: they travel farthest' : 'land after their turn: they travel farthest, or wait until no one still travelling will pass their spot'})` : ''}, so there is no build to see; nothing changed.${checked.text}`, waysData(checked.list));
   }
   const rows = groups.map((g, k) => ({ group: g.name, members: g.ids.length, travels: `${round(windows[k][0])}–${round(windows[k][1])}`, needs: round(needOf.get(g.name)!, 10) }));
   const span = `from count ${round(Math.min(...windows.map(w => w[1])))} to ${round(Math.max(...windows.map(w => w[1])))}`;
@@ -600,21 +603,29 @@ async function develop(args: Record<string, unknown>, ctx: Context, dry = false)
 }
 
 /** The ways through a refusal, each tried first: the ones that pass with their numbers, the others with why not. */
-async function checkedWays(tryWay: TryWay | undefined, ways: [string, Record<string, unknown>][]): Promise<string> {
-  if (!tryWay || !ways.length) return '';
-  const ok: string[] = [], no: string[] = [];
-  for (const [label, alt] of ways) { const r = await tryWay(alt); if (r.ok) ok.push(`${label} (${r.text})`); else no.push(`${label} (${gist(r.text)})`); }
-  return `${ok.length ? ` Ways through (each checked): ${ok.join('; ')}.` : ' None of the usual ways through passes here.'}${no.length ? ` Checked and refused: ${no.join('; ')}.` : ''}`;
+async function checkedWays(tryWay: TryWay | undefined, ways: [string, Record<string, unknown>][]): Promise<{ text: string; list: CheckedWay[] }> {
+  if (!tryWay || !ways.length) return { text: '', list: [] };
+  const ok: string[] = [], no: string[] = [], list: CheckedWay[] = [];
+  for (const [label, alt] of ways) { const r = await tryWay(alt); list.push(wayOf(alt, r.ok, r.ok ? r.text : gist(r.text))); if (r.ok) ok.push(`${label} (${r.text})`); else no.push(`${label} (${gist(r.text)})`); }
+  return { text: `${ok.length ? ` Ways through (each checked): ${ok.join('; ')}.` : ' None of the usual ways through passes here.'}${no.length ? ` Checked and refused: ${no.join('; ')}.` : ''}`, list };
 }
+/** A way through as the arguments to change: `args` to add or replace, `omit` to leave out (an unset field). */
+interface CheckedWay { args: Record<string, unknown>; omit?: string[]; passes: boolean; result: string }
+const wayOf = (alt: Record<string, unknown>, passes: boolean, result: string): CheckedWay => {
+  const omit = Object.keys(alt).filter(k => alt[k] === undefined);
+  return { args: Object.fromEntries(Object.entries(alt).filter(([, v]) => v !== undefined)), ...(omit.length ? { omit } : {}), passes, result };
+};
+/** The ways through of a refusal as data: those that pass, then those checked and refused. */
+const waysData = (list: CheckedWay[]) => list.length ? { waysThrough: list.filter(w => w.passes).map(({ passes: _p, ...w }) => w), refused: list.filter(w => !w.passes).map(({ passes: _p, ...w }) => w) } : undefined;
 
 /** Why a development has no room a beat apart, and the ways through, each checked, with their numbers. */
-async function noRoom(s: Sess, draft: Project, index: number, style: string, by: string, groups: Group[], needOf: Map<string, number>, tripOf: Map<string, number>, C: number, beat: number, short: Short, borrowed: number, forms: number, tryWay?: TryWay): Promise<string> {
+async function noRoom(s: Sess, draft: Project, index: number, style: string, by: string, groups: Group[], needOf: Map<string, number>, tripOf: Map<string, number>, C: number, beat: number, short: Short, borrowed: number, forms: number, tryWay?: TryWay): Promise<{ text: string; list: CheckedWay[] }> {
   const mi = index - 1, K = groups.length, needs = groups.map(g => needOf.get(g.name)!), what = by === 'member' ? 'members' : by === 'form' ? 'forms' : 'sections';
   const slowest = [...groups].sort((a, b) => needOf.get(b.name)! - needOf.get(a.name)!).slice(0, 3);
   const beats = beat === 1 ? 'a count' : `a beat (${round(beat)} counts)`;
   const spread = short.slots > 1 ? `${short.slots} arrivals${short.size > 1 ? ` of ${short.size}` : ''} would come ${round(short.gapMax)} count(s) apart` : 'not even two arrivals fit';
   const head = `No room to develop ${K} ${what} in turn ${beats} apart into ${setLabel(s.project, index)}: the move has ${C} counts, the slowest need most of them at their step limit (${slowest.map(g => `${g.name} ${round(needOf.get(g.name)!, 10)} counts for ${round(tripOf.get(g.name)!, 10)} yd`).join(', ')}), and ${spread}.`;
-  if (!tryWay) return head;
+  if (!tryWay) return { text: head, list: [] };
   // Each family of ways is tried in order; the first that passes is offered.
   type Way = { label: string; alt: Record<string, unknown>; why: string };
   const families: Way[][] = [];
@@ -635,20 +646,20 @@ async function noRoom(s: Sess, draft: Project, index: number, style: string, by:
   if (style !== 'leave' && widestGap('leave', slotNeeds('leave', needs, short.size), C) >= beat - 1e-9) families.push([{ label: 'style: "leave"', alt: { style: 'leave' }, why: 'they peel off in turn and land together' }]);
   const g = Math.max(.25, Math.floor(short.gapMax * 4) / 4);
   families.push([{ label: `gap: ${g}`, alt: { gap: g }, why: 'lands them that far apart anyway: a ripple more than a build' }]);
-  const ok: string[] = [], no: string[] = [];
+  const ok: string[] = [], no: string[] = [], list: CheckedWay[] = [];
   let borrowed1 = 0;
   for (const fam of families) {
-    let refused = '';
-    const hit = await (async () => { for (const w of fam) { const r = await tryWay(w.alt); if (r.ok) return { w, r }; refused ||= `${w.label} (${gist(r.text)})`; } return undefined; })();
-    if (hit) { ok.push(`${hit.w.label} (${hit.w.why}; ${hit.r.text})`); if ('borrow' in hit.w.alt) borrowed1 = Number(hit.w.alt.borrow); }
-    else if (refused) no.push(refused);
+    let refused = '', first: CheckedWay | undefined;
+    const hit = await (async () => { for (const w of fam) { const r = await tryWay(w.alt); if (r.ok) return { w, r }; if (!refused) { refused = `${w.label} (${gist(r.text)})`; first = wayOf(w.alt, false, gist(r.text)); } } return undefined; })();
+    if (hit) { ok.push(`${hit.w.label} (${hit.w.why}; ${hit.r.text})`); list.push(wayOf(hit.w.alt, true, `${hit.w.why}; ${hit.r.text}`)); if ('borrow' in hit.w.alt) borrowed1 = Number(hit.w.alt.borrow); }
+    else if (refused) { no.push(refused); list.push(first!); }
   }
   // A borrow that lands off the beat: the smallest that keeps the downbeat, if one passes.
   const downbeat = (n: number) => /downbeat/.test(arrivalBeat(draft, mi, n));
   if (prev && borrowed1 && downbeat(0) && !downbeat(borrowed1)) {
     for (const n of borrows.filter(n => n > borrowed1 && downbeat(n)).slice(0, 2)) {
       const r = await tryWay({ borrow: n });
-      if (r.ok) { ok.push(`borrow: ${n} keeps the downbeat (${setLabel(draft, mi)} arrives ${arrivalBeat(draft, mi, n)}; ${r.text})`); break; }
+      if (r.ok) { ok.push(`borrow: ${n} keeps the downbeat (${setLabel(draft, mi)} arrives ${arrivalBeat(draft, mi, n)}; ${r.text})`); list.push(wayOf({ borrow: n }, true, `keeps the downbeat (${setLabel(draft, mi)} arrives ${arrivalBeat(draft, mi, n)}); ${r.text}`)); break; }
     }
   }
   // A nearer picture: how much shorter the slowest trips must be for arrivals a beat apart, as asked (a design change, not tried).
@@ -662,7 +673,7 @@ async function noRoom(s: Sess, draft: Project, index: number, style: string, by:
     }
     if (yards > 0) nearer = ` Or bring the picture nearer (not tried: it is a new picture): the slowest trips (${who.slice(0, 3).map(n => `${n} ${round(tripOf.get(n)!, 10)} yd`).join(', ')}) would each need to be about ${round(yards + .05, 10)} yd shorter.`;
   }
-  return `${head}${ok.length ? ` Ways through (each checked): ${ok.join('; ')}.` : ' None of the usual ways through passes here.'}${no.length ? ` Checked and refused: ${no.join('; ')}.` : ''}${nearer}`;
+  return { text: `${head}${ok.length ? ` Ways through (each checked): ${ok.join('; ')}.` : ' None of the usual ways through passes here.'}${no.length ? ` Checked and refused: ${no.join('; ')}.` : ''}${nearer}`, list };
 }
 
 function splitMove(draft: Project, index: number, breaks: number[], groups: Group[], windows: [number, number][], base: string): { name: string; at: number }[] {
@@ -1068,7 +1079,7 @@ const placementsS = { type: 'array', items: { type: 'object' }, description: 'Op
 export const phraseTools: Tool<Context>[] = [
   {
     name: 'staggered_development', title: 'Staggered development',
-    description: 'Develops a picture over a phrase, as drill writers stage a build: the sections (or forms, or single members) reach the new picture in turn instead of all at once. Give placements to place the picture first (as form_place), or develop the move into a set already placed. style: "arrive" (everyone leaves together and the groups land in turn, default), "leave" (the groups peel off in turn and land together), "canon" (equal travel, staggered), "grow" (the form builds member by member, from its centre out unless order says otherwise). by: section (default), form or member. order: clear (default for sections and forms: the order that passes fewest people), nearest-first, farthest-first, front-to-back, back-to-front, side1-to-side2, side2-to-side1, center-out, outside-in, or a list of group names. Arrivals come a whole number of beats apart, as wide as every group’s stride limit allows, or when that is worse the widest whole-beat gap that passes (data.widestPassing; gap asks for fewer); single members land in small groups (size), and a group that cannot make its turn lands later than it (long trips land last). Members of a section trade dots when that keeps the ones landing first from being walked through by the ones still travelling: each spot keeps its turn, facing and slot in its form, and who fills it changes (winds and guard only, never role holders, pinned members, or anyone holding or on a drawn path in the move out; kept only if the move out gets no worse; reassign: false keeps every dot). When there is no room a beat apart, or the development would make the move worse, it says why and lists the ways through it has tried and that pass (size, by form, borrow with the beat the set before then lands on, style "leave", a smaller gap), the ones it tried that fail, and how much nearer a picture would need to be. It keeps a development only if it adds no danger and no lint close pass or step-size warning; passing inside the interval is reported. borrow takes counts from the move before (checked the same way there; the summary names the beat that set now lands on). sets: true writes a set at each arrival (at most six), so the development reads in the drill book; cues timed in the moves keep their counts in the show (a cue crossing a new boundary moves whole into one move, and is reported). Reports each group’s window, the passes travelling together and developed, and the move’s lint.',
+    description: 'Develops a picture over a phrase, as drill writers stage a build: the sections (or forms, or single members) reach the new picture in turn instead of all at once. Give placements to place the picture first (as form_place), or develop the move into a set already placed. style: "arrive" (everyone leaves together and the groups land in turn, default), "leave" (the groups peel off in turn and land together), "canon" (equal travel, staggered), "grow" (the form builds member by member, from its centre out unless order says otherwise). by: section (default), form or member. order: clear (default for sections and forms: the order that passes fewest people), nearest-first, farthest-first, front-to-back, back-to-front, side1-to-side2, side2-to-side1, center-out, outside-in, or a list of group names. Arrivals come a whole number of beats apart, as wide as every group’s stride limit allows, or when that is worse the widest whole-beat gap that passes (data.widestPassing; gap asks for fewer); single members land in small groups (size), and a group that cannot make its turn lands later than it (long trips land last). Members of a section trade dots when that keeps the ones landing first from being walked through by the ones still travelling: each spot keeps its turn, facing and slot in its form, and who fills it changes (winds and guard only, never role holders, pinned members, or anyone holding or on a drawn path in the move out; kept only if the move out gets no worse; reassign: false keeps every dot). When there is no room a beat apart, or the development would make the move worse, it says why and lists the ways through it has tried and that pass (size, by form, borrow with the beat the set before then lands on, style "leave", a smaller gap), the ones it tried that fail, and how much nearer a picture would need to be (also as error.details: waysThrough and refused, each with args to change, omit and the result). It keeps a development only if it adds no danger and no lint close pass or step-size warning; passing inside the interval is reported. borrow takes counts from the move before (checked the same way there; the summary names the beat that set now lands on). sets: true writes a set at each arrival (at most six), so the development reads in the drill book; cues timed in the moves keep their counts in the show (a cue crossing a new boundary moves whole into one move, and is reported). Reports each group’s window, the passes travelling together and developed, and the move’s lint.',
     inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to develop.' }, placements: placementsS, members: { description: 'Who develops (default: the placed members, or everyone who moves).' }, style: S.enum(['arrive', 'leave', 'canon', 'grow']), by: S.enum(['section', 'form', 'member']), order: { description: 'Order of the groups: a keyword or a list of group names.' }, size: S.int('Groups (or members) that land together in each arrival: default 1 for sections and forms, and for members the fewest that leaves a beat between arrivals.', { minimum: 1 }), gap: S.num('Counts between successive arrivals (or departures); default as wide as strides allow, in whole beats, else the widest that passes. A gap under a beat is a ripple, written only when asked. Sections or forms under 0.6 s apart read from the box as one ripple: the summary says so and checks gap, size and by changes that space them out (data.readsAsRipple).'), sets: S.bool('Write a set at each arrival.'), borrow: S.int('Counts to take from the move before: the set before arrives that much earlier and the development starts sooner (the show keeps its length).', { minimum: 1 }), force: S.bool('Develop even when it adds close passes or dangers against everyone travelling together (refused otherwise).'), reassign: S.bool('Let members of a section trade dots so the build lands cleanly (default true; false keeps every dot).'), name: S.str('Base name for the arrival sets.'), image: S.bool(), imageWidth: S.int() }, ['session', 'set']),
     run: async (args, ctx) => develop(args, ctx) as Promise<{ summary: string; data: Record<string, unknown> }>,
   },

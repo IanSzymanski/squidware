@@ -23,6 +23,8 @@ const session = { type: 'string', description: 'Session ID.' };
 const setRef = { type: ['integer', 'string'], description: 'Destination set: number (1 = opening), ID or name.' };
 const memberSel = { description: 'Performers: labels, ranges (S1-S12), sections, groups, role:<name>, "all" (not the fixed front ensemble) or "everyone"; a list or {include, exclude}. List order matters for keep-order.' };
 const lengthS = { type: ['number', 'string'], description: 'Yards, or text with a unit: "2 steps", "4 yd", "10 ft".' };
+// dots_shift and move_transform read a bare number as steps unless unit says yards.
+export const shiftS = { type: ['number', 'string'], description: 'Steps (8 to 5) for a bare number, or yards with unit: "yards"; text with a unit also works: "4 steps", "2.5 yd".' };
 const pointS = { description: 'Point: {x, y} yards (x from the Side 1 goal line, y from the back sideline toward the audience) or drill text "S1 4 outside 40, 8 behind front hash", "50, FH", "S2 2 in 35, on BH".' };
 export const shapeSchema = {
   type: 'object', additionalProperties: true, required: ['type'],
@@ -871,7 +873,7 @@ export const formTools: Tool<Context>[] = [
   {
     name: 'dots_shift', title: 'Shift dots',
     description: 'Moves performers in a set by a relative amount, in steps or yards along field axes: {forward: 4} (toward the audience), back, toward "side 1"/"side 2" (left/right on the chart). The whole group must stay on the field.',
-    inputSchema: S.obj({ session, set: setRef, members: memberSel, forward: lengthS, back: lengthS, side1: lengthS, side2: lengthS, unit: S.enum(['steps', 'yards'], 'Unit for bare numbers (default steps).'), keepPaths: S.bool() }, ['session', 'set', 'members']),
+    inputSchema: S.obj({ session, set: setRef, members: memberSel, forward: shiftS, back: shiftS, side1: shiftS, side2: shiftS, unit: S.enum(['steps', 'yards'], 'Unit for bare numbers (default steps).'), keepPaths: S.bool() }, ['session', 'set', 'members']),
     run(args, ctx) {
       const s = sessionOf(ctx, args), index = setIndex(s.project, args.set), unit = (args.unit as 'steps' | 'yards') ?? 'steps';
       const v = (k: string) => args[k] === undefined ? 0 : length(args[k] as never, unit, k);

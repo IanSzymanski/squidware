@@ -224,7 +224,7 @@ async function clearLint(s: Session, base: Project, index: number, rule: LintRul
       groupOf: (id: string) => { const f = formOf(id); if (f) return { name: f.name, ids: f.members.map(m => m.performerId) }; const sec = base.sections.find(x => x.id === person.get(id)!.sectionId); return sec ? { name: sec.name, ids: base.performers.filter(x => x.sectionId === sec.id).map(x => x.id) } : undefined; },
       free: (id: string) => !grouped.has(id) && !s.fixed.has(id),
     };
-    const r = rule === 'step-size' ? searchStepFixes({ ...common, passing: roomNeed, members: targets.map(x => x.ids[0]), group: moveTempo(project, mi).group })
+    const r = rule === 'step-size' ? searchStepFixes({ ...common, passing: roomNeed, members: targets.map(x => x.ids[0]), group: moveTempo(project, mi).group, sectionOf: id => base.sections.find(x => x.id === person.get(id)?.sectionId)?.name ?? '' })
       : searchPassFixes({ ...common, passing: rule === 'close-pass' ? closeNeed : roomNeed, pairs: targets.map(x => x.ids as [string, string]) });
     searched += performance.now() - t0;
     return r;
@@ -246,13 +246,13 @@ async function clearLint(s: Session, base: Project, index: number, rule: LintRul
   const nextLintBefore = lintTally(s, base, index + 1), crampedBefore = crampedPairs(s, base, index).length;
   let nextBefore: number | undefined;
   const nextScore = async (project: Project) => { const r = await analyzeMove(project, index + 1, undefined, undefined, s); return r.error ? Infinity : score(r.issues); };
-  type Checked = State & { text: string; pair: string; yards: [number, number]; changes: Change[]; order: number };
+  type Checked = State & { text: string; pair: string; yards: [number, number]; changes: Change[]; order: number; lone?: boolean };
   // The full analysis is the slow part: at most 24 per call, 6 when the move has more trouble than a repair can clear.
   let analyses = 0, checks = 0;
   const cap = metric(start.lint) > 6 ? 6 : 24, checkCap = metric(start.lint) > 6 ? 12 : 60;
   // A fix is kept only if it lowers the warning's count from the state it starts from, no other rule worse, no danger or
   // step-size finding added, and the findings up by no more than the passes it cleared (a cleared pass may stay inside the interval).
-  const check = async (from: State, changes: Change[], text: string, pair: string, yards: [number, number], order = 0): Promise<Checked | undefined> => {
+  const check = async (from: State, changes: Change[], text: string, pair: string, yards: [number, number], order = 0, lone = false): Promise<Checked | undefined> => {
     if (++checks > checkCap) return undefined;
     let project: Project; try { project = validateProject(apply(from.project, changes)); } catch { return undefined; }
     const lint = lintTally(s, project, index), was = from.lint;
@@ -264,7 +264,7 @@ async function clearLint(s: Session, base: Project, index: number, rule: LintRul
     const full = await analyzeMove(project, index, undefined, undefined, s);
     if (full.error || dangers(full.issues) > dangers(from.issues) || strides(full.issues) > strides(from.issues) || full.issues.length > from.issues.length + (pairsRule ? metric(was) - metric(lint) : 0)) return undefined;
     if (dotsMoved && index + 1 < base.sets.length) { nextBefore ??= await nextScore(base); if (await nextScore(project) > nextBefore) return undefined; }
-    return { project, lint, issues: full.issues, text, pair, yards, changes, order };
+    return { project, lint, issues: full.issues, text, pair, yards, changes, order, lone };
   };
   // Round one: up to three checked fixes per pair (or member), each from the move as it is. Then, fix by fix, the best for the
   // first left, searched again on the move as fixed so far, until none is left or none of the rest can be cleared.
@@ -275,13 +275,13 @@ async function clearLint(s: Session, base: Project, index: number, rule: LintRul
   for (const f of first.fixes) {
     const tries = first.fixes.filter(x => x.pair === f.pair && firstChecked.has(x.text)).length;
     if (singles.filter(x => x.pair === f.pair).length >= 3 || tries >= 5) continue;
-    const c = await check(start, f.changes, f.text, f.pair, [f.before, f.after], first.fixes.indexOf(f)); firstChecked.set(f.text, c); if (c) singles.push(c);
+    const c = await check(start, f.changes, f.text, f.pair, [f.before, f.after], first.fixes.indexOf(f), !!f.lone); firstChecked.set(f.text, c); if (c) singles.push(c);
   }
   const steps: Checked[] = [];
   let state: State = start, fixes = first.fixes;
   for (let round = 0; round < 6; round++) {
     let took: Checked | undefined;
-    for (const f of fixes.slice(0, 12)) { took = round === 0 && firstChecked.has(f.text) ? firstChecked.get(f.text) : await check(state, f.changes, f.text, f.pair, [f.before, f.after]); if (took) break; }
+    for (const f of fixes.slice(0, 12)) { took = round === 0 && firstChecked.has(f.text) ? firstChecked.get(f.text) : await check(state, f.changes, f.text, f.pair, [f.before, f.after], 0, !!f.lone); if (took) break; }
     if (!took) break;
     steps.push(took); state = took;
     const left = targetsIn(state.project);
@@ -289,10 +289,10 @@ async function clearLint(s: Session, base: Project, index: number, rule: LintRul
     fixes = search(state.project, left).fixes;
   }
   const offered: Checked[] = [];
-  if (steps.length > 1) offered.push({ ...state, text: steps.map(x => x.text).join('; '), pair: steps.map(x => x.pair).join(', '), yards: [Math.min(...steps.map(x => x.yards[0])), Math.min(...steps.map(x => x.yards[1]))], changes: steps.flatMap(x => x.changes), order: -1 });
+  if (steps.length > 1) offered.push({ ...state, text: steps.map(x => x.text).join('; '), pair: steps.map(x => x.pair).join(', '), yards: [Math.min(...steps.map(x => x.yards[0])), Math.min(...steps.map(x => x.yards[1]))], changes: steps.flatMap(x => x.changes), order: -1, lone: steps.some(x => x.lone) });
   for (const c of singles) if (!offered.some(o => o.text === c.text)) offered.push(c);
-  // Pairs: the fewest people changed. Steps: the search's own order, a form leaving together before one member alone.
-  offered.sort((a, b) => dangers(a.issues) - dangers(b.issues) || strides(a.issues) - strides(b.issues) || metric(a.lint) - metric(b.lint) || a.lint.passes - b.lint.passes || (pairsRule ? a.changes.length - b.changes.length : a.order - b.order) || a.issues.length - b.issues.length);
+  // Pairs: a member kept with its form, then the fewest people changed. Steps: the search's own order, a form leaving together first.
+  offered.sort((a, b) => dangers(a.issues) - dangers(b.issues) || strides(a.issues) - strides(b.issues) || metric(a.lint) - metric(b.lint) || a.lint.passes - b.lint.passes || Number(!!a.lone) - Number(!!b.lone) || (pairsRule ? a.changes.length - b.changes.length : a.order - b.order) || a.issues.length - b.issues.length);
   offered.splice(max);
   if (register) s.suggestions.clear();
   const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -347,11 +347,11 @@ function shiftAt(project: Project, index: number, ids: string[], dy: number): Pr
 async function clearPhasing(s: Session, base: Project, index: number, max: number) {
   const profile = profileFor(s, base), w = phasingWarnings(s, profile, base, index)[0];
   if (!w) return { summary: `No phasing warning at ${setLabel(base, index)}.`, data: { suggestions: [] } };
-  const gap = Number(w.data!.yards), limit = Number(w.data!.limit), behind = w.data!.battery === 'behind', STEP = 5 / 8;
+  const gap = Number(w.data!.yards), exact = phasingGap(s, base, index, false), limit = Number(w.data!.limit), behind = w.data!.battery === 'behind', STEP = 5 / 8;
   const kind = new Map(base.performers.map(p => [p.id, kindOf(base, s, p)])), pos = base.sets[index].positions;
   const battery = base.performers.filter(p => kind.get(p.id) === 'battery' && pos[p.id]).map(p => p.id), winds = base.performers.filter(p => (kind.get(p.id) === 'brass' || kind.get(p.id) === 'woodwind') && pos[p.id]).map(p => p.id);
-  // Whole steps, a little past the limit; y grows toward the audience.
-  const need = Math.max(1, Math.ceil((gap - limit + .05) / STEP - 1e-9)), toward = behind ? 1 : -1;
+  // The fewest whole steps that bring it within the limit; y grows toward the audience.
+  const need = Math.max(1, Math.ceil((exact - limit) / STEP - 1e-9)), toward = behind ? 1 : -1;
   const fwd = (d: number) => d > 0 ? 'forward' : 'back', st = (k: number) => `${k} step${k === 1 ? '' : 's'}`;
   const ways: { text: string; shifts: [string[], number][] }[] = [
     ...[need, need + 1, need + 2].map(k => ({ text: `The battery moves ${st(k)} ${fwd(toward)} as a block`, shifts: [[battery, toward * k * STEP]] as [string[], number][] })),
@@ -363,22 +363,55 @@ async function clearPhasing(s: Session, base: Project, index: number, max: numbe
   const tallyOf = (project: Project) => { const by: Record<string, number> = {}; for (const x of lint({ ...s, project } as Session, profile, { sets: moves.length ? [...new Set([index, ...moves])] : [index] }).warnings) if (x.severity === 'warning') by[x.rule] = (by[x.rule] ?? 0) + weightOf(x); return by; };
   const findings = async (project: Project) => Promise.all(moves.map(async k => (await analyzeMove(project, k, undefined, undefined, s)).issues));
   const lintBefore = tallyOf(base), before = await findings(base), dangers = (i: TransitionIssue[]) => i.filter(x => x.severity === 'danger').length, strides = (i: TransitionIssue[]) => i.filter(x => x.type === 'stride').length;
-  const kept: { text: string; project: Project; issues: TransitionIssue[][]; people: number; yards: number }[] = [], refused: string[] = [];
-  for (const way of ways) {
+  const kept: { text: string; project: Project; issues: TransitionIssue[][]; people: number; yards: number; paired: boolean }[] = [];
+  const worseOf = (project: Project) => { const now = tallyOf(project); return Object.entries(now).filter(([r, n]) => r !== 'phasing' && n > (lintBefore[r] ?? 0)); };
+  // A shift that only adds close passes or guard pairs gets the validated fix for each move it made worse, as a writer would.
+  const withFix = async (start: Project) => {
+    let project = start; const texts: string[] = [];
+    for (const k of moves) for (const rule of ['close-pass', 'guard-spacing-move'] as const) {
+      const w = (p: Project) => moveLintWarnings(s, p, k).filter(x => x.rule === rule), n = (p: Project) => w(p).reduce((a, x) => a + weightOf(x), 0);
+      if (n(project) <= n(base)) continue;
+      // Only the pairs the shift brought in are searched.
+      const pairs = (p: Project) => w(p).flatMap(x => ((x.data?.pairs ?? []) as { pair: string }[]).map(q => q.pair)), had = new Set(pairs(base)), fresh = pairs(project).filter(x => !had.has(x));
+      const best = (await clearLint(s, project, k, rule, fresh.length ? fresh : undefined, 3, false)).found[0];
+      if (!best) return undefined;
+      project = best.project; texts.push(`${best.entry.description} in the move into Set ${k + 1}`);
+    }
+    return texts.length ? { project, texts } : undefined;
+  };
+  // Each way's refusal, in the order tried; a shift that only adds passes waits for the pass fix below.
+  const why = new Map<number, string>(), passOnly: { n: number; project: Project; added: number }[] = [];
+  const consider = async (n: number, text: string, project: Project, extra: number) => {
+    const way = ways[n], after = await findings(project), bad = moves.map((k, m) => dangers(after[m]) > dangers(before[m]) ? `dangers ${dangers(before[m])} → ${dangers(after[m])} into ${setLabel(base, k)}` : strides(after[m]) > strides(before[m]) ? `step-size findings ${strides(before[m])} → ${strides(after[m])} into ${setLabel(base, k)}` : after[m].length > before[m].length ? `findings ${before[m].length} → ${after[m].length} into ${setLabel(base, k)}` : '').filter(Boolean);
+    if (bad.length) { why.set(n, `${text}: ${bad.join(', ')}`); return false; }
+    kept.push({ text, project, issues: after, people: way.shifts.reduce((a, [ids]) => a + ids.length, 0) + extra, yards: way.shifts.reduce((a, [ids, dy]) => a + ids.length * Math.abs(dy), 0), paired: extra > 0 });
+    return true;
+  };
+  for (const [n, way] of ways.entries()) {
     let project: Project | undefined = base;
     for (const [ids, dy] of way.shifts) project = project && shiftAt(project, index, ids, dy);
-    if (!project) { refused.push(`${way.text}: leaves the field or breaks group movement`); continue; }
-    if (phasingWarnings(s, profile, project, index).length) { refused.push(`${way.text}: still too far apart`); continue; }
-    const now = tallyOf(project), worse = Object.entries(now).filter(([r, n]) => r !== 'phasing' && n > (lintBefore[r] ?? 0)).map(([r, n]) => `${r} ${lintBefore[r] ?? 0} → ${n}`);
-    if (worse.length) { refused.push(`${way.text}: ${worse.join(', ')}`); continue; }
-    const after = await findings(project), bad = moves.map((k, n) => dangers(after[n]) > dangers(before[n]) ? `dangers ${dangers(before[n])} → ${dangers(after[n])} into ${setLabel(base, k)}` : strides(after[n]) > strides(before[n]) ? `step-size findings ${strides(before[n])} → ${strides(after[n])} into ${setLabel(base, k)}` : after[n].length > before[n].length ? `findings ${before[n].length} → ${after[n].length} into ${setLabel(base, k)}` : '').filter(Boolean);
-    if (bad.length) { refused.push(`${way.text}: ${bad.join(', ')}`); continue; }
-    kept.push({ text: way.text, project, issues: after, people: way.shifts.reduce((a, [ids]) => a + ids.length, 0), yards: way.shifts.reduce((a, [ids, dy]) => a + ids.length * Math.abs(dy), 0) });
+    if (!project) { why.set(n, `${way.text}: leaves the field or breaks group movement`); continue; }
+    if (phasingWarnings(s, profile, project, index).length) { why.set(n, `${way.text}: still too far apart`); continue; }
+    const worse = worseOf(project);
+    if (worse.length) {
+      why.set(n, `${way.text}: ${worse.map(([r, m]) => `${r} ${lintBefore[r] ?? 0} → ${m}`).join(', ')}`);
+      if (worse.every(([r]) => r === 'close-pass' || r === 'guard-spacing-move')) passOnly.push({ n, project, added: worse.reduce((a, [r, m]) => a + m - (lintBefore[r] ?? 0), 0) });
+      continue;
+    }
+    await consider(n, way.text, project, 0);
   }
+  // With no shift clean on its own, the ones that add fewest passes get those passes fixed (two tried, the first that holds kept).
+  if (!kept.length) for (const c of passOnly.sort((x, y) => x.added - y.added || x.n - y.n).slice(0, 2)) {
+    const fix = await withFix(c.project);
+    if (!fix) { why.set(c.n, `${why.get(c.n)} (no validated fix clears the pass)`); continue; }
+    if (phasingWarnings(s, profile, fix.project, index).length || worseOf(fix.project).length) { why.set(c.n, `${why.get(c.n)} (the pass fix adds other lint)`); continue; }
+    if (await consider(c.n, `${ways[c.n].text}; ${fix.texts.join('; ')}`, fix.project, fix.texts.length)) { why.delete(c.n); break; }
+  }
+  const refused = [...why].sort((x, y) => x[0] - y[0]).map(([, t]) => t);
   s.suggestions.clear();
   const total = (i: TransitionIssue[][]) => i.reduce((a, x) => a + x.length, 0);
-  // The fewest findings, then the fewest people moved, the least.
-  kept.sort((a, b) => total(a.issues) - total(b.issues) || a.people - b.people || a.yards - b.yards);
+  // The fewest findings, a shift alone before one that needs a pass fixed, then the fewest people moved, the least.
+  kept.sort((a, b) => total(a.issues) - total(b.issues) || Number(a.paired) - Number(b.paired) || a.people - b.people || a.yards - b.yards);
   const out = kept.slice(0, max).map((k, n) => {
     const id = `R${index}.${n + 1}`, apart = phasingGap(s, k.project, index);
     s.suggestions.set(id, { id, label: k.text, project: k.project, moveIndex: index - 1, summary: {} });
@@ -389,9 +422,10 @@ async function clearPhasing(s: Session, base: Project, index: number, max: numbe
   return { summary: `${head}. ${out.length} validated fix(es); best: ${out[0].description} (${gap} → ${out[0].yards.after} yd apart; findings ${out[0].findingsBefore} → ${out[0].findingsAfter} in the moves into and out of the set; no other lint warning added). Apply with repair_apply.`, data: { suggestions: out, ...(refused.length ? { refused } : {}) } };
 }
 /** The battery's front-to-back distance from the winds at a set, median to median. */
-function phasingGap(s: Pick<Session, 'fixed'>, project: Project, index: number) {
+function phasingGap(s: Pick<Session, 'fixed'>, project: Project, index: number, rounded = true) {
   const pos = project.sets[index].positions, kind = new Map(project.performers.map(p => [p.id, kindOf(project, s as Session, p)]));
   const y = (k: (x: string) => boolean) => median(project.performers.filter(p => k(kind.get(p.id)!) && pos[p.id]).map(p => pos[p.id].y));
+  if (!rounded) return Math.abs(y(k => k === 'battery') - y(k => k === 'brass' || k === 'woodwind'));
   return Math.round(Math.abs(y(k => k === 'battery') - y(k => k === 'brass' || k === 'woodwind')) * 10) / 10;
 }
 
@@ -448,7 +482,7 @@ export const analysisTools: Tool<Context>[] = [
   {
     name: 'repair_suggest', title: 'Suggest repairs',
     description: 'Proposes concrete, validated fixes for the findings in the move into a set. Strategies: stagger (hold-then-go or arrive-early for one performer of a pair), detour (bow one path ±1–3 yd), nudge (for the last few percent: a destination moved up to about half a yard, toward the start for a step just over the limit, or sideways for a pass just inside the passing distance; or a held start released a count or two sooner), swap (exchange two same-section destinations), reassign (joint minimum-travel re-assignment of the cluster around the finding, same destination dots), clear-lane (stagger or bow a nearby third performer), wave (staggered departures for the whole group along its direction of travel, for systemic compression), regroup (a whole crossing form or section leaves late or arrives early, so two groups pass at different times), sequence (the sections in the findings leave in turn: "Tenors leave first; Bass drums hold 4", chosen within stride limits), revoice (a crossing placement re-assigned on its own dots with its sections kept together and the order and direction that pass fewest people, as form_place assign voiced), section-reassign (joint minimum-travel re-assignment of a whole section to its own dots), extend (add counts to the move: changes the show’s timing), combined (the validated fixes that change different people applied together while each still helps, such as two nudges in one suggestion; and a greedy sequence of the best local fixes). Every suggestion is validated: it must lower the findings and may not add or worsen a step-size or close-pass lint warning in the move. Each suggestion lists the findings before and after and a diff; apply one with repair_apply.',
-    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to repair.' }, strategies: S.arr(S.enum(['stagger', 'detour', 'nudge', 'swap', 'reassign', 'clear-lane', 'wave', 'regroup', 'sequence', 'revoice', 'section-reassign', 'extend', 'combined'])), maxSuggestions: S.int('Default 8.'), lint: S.enum(['close-pass', 'guard-spacing-move', 'step-size', 'phasing'], 'Clear this lint warning instead of lowering the findings. close-pass and guard-spacing-move (pairs with guard inside the equipment room in the move): for each pair, staggers and window shifts, bows (timed members too), nudges and the form\'s timing, alone and two at a time. step-size: for each member over the limit, more time (their form leaving earlier with them, or they alone; a later landing last), a bow travelled straight, or the dot up to a yard closer. phasing (the battery too far in front of or behind the winds at the set): the battery, the winds or both moved whole steps front to back as a block, checked on the moves on both sides and by drill_lint. Every fix is checked: it must lower the warning\'s count and add no danger, step-size finding or other warning; data.room gives the most room (or smallest step) any change found for each pair or member.'), pairs: S.arr(S.str(), 'With lint close-pass or guard-spacing-move: only these pairs ("CL8/SD3").'), members: S.arr(S.str(), 'With lint step-size: only these members ("T6").') }, ['session', 'set']),
+    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to repair.' }, strategies: S.arr(S.enum(['stagger', 'detour', 'nudge', 'swap', 'reassign', 'clear-lane', 'wave', 'regroup', 'sequence', 'revoice', 'section-reassign', 'extend', 'combined'])), maxSuggestions: S.int('Default 8.'), lint: S.enum(['close-pass', 'guard-spacing-move', 'step-size', 'phasing'], 'Clear this lint warning instead of lowering the findings. close-pass and guard-spacing-move (pairs with guard inside the equipment room in the move): for each pair, staggers and window shifts, bows (timed members too), nudges and the form\'s timing, alone and two at a time; one member timed 4 counts or more away from the form it travels with comes after the rest. step-size: for each member over the limit, more time (their form leaving earlier with them, or they alone; a later landing last), a bow travelled straight, or the dot up to a yard closer. phasing (the battery too far in front of or behind the winds at the set): the battery, the winds or both moved whole steps front to back as a block, checked on the moves on both sides and by drill_lint; when every shift only adds a close pass or guard pair, the one adding fewest comes with that pass’s validated fix. Every fix is checked: it must lower the warning\'s count and add no danger, step-size finding or other warning; data.room gives the most room (or smallest step) any change found for each pair or member.'), pairs: S.arr(S.str(), 'With lint close-pass or guard-spacing-move: only these pairs ("CL8/SD3").'), members: S.arr(S.str(), 'With lint step-size: only these members ("T6").') }, ['session', 'set']),
     async run(args, ctx) {
       const s = sessionOf(ctx, args), base = s.project, index = setIndex(base, args.set);
       // Phasing is judged at the set itself, Set 1 included.

@@ -1197,6 +1197,8 @@ describe('round 8: builds that land', () => {
     // A single section has nothing to stagger: the way through is checked before it is offered.
     const one = await fails('staggered_development', { session: await crossed(), set: 2, members: 'Trumpets' });
     expect(one.message).toMatch(/^Only one section travels \(Trumpets\): nothing to land in turn\. Ways through \(each checked\): by: "member" \(6 arrivals 1 count\(s\) apart, lint close passes 15 → 0, 6 members trade dots\)\.$/);
+    // The same ways as data: the arguments to change and what the check found.
+    expect(one.details).toEqual({ waysThrough: [{ args: { by: 'member' }, result: '6 arrivals 1 count(s) apart, lint close passes 15 → 0, 6 members trade dots' }], refused: [] });
     // The way through, called as offered, is the build the check made.
     const way = await call('staggered_development', { session: await crossed(), set: 2, members: 'Trumpets', by: 'member' });
     expect(way).toMatchObject({ arrivals: 6, gap: 1, closePasses: { lintBefore: 15, lintAfter: 0 } });
@@ -1285,6 +1287,8 @@ describe('round 8: builds that land', () => {
     const order = ['Trumpets', 'Mellophones'];
     const no = await fails('staggered_development', { session, set: 2, members: 'brass', order });
     expect(no.message).toMatch(/would land them all at count 32 \(Trumpets land after their turn: they travel farthest, or wait until no one still travelling will pass their spot\), so there is no build to see; nothing changed\. Ways through \(each checked\): style: "leave" \(2 departures 15 count\(s\) apart, lint close passes 0 → 0\)\. Checked and refused: order: "clear" .*\(all land at count 32: no build\)\.$/);
+    expect(no.details.waysThrough.map((w: Out) => w.args)).toEqual([{ style: 'leave' }]);
+    expect(no.details.refused[0]).toMatchObject({ args: { order: 'clear' }, result: expect.stringMatching(/no build/) });
     const forced = await server.call('staggered_development', { session, set: 2, members: 'brass', order, force: true }) as Out;
     expect(forced.content[0].text).toMatch(/Every group lands at count 32, so there is no build to see \(forced\)\./);
   }, 30000);
@@ -1477,6 +1481,33 @@ describe('round 9: builds that read, hits on landings, repairs for every lint ru
     await call('repair_apply', { session: ph, suggestion: pr.structuredContent.suggestions[0].id });
     expect((await call('drill_lint', { session: ph })).warnings.filter((w: Out) => w.rule === 'phasing').map((w: Out) => w.set)).toEqual([1]);
     expect((await call('repair_suggest', { session: ph, set: 1, lint: 'phasing' })).suggestions[0].description).toBe('The battery moves 7 steps forward as a block');
+    // 10.6 yd apart needs one step; that step brings SD4 within a yard of the clarinet crossing in front, so the pass is fixed with it.
+    const pc = (await call('project_create', { title: 'Phase pass', sections: [{ name: 'Trumpets', count: 8, label: 'T', kind: 'brass' }, { name: 'Clarinets', count: 1, label: 'CL', kind: 'woodwind' }, { name: 'Snares', count: 4, label: 'SD', kind: 'battery' }] })).session as string;
+    await call('timing_import', { session: pc, source: { kind: 'sections', sections: [{ label: 'A', measures: 16, meter: '4/4', tempo: 168 }] } });
+    await call('rules_set', { session: pc, profile: 'high-school' });
+    const trumpets = Object.fromEntries([...Array(8)].map((_, k) => [`T${k + 1}`, { x: 41.25 + 2.5 * k, y: 30 }])), snares = (y: number) => Object.fromEntries([...Array(4)].map((_, k) => [`SD${k + 1}`, { x: 46.25 + 2.5 * k, y }]));
+    await call('dots_set', { session: pc, set: 1, dots: { ...trumpets, ...snares(16), CL1: { x: 47.5, y: 19.4 } } });
+    await call('set_add', { session: pc, counts: 16 });
+    await call('dots_set', { session: pc, set: 2, dots: { ...trumpets, ...snares(19.4), CL1: { x: 57.5, y: 19.4 } } });
+    const pp = await call('repair_suggest', { session: pc, set: 2, lint: 'phasing' });
+    expect(pp.suggestions[0].description).toBe('The battery moves 1 step forward as a block; CL1 arrives 2 counts early in the move into Set 2');
+    expect(pp.refused).toContain('The winds move 1 step back as a block: close-pass 0 → 1');
+    await call('repair_apply', { session: pc, suggestion: pp.suggestions[0].id });
+    expect((await call('drill_lint', { session: pc })).warnings.filter((w: Out) => w.severity === 'warning').map((w: Out) => `${w.rule}@${w.set}`)).toEqual(['phasing@1']);
+    // Two flags of a line passing a trumpet: timing them 4 counts off the line would read as a mistake, so the flags bow
+    // around it and the line keeps its timing.
+    const ln = (await call('project_create', { title: 'Line', sections: [{ name: 'Flags', count: 4, label: 'G', kind: 'guard' }, { name: 'Trumpets', count: 1, label: 'T', kind: 'brass' }] })).session as string;
+    await call('timing_import', { session: ln, source: { kind: 'sections', sections: [{ label: 'A', measures: 16, meter: '4/4', tempo: 120 }] } });
+    await call('rules_set', { session: ln, profile: 'high-school' });
+    const flagLine = (y: number) => ({ members: 'Flags', shape: { type: 'line', from: { x: 46.25, y }, to: { x: 53.75, y } }, name: 'Flag line' });
+    await call('dots_set', { session: ln, set: 1, dots: { T1: { x: 48.5, y: 20 } } });
+    await call('form_place', { session: ln, set: 1, placements: [flagLine(16)] });
+    await call('set_add', { session: ln, counts: 16 });
+    await call('dots_set', { session: ln, set: 2, dots: { T1: { x: 51.5, y: 20 } } });
+    await call('form_place', { session: ln, set: 2, placements: [flagLine(24)] });
+    const bows = await call('repair_suggest', { session: ln, set: 2, lint: 'guard-spacing-move', maxSuggestions: 20 });
+    expect(bows.suggestions[0].description).toBe('G2 bows 0.5 yd to the left of travel; G3 bows 0.5 yd to the right of travel');
+    expect(bows.suggestions.filter((x: Out) => /holds [4-9] counts|arrives [4-9] counts/.test(x.description))).toEqual([]);
   }, 90000);
 
   it('keeps a listed ripple in the order given', async () => {

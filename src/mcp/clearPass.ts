@@ -9,7 +9,7 @@ import type { PerformerPath, Point, Project } from '../types';
 
 /** One member's new travel: a path (null: straight over the whole move) and/or a new dot. */
 export interface Change { id: string; path?: PerformerPath | null; dot?: Point }
-export interface PassFix { changes: Change[]; text: string; parts: string[]; pair: string; before: number; after: number; delta: number }
+export interface PassFix { changes: Change[]; text: string; parts: string[]; pair: string; before: number; after: number; delta: number; /** A member timed 4 counts or more away from the form it travels with. */ lone?: boolean }
 export interface SearchBase {
   project: Project; mi: number;
   /** The closest a pair may pass by the lint (0: not judged). */
@@ -32,6 +32,8 @@ export interface StepSearch extends SearchBase {
   members: string[];
   /** Counts in the move's longest step, to read a stride as steps per 5 yards. */
   group: number;
+  /** A member's section name, to name part of a form that leaves together. */
+  sectionOf: (id: string) => string;
 }
 
 const PER_COUNT = 8;
@@ -100,7 +102,7 @@ function kit(o: SearchBase) {
   };
   return { move, C, N, from, to, track, base, closest, screen, windowOf, moves, speed, within, pathFor, timing, counts };
 }
-interface Option { changes: Change[]; text: string; tracks: Map<string, Track>; kind: 'time' | 'bow' | 'dot' | 'group' | 'straight'; who: string; w?: [number, number]; size: number }
+interface Option { changes: Change[]; text: string; tracks: Map<string, Track>; kind: 'time' | 'bow' | 'dot' | 'group' | 'straight'; who: string; w?: [number, number]; size: number; lone?: boolean }
 
 export function searchPassFixes(o: PassSearch): PassSearchResult {
   const { move, C, from, to, track, base, closest, screen, windowOf, moves, within, pathFor, timing } = kit(o);
@@ -112,13 +114,18 @@ export function searchPassFixes(o: PassSearch): PassSearchResult {
     }
     return out;
   };
+  // One member of a form travelling together, timed 4 counts or more away from it, reads from the box as a mistake.
+  const lone = (id: string, w: [number, number], nw: [number, number]) => {
+    const g = o.groupOf(id); if (!g || Math.max(Math.abs(nw[0] - w[0]), Math.abs(nw[1] - w[1])) < 4 - 1e-9) return false;
+    return g.ids.filter(x => x !== id && o.free(x) && moves(x) && (() => { const xw = windowOf(x); return !!xw && Math.abs(xw[0] - w[0]) < 1e-9 && Math.abs(xw[1] - w[1]) < 1e-9; })()).length >= 2;
+  };
   const single = (id: string): Option[] => {
     const out: Option[] = [], w = windowOf(id), name = o.label(id);
     if (!o.free(id) || !moves(id)) return out;
     if (w) {
       for (const nw of windows(w)) {
         const path = pathFor(nw), t = track(id, path ?? undefined, to[id]);
-        if (within(id, t, to[id])) out.push({ changes: [{ id, path }], text: timing(name, nw, w), tracks: new Map([[id, t]]), kind: 'time', who: id, w: nw, size: 1 });
+        if (within(id, t, to[id])) out.push({ changes: [{ id, path }], text: timing(name, nw, w), tracks: new Map([[id, t]]), kind: 'time', who: id, w: nw, size: 1, lone: lone(id, w, nw) });
       }
       for (const off of [.5, -.5, .75, -.75, 1, -1, 1.25, -1.25, 1.5, -1.5, 2, -2, 3, -3]) {
         const path = bowWindowPath(from[id], to[id], off, w[0], w[1], C, o.field); if (!path) continue;
@@ -145,7 +152,7 @@ export function searchPassFixes(o: PassSearch): PassSearchResult {
   };
   const merged = (a: Option, b: Option): Option | undefined => {
     if ([...a.tracks.keys()].some(id => b.tracks.has(id))) return undefined;
-    return { changes: [...a.changes, ...b.changes], text: `${a.text}; ${b.text}`, tracks: new Map([...a.tracks, ...b.tracks]), kind: a.kind, who: a.who, size: a.size + b.size };
+    return { changes: [...a.changes, ...b.changes], text: `${a.text}; ${b.text}`, tracks: new Map([...a.tracks, ...b.tracks]), kind: a.kind, who: a.who, size: a.size + b.size, lone: a.lone || b.lone };
   };
   const out: PassFix[] = [], nearest = new Map<string, { after: number; need: number; text: string }>();
   for (const [a, b] of o.pairs) {
@@ -167,17 +174,17 @@ export function searchPassFixes(o: PassSearch): PassSearchResult {
         const off = Number(/bows ([\d.]+) yd to the (left|right)/.exec(bw.text)?.[1]) * (/to the left/.test(bw.text) ? 1 : -1);
         const path = bowWindowPath(from[id], to[id], off, tm.w![0], tm.w![1], C, o.field); if (!path) continue;
         const tr = track(id, path, to[id]); if (!within(id, tr, to[id])) continue;
-        pairs.push(score({ changes: [{ id, path }], text: `${tm.text}, bowing ${Math.abs(off)} yd to the ${off > 0 ? 'left' : 'right'} of travel`, tracks: new Map([[id, tr]]), kind: 'bow', who: id, w: tm.w, size: 1 }));
+        pairs.push(score({ changes: [{ id, path }], text: `${tm.text}, bowing ${Math.abs(off)} yd to the ${off > 0 ? 'left' : 'right'} of travel`, tracks: new Map([[id, tr]]), kind: 'bow', who: id, w: tm.w, size: 1, lone: tm.lone }));
       }
     }
     const tried = [...singles, ...pairs], best = tried.filter(x => x.elsewhere <= 0 && x.near <= 0).sort((x, y) => y.after - x.after)[0];
     // Reported only where it widens the pair; a change that leaves it as close or closer is no lead.
     if (best && best.after > was + .05) nearest.set(pair, { after: best.after, need: t, text: best.text });
-    // Cleared in the samples with fewer close passes on the whole and no near collision added: the fewest people changed,
-    // then the fewest passes, then the least depth.
-    const cleared = tried.filter(x => x.after >= t + .02 && x.passes < 0 && x.near <= 0).sort((x, y) => x.size - y.size || x.passes - y.passes || x.depth - y.depth);
+    // Cleared in the samples with fewer close passes on the whole and no near collision added: a member kept with its form,
+    // then the fewest people changed, the fewest passes, the least depth.
+    const cleared = tried.filter(x => x.after >= t + .02 && x.passes < 0 && x.near <= 0).sort((x, y) => Number(!!x.lone) - Number(!!y.lone) || x.size - y.size || x.passes - y.passes || x.depth - y.depth);
     const seen = new Set<string>();
-    for (const x of cleared) { if (seen.has(x.text)) continue; seen.add(x.text); out.push({ changes: x.changes, text: x.text, parts: x.text.split('; '), pair, before: was, after: x.after, delta: x.passes + x.depth / 10 }); if (seen.size >= 10) break; }
+    for (const x of cleared) { if (seen.has(x.text)) continue; seen.add(x.text); out.push({ changes: x.changes, text: x.text, parts: x.text.split('; '), pair, before: was, after: x.after, delta: x.passes + x.depth / 10, ...(x.lone ? { lone: true } : {}) }); if (seen.size >= 10) break; }
   }
   return { fixes: out, nearest };
 }
@@ -226,11 +233,13 @@ export function searchStepFixes(o: StepSearch): PassSearchResult {
     if (w) {
       // The form (or section) that leaves with this member moves its window with them.
       const g = o.groupOf(id), mates = g ? g.ids.filter(x => o.free(x) && moves(x) && (() => { const xw = windowOf(x); return !!xw && Math.abs(xw[0] - w[0]) < 1e-9 && Math.abs(xw[1] - w[1]) < 1e-9; })()) : [];
+      // Part of a form (one section of it, as a build times them) is named by its section.
+      const secs = new Set(mates.map(o.sectionOf)), who = !g || mates.length === g.ids.length || secs.size !== 1 ? g?.name ?? '' : [...secs][0];
       for (const nw of wider(w)) {
         const path = pathFor(nw);
         if (g && mates.length > 1) {
           const tracks = new Map(mates.map(x => [x, track(x, path ?? undefined, to[x])]));
-          if (mates.every(x => ok(x, tracks.get(x)!, to[x]))) add({ changes: mates.map(x => ({ id: x, path })), text: timing(`${g.name} (${mates.length})`, nw, w, true), tracks, kind: 'group', who: id, w: nw, size: mates.length }, 0);
+          if (mates.every(x => ok(x, tracks.get(x)!, to[x]))) add({ changes: mates.map(x => ({ id: x, path })), text: timing(`${who} (${mates.length})`, nw, w, true), tracks, kind: 'group', who: id, w: nw, size: mates.length }, 0);
         }
         const t = track(id, path ?? undefined, to[id]);
         if (ok(id, t, to[id])) add({ changes: [{ id, path }], text: timing(name, nw, w), tracks: new Map([[id, t]]), kind: 'time', who: id, w: nw, size: 1 }, 1);
