@@ -1,11 +1,12 @@
 # MCP drill-writing tools: independent review
 
 An independent reviewer agent, briefed as an expert drum corps visual designer, scored the Squidware MCP tools
-eight times: 5.0, 5.5, 6.2, 6.4, 6.8, 7.1, 7.4 and 7.7 out of 10. The target is 8.5, "on par with an expert drum corps
-visual designer writing an extremely effective drill and visual production"; round 8 was the last round of this cycle,
-and the score stopped at 7.7. The checks and feedback are the strongest part (8.8 in round 8). The weakest is still the
-drill the tools let an agent write: the test shows score 6.3 to 6.9, their "pictures are symmetric and stock", and the
-phrase tools put the hits on set arrivals rather than on the landings a build writes.
+nine times: 5.0, 5.5, 6.2, 6.4, 6.8, 7.1, 7.4, 7.7 and 7.8 out of 10. The target is 8.5, "on par with an expert drum
+corps visual designer writing an extremely effective drill and visual production". Round 9 was the last round of the
+tools: from here the server stays as it is (0.6.0, 68a8731) and only the drill is worked, in drill-only review rounds.
+The checks and feedback are the strongest part (8.8 in round 9). The weakest is the drill itself: the test shows score
+6.3 to 6.8, their "pictures are still stock and mostly symmetric", and two of them keep hand-written lifts that block
+the landing hits.
 
 Each score rates the tools as an instrument for an agent writing drill: how good a drill and visual production they let
 an agent make, and how well their feedback, checks and renders get it there. In each round the reviewer re-checked the
@@ -24,11 +25,12 @@ with the tools.
 | [6](round-6.md) | 7.1 | 7.2 | 8.5 | 6.4 | 5.9 | 6.4 | 6.2 | 6.8 |
 | [7](round-7.md) | 7.4 | 7.5 | 8.6 | 6.8 | 6.2 | 6.6 | 6.2 | 7.0 |
 | [8](round-8.md) | 7.7 | 7.9 | 8.8 | 6.9 | 6.5 | 6.8 | 6.3 | 7.2 |
+| [9](round-9.md) | 7.8 | 7.9 | 8.8 | 6.8 | 6.3 | 6.7 | 6.3 | 7.4 |
 
-The reports are reproduced as the reviewer returned them. [brief-round-4.md](brief-round-4.md),
-[brief-round-5.md](brief-round-5.md), [brief-round-6.md](brief-round-6.md), [brief-round-7.md](brief-round-7.md) and
-[brief-round-8.md](brief-round-8.md) are the briefs for the last five rounds: persona, scale, the claims to verify and
-the report format.
+The reports are reproduced as the reviewer returned them. [brief-round-4.md](brief-round-4.md) to
+[brief-round-9.md](brief-round-9.md) are the briefs for the last six rounds: persona, scale, the claims to verify and
+the report format. In round 9 the reviewer was told to score on merit, with earlier rounds as a reference rather than an
+anchor.
 
 ## What changed between rounds
 
@@ -151,55 +153,52 @@ as ripples at fast tempos, lint repair for close passes only):
 - Fault Lines' builds respaced to read at tempo: the plates set off seven counts apart (Set 5, by form) and the arc lands
   in pairs three counts apart (Set 18).
 
-## State at round 8 (7cf2f25)
+## State at round 9 (68a8731)
 
-All 1,204 unit tests pass (`pnpm test`). All four test shows pass the ship gate: 0 dangers, 0 step-size findings, no lint
+All 1,211 unit tests pass (`pnpm test`). All four test shows pass the ship gate: 0 dangers, 0 step-size findings, no lint
 warnings beyond documented exceptions, and every cue a `visual_cue` call wrote still on the cue sheet. Gridiron Classic
-still has its one exception: its woodwinds hold the centre files from the swing through the fight song.
+still has its one exception: its woodwinds hold the centre files from the swing through the fight song. The pictures
+are those of round 8; Fault Lines' builds into Sets 5 and 18 were respaced to read at tempo.
 
-| Show | Ensemble | Sets | `show_critique` at round 8 (round 5 → 6 → 7 → 8) |
+| Show | Ensemble | Sets | `show_critique` at round 9 (pictures as at round 8) |
 |---|---|---|---|
-| Fault Lines | DCI corps, 165 | 20 | symmetric 10 → 9 → 9 → 9 of 20; guard featured 11 → 11 → 11 → 11; battery in front of the winds 2 → 2 → 2 → 2; 1 strong contrast; the backfield used; 406 cue lines |
-| Glass City | high school band, 72 | 18 | symmetric 9 → 9 → 9 → 9 of 18; guard featured 7 → 7 → 7 → 7; battery in front 2 → 2 → 1 → 1; battery within 4 yd of the 50 in 13 of 18; 3 strong contrasts; 227 cue lines |
-| Gridiron Classic | college show band, 220 | 16 | symmetric 11 → 11 → 11 → 11 of 16; guard featured 7 → 7 → 7 → 7; battery in front 4 → 4 → 4 → 4; battery within 4 yd of the 50 in 10 of 16; 2 strong contrasts (into Sets 8 and 15); the backfield never used; 270 cue lines |
+| Fault Lines | DCI corps, 165 | 20 | symmetric 9 of 20; guard featured 11; battery in front of the winds 2; 1 strong contrast; the backfield used; 408 cue lines |
+| Glass City | high school band, 72 | 18 | symmetric 9 of 18; guard featured 7; battery in front 1; battery within 4 yd of the 50 in 13 of 18; 3 strong contrasts; 228 cue lines |
+| Gridiron Classic | college show band, 220 | 16 | symmetric 11 of 16; guard featured 7; battery in front 4; battery within 4 yd of the 50 in 10 of 16; 2 strong contrasts (into Sets 8 and 15); the backfield never used; 270 cue lines |
 | Pulse | indoor percussion, 32 | 14 | 5 of 14 symmetric; 1 strong contrast; 23 cue lines |
 
 Contact sheets of the four shows are in [images/](images/): `<show>.png` as built for round 8 and `<show>-r4.png` as built
 for round 4. The reviewer's segment, The Keeper, is in [the-keeper/](the-keeper/): its round 4 build (`build.mjs`), the
-round 5 rebuild by following the tools' messages (`build-advised.mjs`), and the reviewer's own round 5 to 8 builds
-(`build-r5.mjs`, `build-r6.mjs`, then `build-r7.mjs` and `build-r8.mjs`, each followed by its `finish-r7.mjs` or
-`finish-r8.mjs`; contact sheets `images/the-keeper-r5-review.png` to `images/the-keeper-r8-review.png`). The round 8
-build ships with 0 dangers, 0 step-size findings and 0 lint warnings, four builds that land and 402 cue lines.
+round 5 rebuild by following the tools' messages (`build-advised.mjs`), and the reviewer's own round 5 to 9 builds
+(`build-r5.mjs`, `build-r6.mjs`, then `build-r7.mjs` to `build-r9.mjs`, each followed by its `finish-r7.mjs` to
+`finish-r9.mjs`; contact sheets `images/the-keeper-r5-review.png` to `images/the-keeper-r9-review.png`). The round 9
+build ships with 0 dangers, 0 step-size findings and 0 lint warnings with no hand fixes, and 422 cue lines.
 
-## Remaining shortcomings after round 8, most important first
+## Remaining shortcomings after round 9, most important first
 
-1. **Phrases ignore the build's timing.** Hits come from set arrivals, not from the landings a build writes. In The
-   Keeper's Set 12 the sections land outside-in from count 15 to 24, but `wind_phrase` writes one "16–24 horns-up 45°
-   ripple 0.02 center-out" for all 88 winds; the reviewer wrote a horn pop on each landing by hand. Phrase content is
-   otherwise still formulaic.
-2. **Builds that read as ripples.** At 168 to 184 a build a count apart reads as a quick ripple, not sections setting
-   off (Fault Lines Sets 5 and 18). The default gap is the widest the strides allow, not the widest that passes or reads
-   at tempo, so the first call often fails (The Keeper's Set 12 passes only at `gap: 1`). One "Checked and refused"
-   verdict contradicts the call: the Set 2 member grow refuses `order: "clear"` (close passes 0 → 8), which then passes
-   when called (0 → 0).
-3. **Drill quality.** The pictures are symmetric and stock: Fault Lines' Sets 14 to 16 are four circles and nearly
-   everything mirrors; Glass City's Set 6 is two symmetric blocks; Gridiron is a symmetric block band through Sets 5 to
-   11 and never uses the backfield; The Keeper ends with three arches in a row (Sets 9 to 11).
-4. **Lint repair covers close passes only.** `repair_suggest {lint: "guard-spacing-move"}` is refused, so guard
-   spacing, phasing and step-size warnings are cleared by hand.
-5. **Soloists.** The role applies to the whole show, and a soloist holds through its section's tosses even where it
-   stands in the line, leaving a hole; it gets no phrase of its own.
-6. **Ergonomics.** Ways through come as prose only (no structured arguments), `dots_shift` documents yards but takes
-   steps, `leave` summaries list members instead of counts, and refusals take 3 to 7 s because every way through is
-   dry-run.
+1. **Drill quality.** The pictures are stock and mostly symmetric: Fault Lines' Sets 14 to 16 are four circles and the
+   show mirrors throughout; Glass City's Sets 6 to 8 are symmetric blocks and lines; Gridiron is a block band through
+   Sets 5 to 11 with no backfield and little battery travel; Pulse ends symmetric. Bold restagings left lint the repairs
+   could not clear (12 close passes into one set).
+2. **The shows don't use the landing hits.** Hand-written lifts in Glass City (Sets 2, 10, 17) and Fault Lines (Set 18)
+   make `wind_phrase` skip those units, and its summary still counts the landings.
+3. **Repair gaps.** The step-size repair judges every member against 4 to 5 instead of the limit of the rule that
+   applied; static guard spacing and cramped have no repair.
+4. **Phrases.** Roles apply to the whole show, soloists get no phrase of their own, a pop has no written return, and a
+   sub-section landing early gets no hit.
+5. **Run times.** A refusal takes about 10 s, a lint repair 3 to 16 s.
 
-The reviewer agrees with the 4 to 5 forward limit, with three reservations: a note past 5 to 5 above about 160 bpm,
-backward kept at 6 to 5 above about 150, and 3 to 5 for a high school guard that runs.
+What an 8.5 needs, from round 9: shows that read "like top DCI and BOA programs" (asymmetric, layered pictures; builds
+and peels that land on musical hits; guard and winds choreographed to the score, with featured soloists; a battery that
+travels within the picture).
 
-What an 8.5 needs, from round 8: shows that read "like top DCI and BOA programs" (asymmetric, layered pictures; builds
-and peels that land as events on musical hits; guard and winds choreographed to the score, with featured soloists; a
-battery that travels in the picture), reached in a few iterations with "repairs that close every lint rule and phrase
-tools that are tied to the move's timing".
+## Drill-only rounds
+
+After round 9 the server is left as it is and the four shows are restaged by their scripts alone. Each drill-only
+reviewer sees only the drill: a packet made by `node scripts/mcp-shows/packet.mjs <folder>` (per show a sheet with the
+ensemble, the concept, every set with its measure, meter, tempo and the designer's notes, and the visual score; a contact
+sheet; a box view of every set; a top-down strip of every move), the scale and a request for the reasons behind each
+rating and drill changes that would raise it. Reviewers get no tool details and no history of earlier rounds.
 
 [next-steps-prompt.md](next-steps-prompt.md) is the prompt that started the round 5 work.
 
@@ -214,5 +213,7 @@ tools that are tied to the move's timing".
   `VERBOSE=1` logs each call.
 - The reviewer's segment: `node docs/mcp-review/the-keeper/build.mjs` (`REPAIR=n` adds n repair rounds); the round 5
   builds are `build-advised.mjs` (`REPAIR=3`) and `build-r5.mjs`, the round 6 build `build-r6.mjs` (`REPAIR=4`), and the
-  round 7 build `build-r7.mjs` (`REPAIR=4`) followed by `finish-r7.mjs`, and the round 8 build `build-r8.mjs` followed by
-  `finish-r8.mjs`, each pair with the same `KEEPER_OUT`.
+  round 7 build `build-r7.mjs` (`REPAIR=4`) followed by `finish-r7.mjs`, and the round 8 and 9 builds `build-r8.mjs` and
+  `build-r9.mjs` followed by `finish-r8.mjs` and `finish-r9.mjs`, each pair with the same `KEEPER_OUT`.
+- A drill review packet: `node scripts/mcp-shows/packet.mjs <folder>` from the built shows (`SHOWS=pulse,...` picks
+  shows, `SHOW_OUT` points at another builds folder, `BOX_ZOOM` sets the box view zoom).
