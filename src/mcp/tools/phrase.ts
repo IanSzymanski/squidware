@@ -430,7 +430,8 @@ async function develop(args: Record<string, unknown>, ctx: Context, dry = false)
   if (!fair(chosen) && (style === 'arrive' || style === 'grow')) {
     const landing: Landing = { after: new Map(), notBefore: new Map() };
     let cur = chosen;
-    for (let round = 0; round < (args._nested ? 2 : 4) && !fair(chosen); round++) {
+    // A dry run searches as far as the call itself, so a way through it checks is the build the call would make.
+    for (let round = 0; round < 4 && !fair(chosen); round++) {
       let added = false;
       for (const c of cur.waits) {
         if (c.after) { const set = landing.after.get(c.g) ?? new Set<string>(); if (!set.has(c.after)) { set.add(c.after); landing.after.set(c.g, set); added = true; } }
@@ -518,7 +519,7 @@ async function develop(args: Record<string, unknown>, ctx: Context, dry = false)
   }
   const tradedCount = traded ? [...traded.r.holder].filter(([a, b]) => a !== b).length : 0;
   const tradeText = traded ? ` ${tradedCount} members traded dots within their section${by === 'member' ? ', each spot keeping its turn,' : ''} so nobody is walked through on the way in (${trades.slice(0, 6).join(', ')}${trades.length > 6 ? '…' : ''}${trades.some(x => x.includes('→')) ? '; A→B: A takes B’s dot' : ''}); with the dots as placed this build had ${traded.passes} lint close pass(es)${traded.danger !== developed.danger ? ` and ${traded.danger} danger(s)` : ''}. Each keeps the new dot’s drill to the end of the show.` : '';
-  if (dry) return { ok: true, text: `${marks.length} ${style === 'leave' ? 'departures' : 'arrivals'} ${marks.length === plan.slots ? `${round(gap)} count(s) apart` : `from count ${marks[0]} to ${marks[marks.length - 1]}`}, lint close passes ${was.passes} → ${now.passes}${traded ? `, ${trades.length} trade(s)` : ''}` };
+  if (dry) return { ok: true, text: `${marks.length} ${style === 'leave' ? 'departures' : 'arrivals'} ${marks.length === plan.slots ? `${round(gap)} count(s) apart` : `from count ${marks[0]} to ${marks[marks.length - 1]}`}, lint close passes ${was.passes} → ${now.passes}${traded ? `, ${tradedCount} members trade dots` : ''}` };
   // sets: a set at each arrival so the development reads in the drill book (the move is split there, motion unchanged); at
   // most six, so a build of many small arrivals gets a set every few of them.
   let written: { name: string; at: number }[] = [];

@@ -1196,7 +1196,11 @@ describe('round 8: builds that land', () => {
     expect((await call('analysis_run', { session })).counts.stride).toBe(0);
     // A single section has nothing to stagger: the way through is checked before it is offered.
     const one = await fails('staggered_development', { session: await crossed(), set: 2, members: 'Trumpets' });
-    expect(one.message).toMatch(/^Only one section travels \(Trumpets\): nothing to land in turn\. Ways through \(each checked\): by: "member" \(6 arrivals 1 count\(s\) apart, lint close passes 15 → 0, 3 trade\(s\)\)\.$/);
+    expect(one.message).toMatch(/^Only one section travels \(Trumpets\): nothing to land in turn\. Ways through \(each checked\): by: "member" \(6 arrivals 1 count\(s\) apart, lint close passes 15 → 0, 6 members trade dots\)\.$/);
+    // The way through, called as offered, is the build the check made.
+    const way = await call('staggered_development', { session: await crossed(), set: 2, members: 'Trumpets', by: 'member' });
+    expect(way).toMatchObject({ arrivals: 6, gap: 1, closePasses: { lintBefore: 15, lintAfter: 0 } });
+    expect(way.traded).toHaveLength(3);
   }, 60000);
   // A clarinet walks through two drum ranks that slide sideways (round 7's last close pass, made small). CL1 arrives two
   // counts early, so it holds a timed path; the second rank stands `rank` yd behind the snares (negative: in front).
