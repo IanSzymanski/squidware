@@ -128,7 +128,7 @@ still has its one exception: its woodwinds hold the centre files from the swing 
 | Gridiron Classic | college show band, 220 | 16 | symmetric 11 → 11 → 11 of 16; guard featured 7 → 7 → 7; battery in front 4 → 4 → 4; battery within 4 yd of the 50 in 10 of 16 (14 at round 6); 271 cue lines |
 | Pulse | indoor percussion, 32 | 14 | 5 of 14 symmetric; 23 cue lines |
 
-Contact sheets of the four shows are in [images/](images/): `<show>.png` as built for round 7 and `<show>-r4.png` as built
+Contact sheets of the four shows are in [images/](images/): `<show>.png` as built for round 8 and `<show>-r4.png` as built
 for round 4. The reviewer's segment, The Keeper, is in [the-keeper/](the-keeper/): its round 4 build (`build.mjs`), the
 round 5 rebuild by following the tools' messages (`build-advised.mjs`), and the reviewer's own round 5, 6 and 7 builds
 (`build-r5.mjs`, `build-r6.mjs`, and `build-r7.mjs` followed by `finish-r7.mjs`; contact sheets
