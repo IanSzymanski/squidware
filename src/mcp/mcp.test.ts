@@ -1280,8 +1280,25 @@ describe('round 8: builds that land', () => {
     await call('dots_set', { session, set: 2, dots: { T1: { x: 50, y: 31 }, T2: { x: 52, y: 31 }, T3: { x: 54, y: 31 }, M1: { x: 62, y: 30 }, M2: { x: 62, y: 32 }, M3: { x: 62, y: 34 } } });
     const order = ['Trumpets', 'Mellophones'];
     const no = await fails('staggered_development', { session, set: 2, members: 'brass', order });
-    expect(no.message).toMatch(/would land them all at count 32 \(Trumpets cannot take an earlier turn without walking through someone\), so there is no build to see; nothing changed\. Ways through \(each checked\): style: "leave" \(2 departures 15 count\(s\) apart, lint close passes 0 → 0\)\. Checked and refused: order: "clear" .*\(all land at count 32: no build\)\.$/);
+    expect(no.message).toMatch(/would land them all at count 32 \(Trumpets land after their turn: they travel farthest, or wait until no one still travelling will pass their spot\), so there is no build to see; nothing changed\. Ways through \(each checked\): style: "leave" \(2 departures 15 count\(s\) apart, lint close passes 0 → 0\)\. Checked and refused: order: "clear" .*\(all land at count 32: no build\)\.$/);
     const forced = await server.call('staggered_development', { session, set: 2, members: 'brass', order, force: true }) as Out;
     expect(forced.content[0].text).toMatch(/Every group lands at count 32, so there is no build to see \(forced\)\./);
+  }, 30000);
+
+  it('names the most room a change finds for a close pass it cannot clear only when that change widens it', async () => {
+    // Two clarinets cross between two lines of standing flutes: no bow or nudge has room to clear them.
+    const hemmed = async (off: number, gap: number) => {
+      const session = (await call('project_create', { title: 'Hemmed', sections: [{ name: 'Clarinets', count: 2, label: 'CL', kind: 'woodwind' }, { name: 'Flutes', count: 10, label: 'FL', kind: 'woodwind' }] })).session as string;
+      await call('rules_set', { session, profile: 'high-school' });
+      const fl = Object.fromEntries([0, 1, 2, 3, 4].flatMap(k => [[`FL${k + 1}`, { x: 46 + 2 * k, y: 30 + off + gap }], [`FL${k + 6}`, { x: 46 + 2 * k, y: 30 - gap }]]));
+      await call('dots_set', { session, set: 1, dots: { CL1: { x: 46, y: 30 }, CL2: { x: 54, y: 30 + off }, ...fl } });
+      await call('set_add', { session, counts: 8 });
+      await call('dots_set', { session, set: 2, dots: { CL1: { x: 54, y: 30 }, CL2: { x: 46, y: 30 + off }, ...fl } });
+      return (await server.call('repair_suggest', { session, set: 2, lint: 'close-pass' }) as Out).content[0].text as string;
+    };
+    const level = await hemmed(.3, .9);
+    expect(level).toMatch(/^No change tried here clears 1 close pass\(es\) in the move into Set 2 \(CL1\/CL2 0\.3 yd\)/);
+    expect(level).not.toMatch(/at best/);
+    expect(await hemmed(0, .85)).toMatch(/CL1\/CL2 widens to 0\.1 yd at best, short of 0\.75 \(CL1's dot comes 0\.3 yd back along the travel\)/);
   }, 30000);
 });

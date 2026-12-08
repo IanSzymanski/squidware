@@ -29,7 +29,10 @@ repairs that clear a named warning) and leaves the rest; score what is there, ga
 - Your segment, The Keeper: docs/mcp-review/the-keeper/. `build-r7.mjs` followed by `finish-r7.mjs` is your round 7
   build as you left it (`REPAIR=4` is the default; run both with the same KEEPER_OUT); `build-r6.mjs` and older are
   earlier rounds. They write to node_modules/.cache/mcp-review/the-keeper unless KEEPER_OUT is set: set KEEPER_OUT to a
-  folder under <scratchpad>/review8/.
+  folder under <scratchpad>/review8/. On this code the two scripts run in about 3 minutes and end with 0 dangers and 2
+  lint warnings into Set 12 (round 7: 1). The form build into Set 12 that round 7 accepted is now refused as no build
+  (both forms would land at count 27), so the script falls back to its forced section build; the refusal of the section
+  build offers `gap: 1`, checked, which lands the ten sections a count apart with close passes 2 → 2.
 
 ## What changed since round 7 (verify each; do not take it on trust)
 1. Builds that land (`staggered_development`):
@@ -52,7 +55,8 @@ repairs that clear a named warning) and leaves the rest; score what is there, ga
    - the default mode offers these fixes when a move has six or fewer close passes, and the close-pass warning reports
      its full count (`data.count`);
    - the structural advice records what it checked, and when re-placing with `assign: "voiced"` and `sequence: true`
-     would not change the move it says so and points to a set halfway or a restage instead.
+     would not change the move it says so and points to a set halfway or a restage instead;
+   - when nothing clears a pair, it names the most room any change found, and only when that change widens the pair.
 3. Phrases that can be performed (feasibility only; no new choreography or vocabulary this round):
    - `guard_phrase` writes kneels, lunges, jumps and drops only for members standing still over their counts; a member
      who travels contracts, leans, turns or spins instead (`data.travelling`), and a drop needs the whole unit still;

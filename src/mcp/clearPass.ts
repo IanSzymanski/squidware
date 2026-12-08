@@ -29,7 +29,7 @@ export interface PassSearch {
 const PER_COUNT = 8;
 type Track = { p: Float64Array; x0: number; x1: number; y0: number; y1: number };
 
-export interface PassSearchResult { fixes: PassFix[]; /** Per pair, the most room any change found without making the move worse, cleared or not. */ nearest: Map<string, { after: number; text: string }> }
+export interface PassSearchResult { fixes: PassFix[]; /** Per pair, the most room any change found without making the move worse, cleared or not. */ nearest: Map<string, { after: number; need: number; text: string }> }
 
 export function searchPassFixes(o: PassSearch): PassSearchResult {
   const { project, mi } = o, move = project.moves[mi], eff = effectiveMove(project, mi), C = move.counts, N = Math.max(8, Math.round(C * PER_COUNT));
@@ -127,7 +127,7 @@ export function searchPassFixes(o: PassSearch): PassSearchResult {
     if ([...a.tracks.keys()].some(id => b.tracks.has(id))) return undefined;
     return { changes: [...a.changes, ...b.changes], text: `${a.text}; ${b.text}`, tracks: new Map([...a.tracks, ...b.tracks]), kind: a.kind, who: a.who, size: a.size + b.size };
   };
-  const out: PassFix[] = [], nearest = new Map<string, { after: number; text: string }>();
+  const out: PassFix[] = [], nearest = new Map<string, { after: number; need: number; text: string }>();
   for (const [a, b] of o.pairs) {
     const t = o.passing(a, b), was = closest(base.get(a)!, base.get(b)!), pair = `${o.label(a)}/${o.label(b)}`;
     const sep = (x: Option) => closest(x.tracks.get(a) ?? base.get(a)!, x.tracks.get(b) ?? base.get(b)!);
@@ -151,7 +151,8 @@ export function searchPassFixes(o: PassSearch): PassSearchResult {
       }
     }
     const tried = [...singles, ...pairs], best = tried.filter(x => x.elsewhere <= 0 && x.near <= 0).sort((x, y) => y.after - x.after)[0];
-    if (best) nearest.set(pair, { after: best.after, text: best.text });
+    // Reported only where it widens the pair; a change that leaves it as close or closer is no lead.
+    if (best && best.after > was + .05) nearest.set(pair, { after: best.after, need: t, text: best.text });
     // Cleared in the samples with fewer close passes on the whole and no near collision added: the fewest people changed,
     // then the fewest passes, then the least depth.
     const cleared = tried.filter(x => x.after >= t + .02 && x.passes < 0 && x.near <= 0).sort((x, y) => x.size - y.size || x.passes - y.passes || x.depth - y.depth);

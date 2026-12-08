@@ -282,10 +282,10 @@ async function clearPasses(s: Session, base: Project, index: number, only: strin
   const what = `${listed.length} close pass(es) in the move into ${setLabel(base, index)} (${listed.slice(0, 4).map(x => `${x.pair} ${x.yards} yd`).join(', ')}${listed.length > 4 ? '…' : ''})`;
   const tried = 'staggers, window shifts, bows (timed members too), nudges and form timing, alone and two at a time';
   if (!out.length) {
-    const near = [...first.nearest].sort((a, b) => b[1].after - a[1].after).slice(0, 2).map(([pair, n]) => `${pair} reaches ${r2(n.after)} yd at best (${n.text})`);
+    const near = [...first.nearest].sort((a, b) => b[1].after - a[1].after).slice(0, 2).map(([pair, n]) => `${pair} widens to ${r2(n.after)} yd at best, short of ${r2(n.need)} (${n.text})`);
     return { summary: `No change tried here clears ${what}: ${tried}${first.fixes.length ? `; ${first.fixes.length} cleared a pair in the samples but added a warning, a danger or findings elsewhere` : ''}.${near.length ? ` ${near.join('; ')}.` : ''} Restage the crossing: another assignment for one of the groups, a set halfway (set_add after, arriveAt) so they pass at different times, or a destination that leaves a lane.`, data: { suggestions: [], searchedMs: Math.round(searched) }, found: [] };
   }
-  const best = out[0], left = best.closePassesAfter ? ` ${best.closePassesAfter} close pass(es) remain: none of ${tried} clears them${(() => { const n = [...first.nearest].find(([pair]) => !best.pair.includes(pair)); return n ? ` (${n[0]} reaches ${r2(n[1].after)} yd at best: ${n[1].text})` : ''; })()}.` : '';
+  const best = out[0], left = best.closePassesAfter ? ` ${best.closePassesAfter} close pass(es) remain: none of ${tried} clears them${(() => { const n = [...first.nearest].find(([pair]) => !best.pair.includes(pair)); return n ? ` (${n[0]} widens to ${r2(n[1].after)} yd at best, short of ${r2(n[1].need)}: ${n[1].text})` : ''; })()}.` : '';
   return { summary: `${out.length} validated fix(es) for ${what}; best: ${best.description} (${best.pair} ${best.yards.before} → ${best.yards.after} yd; lint close passes ${best.closePassesBefore} → ${best.closePassesAfter}; findings ${best.findingsBefore} → ${best.findingsAfter}). Apply with repair_apply.${left}`, data: { suggestions: out, searchedMs: Math.round(searched) }, found: out.map((entry, k) => ({ entry, project: offered[k].project })) };
 }
 
