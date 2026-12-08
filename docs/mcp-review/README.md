@@ -134,6 +134,23 @@ repairs took 50 to 68 s and could add warnings):
   the Side 2 end (Fault Lines Sets 5 and 18), the woodwinds landing one by one across the front (Glass City Set 10), the
   sections peeling off toward STATE (Gridiron Set 15) and the ECG leads unrolling from the front (Pulse Set 4).
 
+**After round 8** (7.7: hits on set arrivals rather than on the landings a build writes, builds a count apart that read
+as ripples at fast tempos, lint repair for close passes only):
+- stride limits after the reviewer's reservations: backward strides keep 6 to 5 above 150 bpm, a high school guard runs
+  to 3 to 5, and an info note (`stride-sound`) marks wind strides past 5 to 5 above 160;
+- hits on each group's landing: in a build `wind_phrase` lifts each group on its own landing (held to the arrival when it
+  lands within two bars, a pop and a second lift when earlier) and `guard_phrase` puts a section's catch or accent on
+  its landing;
+- builds that read at tempo: the widest gap that passes by default, a note when sections land under 0.6 s apart with
+  the readable alternatives checked, leave summaries by counts and order, and dry runs that search as far as the call;
+- lint repair for guard spacing, step size and phasing as well as close passes, with the most room found for each pair
+  or member (`data.room`); a phasing shift that adds a pass comes with that pass's fix, and one member timed 4 counts or
+  more away from the form it travels with ranks after the other fixes;
+- ways through as data (`error.details.waysThrough` and `refused`), and bare numbers documented as steps in `dots_shift`
+  and `move_transform`;
+- Fault Lines' builds respaced to read at tempo: the plates set off seven counts apart (Set 5, by form) and the arc lands
+  in pairs three counts apart (Set 18).
+
 ## State at round 8 (7cf2f25)
 
 All 1,204 unit tests pass (`pnpm test`). All four test shows pass the ship gate: 0 dangers, 0 step-size findings, no lint
