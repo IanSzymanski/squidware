@@ -1271,4 +1271,17 @@ describe('round 8: builds that land', () => {
     await call('guard_phrase', { session, set: 3, replace: true });
     expect(await sheet(3)).toContain('8–12 toss double | G1');
   }, 60000);
+  it('refuses a build in which every group lands on one count, with the ways through it checked', async () => {
+    const session = (await call('project_create', { title: 'One count', sections: [{ name: 'Trumpets', count: 3, label: 'T', kind: 'brass' }, { name: 'Mellophones', count: 3, label: 'M', kind: 'brass' }] })).session as string;
+    await call('rules_set', { session, profile: 'high-school' });
+    await call('dots_set', { session, set: 1, dots: { T1: { x: 50, y: 10 }, T2: { x: 52, y: 10 }, T3: { x: 54, y: 10 }, M1: { x: 38, y: 30 }, M2: { x: 38, y: 32 }, M3: { x: 38, y: 34 } } });
+    await call('set_add', { session, counts: 32 });
+    // The mellophones cross where the trumpets land: trumpets first would wait for them and land with them.
+    await call('dots_set', { session, set: 2, dots: { T1: { x: 50, y: 31 }, T2: { x: 52, y: 31 }, T3: { x: 54, y: 31 }, M1: { x: 62, y: 30 }, M2: { x: 62, y: 32 }, M3: { x: 62, y: 34 } } });
+    const order = ['Trumpets', 'Mellophones'];
+    const no = await fails('staggered_development', { session, set: 2, members: 'brass', order });
+    expect(no.message).toMatch(/would land them all at count 32 \(Trumpets cannot take an earlier turn without walking through someone\), so there is no build to see; nothing changed\. Ways through \(each checked\): style: "leave" \(2 departures 15 count\(s\) apart, lint close passes 0 → 0\)\. Checked and refused: order: "clear" .*\(all land at count 32: no build\)\.$/);
+    const forced = await server.call('staggered_development', { session, set: 2, members: 'brass', order, force: true }) as Out;
+    expect(forced.content[0].text).toMatch(/Every group lands at count 32, so there is no build to see \(forced\)\./);
+  }, 30000);
 });

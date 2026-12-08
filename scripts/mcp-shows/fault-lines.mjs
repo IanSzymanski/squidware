@@ -114,6 +114,8 @@ await show('fault-lines', async call => {
       await transform(5, 'brass@side2', 'translate', { side1: 3.125, forward: 10.5, unit: 'yards' });
       await place(5, [drumBlock(50, 19), rifles(line(P(20, 36), P(28, 42), { mirror: true }), { name: 'Rifles' }), sabres(line(P(39, 7), P(61, 7)), { name: 'Mantle' })]);
       await place(5, [{ members: 'Front flags', shape: line(P(30, 37.5), P(45, 33.5), { mirror: true }), name: 'Buckle' }]);
+      // The plates set off section by section, a count apart, and collide together on the arrival.
+      await call('staggered_development', { session, set: 5, members: 'brass', by: 'section', order: 'clear', style: 'leave' });
       await notes(5, 'm13: the plates surge ten yards out of the backfield and drive into each other at the 50, the tightest picture of the show so far, while the battery sinks back through the gap behind them; the horizon buckles, both halves bending in toward the collision.');
     }],
     [6, async () => {
@@ -272,6 +274,8 @@ await show('fault-lines', async call => {
         rifles(line(P(25, 46), P(35, 48.5), { mirror: true }), { name: 'Rifles' }),
         sabres(line(P(42, 2.5), P(58, 2.5)), { name: 'Mantle' }),
       ]);
+      // The arc heaves up Side 2 end first: the sections land in turn toward Side 1, a count apart.
+      await call('staggered_development', { session, set: 18, members: 'brass', by: 'section', order: 'side2-to-side1', gap: 1 });
       await face(18, 'all', { toward: 'box' });
       await cue(18, 'brass', 'horns-up', { start: 12, end: 16, angle: 30 });
       await cue(18, 'Front flags', 'kneel', { start: 10, end: 16, ripple: .2, order: 'center-out' });

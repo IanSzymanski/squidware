@@ -201,6 +201,8 @@ await show('gridiron-classic', async call => {
         { members: 'Corner flags', shape: line(P(3, 34), P(5, 46), { mirror: true, ranks: 2, rankInterval: 2.2 }), name: 'Flag lines' },
         { members: 'Front flags', shape: line(P(40, 47.5), P(60, 47.5)), name: 'Front flags' },
       ]);
+      // The sections peel off toward the letters a count apart and STATE lands whole on the tag.
+      await call('staggered_development', { session, set: 15, members: 'winds', by: 'section', style: 'leave', order: 'side1-to-side2' });
       await call('move_schedule', { session, set: 15, members: 'Tenors', pattern: 'late', counts: 2 });
       await face(15, 'all', { toward: 'box' });
       await notes(15, 'Fight m9 to the tag: the band spells STATE across the field in nineteen-yard letters, the drumline in two ranks just behind them; the front flags drop in front of the letters.');

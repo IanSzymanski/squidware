@@ -81,6 +81,8 @@ await show('pulse', async call => {
     { members: 'Tenors', shape: { type: 'points', points: along([[40, 16], [52, 16], [56, 10], [64, 16], [72, 16]], 4) }, name: 'Lead III' },
     { members: 'Cymbals', shape: { type: 'points', points: [ft(4, 31), ft(74, 20)] }, name: 'Cursors' },
   ]);
+  // The leads unroll in turn from the front: the bass line lands first, the tenors last.
+  await call('staggered_development', { session, set: 4, members: 'all', by: 'section', order: 'front-to-back' });
   await cue(4, 'Snares', 'lean', { start: 6, end: 14, ripple: .5, order: 'side1-to-side2' });
   await notes(4, 'm17: the heart unrolls into three leads of an ECG stacked on a diagonal: the basses in front from Side 1 (voice order), the snares in the middle, the tenors upstage toward Side 2. The cymbals are the cursors at the ends.');
 

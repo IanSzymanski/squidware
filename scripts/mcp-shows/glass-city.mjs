@@ -167,6 +167,8 @@ await show('glass-city', async call => {
         guard({ type: 'arc', from: P(52, 41.5), to: P(68, 41.5), bulge: 1 }, { name: 'Ripples' }),
       ]);
       await call('dots_shift', { session, set: 10, members: 'brass', side1: 4, unit: 'yards' });
+      // The wave runs across the front: the woodwinds land one by one from Side 1 to Side 2.
+      await develop(10, { members: 'woodwinds', by: 'member', order: 'side1-to-side2' });
       await cue(10, 'woodwinds', 'lean', { start: 8, end: 30, ripple: .5, order: 'side1-to-side2' });
       await work(10, [['brass', 'horns-level', { start: 0, end: 8 }], ['brass', 'lean', { start: 16, end: 28, ripple: .2, order: 'side1-to-side2' }]]);
       await notes(10, 'm13 of Reflection: the woodwind arc ripples into a wave across the front while the brass bowl rises into a wave behind it that drifts four yards toward Side 1, the two layers off-centre against each other; the guard come together in front of the ripple on Side 2, clear of the soloists; the battery drifts back Side 1.');

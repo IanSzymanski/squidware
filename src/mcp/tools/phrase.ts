@@ -186,6 +186,8 @@ function gist(text: string): string {
   const worse = text.match(/\(((?:dangers|lint close passes)[^()]*)\)/);
   if (worse) return worse[1];
   if (/over their step limit/.test(text)) return 'oversteps in the move before';
+  const one = text.match(/would (land them all|have them all leave) at count ([\d.]+)/);
+  if (one) return `${one[1] === 'land them all' ? 'all land' : 'all leave'} at count ${one[2]}: no build`;
   return text.split(/[.:;]/)[0].slice(0, 80);
 }
 
@@ -488,8 +490,16 @@ async function develop(args: Record<string, unknown>, ctx: Context, dry = false)
     }
     throw new ToolError(`Developing ${groups.length} group(s) in turn into ${setLabel(s.project, index)} would make the move worse than everyone travelling together (${developed.danger > straight.danger ? `dangers ${straight.danger} → ${developed.danger}; ` : ''}lint close passes ${was.passes} → ${now.passes}${now.steps > was.steps ? `, step-size warnings for ${was.steps} → ${now.steps} performer(s)` : ''}${traded ? ', even with members trading dots' : ''}); nothing changed.${await checkedWays(tryWay, ways)} force: true develops anyway.`);
   }
+  // A build lands (or leaves) in turn: when the groups that cannot make an earlier turn all end up on one count, there is no build.
+  const marks = [...new Set(windows.map(w => round(style === 'leave' ? w[0] : w[1])))].sort((x, y) => x - y);
+  const oneCount = groups.length > 1 && marks.length < 2;
+  if (oneCount && (!args.force || dry)) {
+    const ways: [string, Record<string, unknown>][] = dry ? [] : [...(orderArg !== 'clear' ? [['order: "clear" (the order that passes fewest people)', { order: 'clear' }] as [string, Record<string, unknown>]] : []), ...(style !== 'leave' ? [['style: "leave"', { style: 'leave' }] as [string, Record<string, unknown>]] : [])];
+    throw new ToolError(`Developing ${groups.length} group(s) in turn into ${setLabel(s.project, index)} would ${style === 'leave' ? 'have them all leave' : 'land them all'} at count ${marks[0]}${outOfTurn.length ? ` (${outOfTurn.slice(0, 3).join(', ')} cannot take an earlier turn without walking through someone)` : ''}, so there is no build to see; nothing changed.${await checkedWays(tryWay, ways)}`);
+  }
   const rows = groups.map((g, k) => ({ group: g.name, members: g.ids.length, travels: `${round(windows[k][0])}–${round(windows[k][1])}`, needs: round(needOf.get(g.name)!, 10) }));
   const span = `from count ${round(Math.min(...windows.map(w => w[1])))} to ${round(Math.max(...windows.map(w => w[1])))}`;
+  const forcedTogether = oneCount ? ` Every group ${style === 'leave' ? 'leaves' : 'lands'} at count ${marks[0]}, so there is no build to see (forced).` : '';
   const turn = outOfTurn.length ? ` (${outOfTurn.length > 3 ? `${outOfTurn.length} of them` : outOfTurn.join(', ')} ${style === 'leave' ? 'leave before their turn' : `land after their turn${lateBy > 1e-6 ? `, at most ${round(lateBy)} count(s) late` : ''}`}${traded && by === 'member' ? '' : style === 'leave' ? ': they travel farthest' : ': they travel farthest, or wait until no one still travelling will pass their spot'})` : '';
   const text = by === 'member' && style !== 'leave' && style !== 'canon'
     ? `${groups.length} members land ${size > 1 ? `${size} at a time` : 'one by one'} in ${plan.slots} arrivals ${round(gap)} count(s) apart, ${span}, ${String(orderArg).replace(/-/g, ' ')}${turn}`
@@ -508,7 +518,7 @@ async function develop(args: Record<string, unknown>, ctx: Context, dry = false)
   }
   const tradedCount = traded ? [...traded.r.holder].filter(([a, b]) => a !== b).length : 0;
   const tradeText = traded ? ` ${tradedCount} members traded dots within their section${by === 'member' ? ', each spot keeping its turn,' : ''} so nobody is walked through on the way in (${trades.slice(0, 6).join(', ')}${trades.length > 6 ? '…' : ''}${trades.some(x => x.includes('→')) ? '; A→B: A takes B’s dot' : ''}); with the dots as placed this build had ${traded.passes} lint close pass(es)${traded.danger !== developed.danger ? ` and ${traded.danger} danger(s)` : ''}. Each keeps the new dot’s drill to the end of the show.` : '';
-  if (dry) return { ok: true, text: `${plan.slots} arrivals ${round(gap)} count(s) apart, lint close passes ${was.passes} → ${now.passes}${traded ? `, ${trades.length} trade(s)` : ''}` };
+  if (dry) return { ok: true, text: `${marks.length} ${style === 'leave' ? 'departures' : 'arrivals'} ${marks.length === plan.slots ? `${round(gap)} count(s) apart` : `from count ${marks[0]} to ${marks[marks.length - 1]}`}, lint close passes ${was.passes} → ${now.passes}${traded ? `, ${trades.length} trade(s)` : ''}` };
   // sets: a set at each arrival so the development reads in the drill book (the move is split there, motion unchanged); at
   // most six, so a build of many small arrivals gets a set every few of them.
   let written: { name: string; at: number }[] = [];
@@ -528,7 +538,7 @@ async function develop(args: Record<string, unknown>, ctx: Context, dry = false)
   const images = args.image ? [await renderSetImage(project, dest, { paths: 'incoming', width: Number(args.imageWidth ?? 1100) })] : undefined;
   const later = written.length && dest + 1 < project.sets.length ? ` Later sets are renumbered: the old Set ${index + 2} is now Set ${dest + 2}.` : '';
   return {
-    summary: `${style === 'grow' ? 'The picture grows' : 'Developed'} in ${setLabel(project, dest)}: ${text}${borrow ? ` (over ${C} counts: ${setLabel(project, mi)} now arrives ${borrow} count${borrow === 1 ? '' : 's'} earlier, ${arrivalBeat(project, mi)})` : ''}${gap < gapMax - 1e-6 && gapWanted !== undefined && gapWanted > gap ? ` (gap ${gapWanted} would push someone over the stride limit; used ${round(gap)})` : ''}. Lint close passes ${was.passes} → ${now.passes}${developed.danger || straight.danger ? `; dangers ${straight.danger} travelling together → ${developed.danger} developed` : ''}${apart !== together ? `; pairs passing inside their interval ${together} → ${apart}` : ''}.${tradeText}${written.length ? ` Wrote ${written.length} set(s) on the arrivals: ${written.map(w => `“${w.name}” at count ${round(w.at)}`).join(', ')}.${later}` : ''}${retimed.length ? ` ${retimed.length} cue(s) crossed a new set boundary and moved: ${retimed.slice(0, 3).join('; ')}${retimed.length > 3 ? '…' : ''}.` : ''}${lint.length ? ` Lint: ${lint.length} warning(s) in the move.` : ''}`,
+    summary: `${style === 'grow' ? 'The picture grows' : 'Developed'} in ${setLabel(project, dest)}: ${text}${borrow ? ` (over ${C} counts: ${setLabel(project, mi)} now arrives ${borrow} count${borrow === 1 ? '' : 's'} earlier, ${arrivalBeat(project, mi)})` : ''}${gap < gapMax - 1e-6 && gapWanted !== undefined && gapWanted > gap ? ` (gap ${gapWanted} would push someone over the stride limit; used ${round(gap)})` : ''}. Lint close passes ${was.passes} → ${now.passes}${developed.danger || straight.danger ? `; dangers ${straight.danger} travelling together → ${developed.danger} developed` : ''}${apart !== together ? `; pairs passing inside their interval ${together} → ${apart}` : ''}.${tradeText}${written.length ? ` Wrote ${written.length} set(s) on the arrivals: ${written.map(w => `“${w.name}” at count ${round(w.at)}`).join(', ')}.${later}` : ''}${retimed.length ? ` ${retimed.length} cue(s) crossed a new set boundary and moved: ${retimed.slice(0, 3).join('; ')}${retimed.length > 3 ? '…' : ''}.` : ''}${lint.length ? ` Lint: ${lint.length} warning(s) in the move.` : ''}${forcedTogether}`,
     data: { style, by, size, gap: round(gap), gapMax: round(gapMax), arrivals: plan.slots, groups: rows, ...(outOfTurn.length ? { outOfTurn } : {}), closePasses: { together, developed: apart, danger: developed.danger, lintBefore: was.passes, lintAfter: now.passes }, ...(traded ? { traded: trades } : {}), ...(written.length ? { sets: written } : {}), ...(retimed.length ? { cuesMoved: retimed } : {}), ...(lint.length ? { lint } : {}), incomingMove: moveReport(project, dest, ids, s) },
     images,
   };
