@@ -1432,6 +1432,53 @@ describe('round 9: builds that read, hits on landings, repairs for every lint ru
     expect(leave.content[0].text).toMatch(/^Developed in Set 2: 8 members leave one by one in 8 departures 1 count\(s\) apart, from count 0 to 7, side1 to side2, and land together\./);
   }, 60000);
 
+  it('clears guard spacing, step size and phasing as a drill writer would, each fix checked', async () => {
+    const line = (y: number) => Object.fromEntries([0, 1, 2, 3].map(k => [`T${k + 1}`, { x: 43.75 + 2.5 * k, y }]));
+    // Guard spacing: a flag walks between trumpets 2.5 yd apart, 1.25 yd from each: no close pass, but inside the 1.5 yd
+    // a high school guard needs in a move. Timing cannot help a pass through the middle: the trumpets open the lane.
+    const g = (await call('project_create', { title: 'Guard', sections: [{ name: 'Trumpets', count: 4, label: 'T', kind: 'brass' }, { name: 'Flags', count: 2, label: 'G', kind: 'guard' }] })).session as string;
+    await call('rules_set', { session: g, profile: 'high-school' });
+    await call('dots_set', { session: g, set: 1, dots: { ...line(20), G1: { x: 47.5, y: 14 }, G2: { x: 60, y: 14 } } });
+    await call('set_add', { session: g, counts: 16 });
+    await call('dots_set', { session: g, set: 2, dots: { ...line(22), G1: { x: 47.5, y: 30 }, G2: { x: 60, y: 30 } } });
+    const guard = (await call('drill_lint', { session: g, set: 2 })).warnings.filter((w: Out) => w.severity === 'warning');
+    expect(guard.map((w: Out) => w.rule)).toEqual(['guard-spacing-move']);
+    expect(guard[0].data).toMatchObject({ count: 2, limit: 1.5, pairs: [{ pair: 'G1/T2', yards: 1.25 }, { pair: 'G1/T3', yards: 1.25 }] });
+    const gr = await call('repair_suggest', { session: g, set: 2, lint: 'guard-spacing-move' });
+    expect(gr.suggestions[0]).toMatchObject({ strategy: 'clear-guard', description: 'T2 bows 0.5 yd to the left of travel; T3 bows 0.5 yd to the right of travel', rule: 'guard-spacing-move', lintBefore: 2, lintAfter: 0, closePassesAfter: 0, dangerAfter: 0, strideAfter: 0 });
+    expect(gr.room.map((r: Out) => [r.pair, r.yards, r.need])).toEqual([['G1/T2', 1.25, 1.5], ['G1/T3', 1.25, 1.5]]);
+    await call('repair_apply', { session: g, suggestion: gr.suggestions[0].id });
+    expect((await call('drill_lint', { session: g, set: 2 })).warnings.filter((w: Out) => w.severity === 'warning')).toEqual([]);
+    // Step size: the trumpets hold 8 and go together; T4 travels 12 yd in 8 counts, 3.3 to 5 against the high school's 4.
+    // The section leaves earlier together (the landing kept, as it is often the phrase's hit); T4 alone is the next offer.
+    const st = (await call('project_create', { title: 'Step', sections: [{ name: 'Trumpets', count: 4, label: 'T', kind: 'brass' }] })).session as string;
+    await call('rules_set', { session: st, profile: 'high-school' });
+    await call('dots_set', { session: st, set: 1, dots: line(10) });
+    await call('set_add', { session: st, counts: 16 });
+    await call('dots_set', { session: st, set: 2, dots: { ...line(18), T4: { x: 51.25, y: 22 } } });
+    await call('move_schedule', { session: st, set: 2, members: 'Trumpets', pattern: 'late', counts: 8 });
+    const sr = await server.call('repair_suggest', { session: st, set: 2, lint: 'step-size' }) as Out;
+    expect(sr.content[0].text).toMatch(/^\d validated fix\(es\) for 1 member\(s\) over the step limit in the move into Set 2 \(T4 3\.3 to 5, limit 4\); best: Trumpets \(4\) hold 6 counts instead of 8 \(landing on count 16 as before\) \(T4 3\.3 → 4\.2 to 5, limit 4; members over the step limit 1 → 0; findings 1 → 0\)\. Apply with repair_apply\./);
+    expect(sr.structuredContent.suggestions.map((x: Out) => x.description).slice(0, 2)).toEqual(['Trumpets (4) hold 6 counts instead of 8 (landing on count 16 as before)', 'T4 holds 6 counts instead of 8 (landing on count 16 as before)']);
+    expect(sr.structuredContent.suggestions[0]).toMatchObject({ strategy: 'clear-step', member: 'T4', stepsPer5: { before: 3.3, after: 4.2, limit: 4 }, lintBefore: 1, lintAfter: 0 });
+    await call('repair_apply', { session: st, suggestion: sr.structuredContent.suggestions[0].id });
+    expect((await call('drill_lint', { session: st, set: 2 })).warnings.filter((w: Out) => w.severity === 'warning')).toEqual([]);
+    // Phasing: at 168 the snares stand 14 yd behind the trumpets (the high school allows 10). The four drummers move up
+    // whole steps as a block before the eight trumpets move back; Set 1, with no move in, is judged at the set too.
+    const ph = (await call('project_create', { title: 'Phase', sections: [{ name: 'Trumpets', count: 8, label: 'T', kind: 'brass' }, { name: 'Snares', count: 4, label: 'SD', kind: 'battery' }] })).session as string;
+    await call('timing_import', { session: ph, source: { kind: 'sections', sections: [{ label: 'A', measures: 16, meter: '4/4', tempo: 168 }] } });
+    await call('rules_set', { session: ph, profile: 'high-school' });
+    const band = { ...Object.fromEntries([...Array(8)].map((_, k) => [`T${k + 1}`, { x: 41.25 + 2.5 * k, y: 30 }])), ...Object.fromEntries([...Array(4)].map((_, k) => [`SD${k + 1}`, { x: 46.25 + 2.5 * k, y: 16 }])) };
+    await call('dots_set', { session: ph, set: 1, dots: band });
+    await call('set_add', { session: ph, counts: 16 });
+    await call('dots_set', { session: ph, set: 2, dots: band });
+    const pr = await server.call('repair_suggest', { session: ph, set: 2, lint: 'phasing' }) as Out;
+    expect(pr.content[0].text).toMatch(/^The battery stands 14 yd behind the winds at Set 2 \(limit 10 yd at this tempo\)\. \d validated fix\(es\); best: The battery moves 7 steps forward as a block \(14 → 9\.6 yd apart; findings 0 → 0 in the moves into and out of the set; no other lint warning added\)\. Apply with repair_apply\./);
+    await call('repair_apply', { session: ph, suggestion: pr.structuredContent.suggestions[0].id });
+    expect((await call('drill_lint', { session: ph })).warnings.filter((w: Out) => w.rule === 'phasing').map((w: Out) => w.set)).toEqual([1]);
+    expect((await call('repair_suggest', { session: ph, set: 1, lint: 'phasing' })).suggestions[0].description).toBe('The battery moves 7 steps forward as a block');
+  }, 90000);
+
   it('keeps a listed ripple in the order given', async () => {
     const session = (await call('project_create', { title: 'Listed', sections: [{ name: 'Trumpets', count: 4, label: 'T', kind: 'brass' }] })).session as string;
     await call('set_add', { session, counts: 16 });

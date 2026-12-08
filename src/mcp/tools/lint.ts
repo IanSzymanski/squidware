@@ -185,11 +185,31 @@ export function closePassWarnings(s: Judge, profile: LintProfile, p: Project, i:
   const advice = parked.length === close.length ? `${parked.slice(0, 3).map(([m, st]) => `${label.get(m)} walks past ${label.get(st)}, who stands still`).join('; ')}: bow the walker's path round them (path_curve with bulge or through a point beside them, or repair_suggest detour), or move the ones standing still out of the way.` : `Stagger one of each pair (move_schedule or repair_suggest), bow a path, or reassign.${parked.length ? ` ${parked.slice(0, 2).map(([m, st]) => `${label.get(m)} walks past ${label.get(st)}, who stands still: bow ${label.get(m)}'s path round.`).join(' ')}` : ''}`;
   return [{ rule: 'close-pass', severity: 'warning', set: i + 1, performers: [...new Set(close.flatMap(c => [label.get(c.a)!, label.get(c.b)!]))].slice(0, 20), rationale: `${close.length} pair(s) pass closer than they can march by (winds ${lim.winds} yd, drums ${lim.battery} yd, equipment ${lim.guard} yd): closest ${label.get(worst.a)}/${label.get(worst.b)} at ${Math.round(worst.distance * 100) / 100} yd near count ${Math.round(worst.at * 4) / 4}. ${advice}`, data: { count: close.length, pairs: close.slice(0, 12).map(c => ({ pair: `${label.get(c.a)}/${label.get(c.b)}`, yards: Math.round(c.distance * 100) / 100, atCount: Math.round(c.at * 4) / 4 })) } }];
 }
-/** Step-size and close-pass warnings for one move of a candidate project (repairs must not add any). */
+/** Pairs with guard closer during the move than equipment needs (the profile's guard room in a move). */
+export function guardMoveWarnings(s: Judge, profile: LintProfile, p: Project, i: number): LintWarning[] {
+  const label = new Map(p.performers.map(x => [x.id, x.label])), guard = new Set(p.performers.filter(x => kindOfPerformer(p, s, x) === 'guard').map(x => x.id));
+  if (!guard.size) return [];
+  const near = moveConflicts(p, i - 1, 4, profile.guard.moveMinimumYards).filter(c => guard.has(c.a) || guard.has(c.b));
+  if (!near.length) return [];
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  return [{ rule: 'guard-spacing-move', severity: 'warning', set: i + 1, performers: [...new Set(near.flatMap(c => [label.get(c.a)!, label.get(c.b)!]))].slice(0, 20), rationale: `${near.length} pair(s) with guard come within ${profile.guard.moveMinimumYards} yd during the move (closest ${r2(near[0].distance)} yd at count ${Math.round(near[0].at * 4) / 4}); equipment needs room. Time the guard past them (move_schedule), bow a path, or repair_suggest with lint: "guard-spacing-move".`, data: { count: near.length, limit: profile.guard.moveMinimumYards, pairs: near.slice(0, 12).map(c => ({ pair: `${label.get(c.a)}/${label.get(c.b)}`, yards: r2(c.distance), atCount: Math.round(c.at * 4) / 4 })) } }];
+}
+/** The battery's front-to-back distance from the winds at a set (median to median), past what the ensemble keeps together at its tempo. */
+export function phasingWarnings(s: Judge, profile: LintProfile, p: Project, i: number): LintWarning[] {
+  const pos = p.sets[i].positions, kind = new Map(p.performers.map(x => [x.id, kindOfPerformer(p, s, x)]));
+  const battery = p.performers.filter(x => kind.get(x.id) === 'battery' && pos[x.id]), winds = p.performers.filter(x => (kind.get(x.id) === 'brass' || kind.get(x.id) === 'woodwind') && pos[x.id]);
+  const tempoHere = tempoAt(p, setStartCount(p, i)) / pulseAt(p, setStartCount(p, i)), limit = (profile.phasing?.bands ?? [[120, 16], [160, 13], [400, 11]]).find(([max]) => tempoHere <= max)?.[1];
+  if (battery.length < 3 || winds.length < 4 || !limit) return [];
+  // Front-to-back separation of the medians: what the audience hears as drums and horns arriving apart.
+  const by = median(battery.map(x => pos[x.id].y)), wy = median(winds.map(x => pos[x.id].y)), gap = Math.abs(wy - by);
+  if (gap <= limit) return [];
+  return [{ rule: 'phasing', severity: 'warning', set: i + 1, performers: [], rationale: `The battery stands ${Math.round(gap * 10) / 10} yd ${by < wy ? 'behind' : 'in front of'} the winds (front to back, median to median) at ${Math.round(tempoHere)} counts/min; past about ${limit} yd at this tempo drums and horns reach the audience apart and the winds hear the battery late. Bring the battery within ${limit} yd${by < wy ? ' behind the winds' : ''} (repair_suggest with lint: "phasing" checks the moves on both sides), or thin the texture here.`, data: { yards: Math.round(gap * 10) / 10, limit, tempo: Math.round(tempoHere), battery: by < wy ? 'behind' : 'in front' } }];
+}
+/** Step-size, close-pass and guard spacing warnings for one move of a candidate project (repairs must not add any). */
 export function moveLintWarnings(s: Pick<Session, 'fixed' | 'strideProfile' | 'project'>, project: Project, index: number): LintWarning[] {
   if (index < 1) return [];
   const profile = profileFor(s, project), j = { ...s, project };
-  return [...stepSizeWarnings(j, profile, project, index), ...closePassWarnings(j, profile, project, index)].filter(w => w.severity === 'warning');
+  return [...stepSizeWarnings(j, profile, project, index), ...closePassWarnings(j, profile, project, index), ...guardMoveWarnings(j, profile, project, index)].filter(w => w.severity === 'warning');
 }
 /** Pairs standing closer than the profile's cramped spacing (or guard set room) at a set, as drill_lint counts them. */
 export function crampedPairs(s: Pick<Session, 'fixed' | 'strideProfile' | 'project'>, project: Project, index: number): string[] {
@@ -226,11 +246,7 @@ export function lint(s: Session, profile: LintProfile, options: { sets?: number[
       const still = stats.every(t => t.distance < .05);
       if (still && move.counts > profile.hold.maxStaticCounts) out.push({ rule: 'long-hold', severity: 'info', set: n, performers: [], rationale: `Nobody moves for ${move.counts} counts. Long holds read as static unless body, equipment or staging carries the moment.`, data: { counts: move.counts } });
       // Guard equipment room while moving.
-      const guardIds = new Set(p.performers.filter(x => kinds.get(x.id) === 'guard').map(x => x.id));
-      if (guardIds.size) {
-        const near = moveConflicts(p, i - 1, 4, profile.guard.moveMinimumYards).filter(c => guardIds.has(c.a) || guardIds.has(c.b));
-        if (near.length) out.push({ rule: 'guard-spacing-move', severity: 'warning', set: n, performers: [...new Set(near.flatMap(c => [label.get(c.a)!, label.get(c.b)!]))].slice(0, 20), rationale: `${near.length} pair(s) with guard come within ${profile.guard.moveMinimumYards} yd during the move (closest ${Math.round(near[0].distance * 100) / 100} yd at count ${Math.round(near[0].at * 4) / 4}); equipment needs room.` });
-      }
+      out.push(...guardMoveWarnings(s, profile, p, i));
     }
     // Static spacing: cramped dots and guard equipment room at the set.
     const cramped: string[] = [], guardTight: string[] = [];
@@ -291,13 +307,7 @@ export function lint(s: Session, profile: LintProfile, options: { sets?: number[
     }
     // Battery against the winds: front-to-back separation the ensemble can keep in time at this tempo.
     const battery = marching.filter(x => kinds.get(x.id) === 'battery'), winds = marching.filter(x => kinds.get(x.id) === 'brass' || kinds.get(x.id) === 'woodwind');
-    const tempoHere = tempoAt(p, setStartCount(p, i)) / pulseAt(p, setStartCount(p, i)), phaseLimit = (profile.phasing?.bands ?? [[120, 16], [160, 13], [400, 11]]).find(([max]) => tempoHere <= max)?.[1];
-    if (battery.length >= 3 && winds.length >= 4 && phaseLimit) {
-      // Front-to-back separation of the medians: what the audience hears as drums and horns arriving apart.
-
-      const by = median(battery.map(x => pos[x.id].y)), wy = median(winds.map(x => pos[x.id].y)), gap = Math.abs(wy - by);
-      if (gap > phaseLimit) out.push({ rule: 'phasing', severity: 'warning', set: n, performers: [], rationale: `The battery stands ${Math.round(gap * 10) / 10} yd ${by < wy ? 'behind' : 'in front of'} the winds (front to back, median to median) at ${Math.round(tempoHere)} counts/min; past about ${phaseLimit} yd at this tempo drums and horns reach the audience apart and the winds hear the battery late. Bring the battery within ${phaseLimit} yd${by < wy ? ' behind the winds' : ''}, or thin the texture here.`, data: { yards: Math.round(gap * 10) / 10, limit: phaseLimit, tempo: Math.round(tempoHere) } });
-    }
+    out.push(...phasingWarnings(s, profile, p, i));
     // Sections mixed together: share of wind players whose nearest neighbour is from their own section.
     // At an impact every wind section counts; in a featured passage only the featured sections do.
     const impactHere = isImpact(profile, `${set.name} ${set.notes}`), featureHere = options.features?.filter(f => f.sets.includes(n)) ?? [];

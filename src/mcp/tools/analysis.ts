@@ -16,12 +16,12 @@ import { sectionStrides, moveConflicts, stepText, pulseAt, longestGroupAt } from
 import { diffMarkdown, diffProjects } from '../patch';
 import { detachMoved, type FindingRecord, type Session } from '../session';
 import { judged, inferredIn, kindOf } from '../strides';
-import { crampedPairs, moveLintWarnings, profileFor } from './lint';
-import { searchPassFixes, type Change } from '../clearPass';
+import { crampedPairs, lint, median, moveLintWarnings, phasingWarnings, profileFor, type LintWarning } from './lint';
+import { searchPassFixes, searchStepFixes, type Change } from '../clearPass';
 import { remapLive, revoiceGroup } from './forms';
 import { applySequence, moversOf, planSequence, sequenceDelays, sequenceGroups, sequenceText, timingOnly, weight } from '../transit';
-import { stepLimitFor } from '../strides';
-import type { Point, Project, TransitionIssue } from '../../types';
+import { moveTempo, stepLimitFor } from '../strides';
+import type { LiveFormation, Point, Project, TransitionIssue } from '../../types';
 
 const session = S.str('Session ID.');
 const yieldNow = () => Promise.resolve();
@@ -128,18 +128,19 @@ function pathNeighbourhood(project: Project, moveIndex: number, ids: string[], r
 }
 const score = (issues: TransitionIssue[]) => issues.reduce((n, i) => n + (i.severity === 'danger' ? 3 : 1), 0);
 
-/** A move's lint by rule: step-size warnings and the performers in them, close-pass pairs and the closest, every other rule. */
+/** A move's lint by rule: step-size warnings and the performers in them, close-pass pairs and the closest, pairs with guard inside the equipment room, every other rule. */
 function lintTally(s: Session, project: Project, k: number) {
-  const w = k < project.sets.length ? moveLintWarnings(s, project, k) : [], step = w.filter(x => x.rule === 'step-size'), pass = w.filter(x => x.rule === 'close-pass');
+  const w = k < project.sets.length ? moveLintWarnings(s, project, k) : [], step = w.filter(x => x.rule === 'step-size'), pass = w.filter(x => x.rule === 'close-pass'), guard = w.filter(x => x.rule === 'guard-spacing-move');
   const pairs = pass.flatMap(x => (x.data?.pairs as { yards: number }[] | undefined) ?? []);
-  // Every other rule (cramped dots, guard spacing at the set and in the move, ...) counted too: a nudge may not add one.
-  const other: Record<string, number> = {}; for (const x of w) if (x.rule !== 'step-size' && x.rule !== 'close-pass' && x.severity === 'warning') other[x.rule] = (other[x.rule] ?? 0) + Math.max(1, x.performers.length);
-  // The warning lists the closest twelve pairs and counts them all.
-  return { step: step.length, stepPeople: step.reduce((a, x) => a + x.performers.length, 0), passes: pass.reduce((n, x) => n + Number(x.data?.count ?? (x.data?.pairs as unknown[] | undefined)?.length ?? 0), 0), closest: Math.min(1, ...pairs.map(x => x.yards)), other };
+  // The warnings list the closest twelve pairs and count them all.
+  const count = (list: LintWarning[]) => list.reduce((n, x) => n + Number(x.data?.count ?? (x.data?.pairs as unknown[] | undefined)?.length ?? 0), 0);
+  // Every other rule counted too: a nudge may not add one.
+  const other: Record<string, number> = {}; for (const x of w) if (x.rule !== 'step-size' && x.rule !== 'close-pass' && x.rule !== 'guard-spacing-move' && x.severity === 'warning') other[x.rule] = (other[x.rule] ?? 0) + Math.max(1, x.performers.length);
+  return { step: step.length, stepPeople: step.reduce((a, x) => a + x.performers.length, 0), passes: count(pass), closest: Math.min(1, ...pairs.map(x => x.yards)), guard: count(guard), other };
 }
 type LintTally = ReturnType<typeof lintTally>;
-/** Whether b is worse than a on any rule (a fixed close pass never pays for a new step-size warning). */
-const worseLint = (a: LintTally, b: LintTally) => b.step > a.step || b.stepPeople > a.stepPeople || b.passes > a.passes || (b.passes === a.passes && b.closest < a.closest - 1e-6) || Object.entries(b.other).some(([rule, n]) => n > (a.other[rule] ?? 0));
+/** Whether b is worse than a on any rule (a fixed close pass never pays for a new step-size warning or guard pair). */
+const worseLint = (a: LintTally, b: LintTally) => b.step > a.step || b.stepPeople > a.stepPeople || b.passes > a.passes || (b.passes === a.passes && b.closest < a.closest - 1e-6) || b.guard > a.guard || Object.entries(b.other).some(([rule, n]) => n > (a.other[rule] ?? 0));
 
 /** Fixes beyond local tweaks: where the findings come from and what to restage. */
 function structuralHints(project: Project, mi: number, issues: TransitionIssue[], best?: { findingsAfter: number; dangerAfter: number }, offered: string[] = [], checked?: { voiced: Map<string, 'same' | 'tried'>; sequenced: boolean }): string[] {
@@ -175,41 +176,56 @@ function structuralHints(project: Project, mi: number, issues: TransitionIssue[]
   return hints;
 }
 
+type LintRule = 'close-pass' | 'guard-spacing-move' | 'step-size';
+const clearPasses = (s: Session, base: Project, index: number, only: string[] | undefined, max: number, register = true) => clearLint(s, base, index, 'close-pass', only, max, register);
 /**
- * repair_suggest lint: "close-pass": parts the pairs of the move's close-pass warning. Timing, bows and dots of either
- * member, their form's timing, and two of these together are screened by the lint's own passing distances; the best are
- * checked like every repair (no danger, step-size finding or other lint warning added, the next move no worse) and must
- * leave fewer close passes. A pass that clears may stay inside the interval: the findings may rise by as many as it clears.
+ * repair_suggest lint: clears the move's close-pass, guard spacing or step-size warning. A pair is parted by the timing, bows
+ * and dots of either member, their form's timing, and two of these together, screened by the lint's own distances. A member
+ * over the step limit gets more time (their form leaving earlier with them, or they alone; a later landing last), a bow
+ * travelled straight, or the dot a little closer. The best are checked like every repair (no danger, step-size finding or
+ * other lint warning added, the next move no worse) and must lower the warning's count. A pass that clears may stay inside
+ * the interval: the findings may rise by as many as it clears.
  */
-async function clearPasses(s: Session, base: Project, index: number, only: string[] | undefined, max: number, register = true) {
+async function clearLint(s: Session, base: Project, index: number, rule: LintRule, only: string[] | undefined, max: number, register = true) {
   const mi = index - 1, label = byLabel(base), idOf = new Map(base.performers.map(p => [p.label, p.id])), move = base.moves[mi];
-  const key = (pair: string) => pair.split('/').map(x => x.trim()).sort().join('/');
+  const pairsRule = rule !== 'step-size', profile = profileFor(s, base), guardMin = profile.guard.moveMinimumYards;
+  const key = (name: string) => name.split('/').map(x => x.trim()).sort().join('/');
   const wanted = only?.length ? new Set(only.map(key)) : undefined;
-  // The pairs of the move's close-pass warning (the ones asked for), closest first.
-  const passesIn = (project: Project) => ((moveLintWarnings(s, project, index).find(x => x.rule === 'close-pass')?.data?.pairs ?? []) as { pair: string; yards: number }[])
-    .map(x => ({ ...x, ids: x.pair.split('/').map(l => idOf.get(l)!) as [string, string] })).filter(x => x.ids.every(Boolean) && (!wanted || wanted.has(key(x.pair))));
-  const listed = passesIn(base);
+  type Target = { name: string; ids: string[]; yards?: number };
+  // The pairs of the move's warning (closest first) or the members in it, the ones asked for.
+  const warningIn = (project: Project) => moveLintWarnings(s, project, index).filter(x => x.rule === rule);
+  const pairsOf = (w: LintWarning[]) => w.flatMap(x => (x.data?.pairs ?? []) as { pair: string; yards: number }[]);
+  const targetsIn = (project: Project): Target[] => {
+    const w = warningIn(project), all: Target[] = pairsRule ? pairsOf(w).map(x => ({ name: x.pair, ids: x.pair.split('/').map(l => idOf.get(l)!), yards: x.yards })) : [...new Set(w.flatMap(x => x.performers))].map(l => ({ name: l, ids: [idOf.get(l)!] }));
+    return all.filter(x => x.ids.every(Boolean) && (!wanted || wanted.has(key(x.name))));
+  };
+  const noun = rule === 'close-pass' ? 'close-pass' : rule === 'guard-spacing-move' ? 'guard spacing' : 'step-size';
+  const listed = targetsIn(base);
   if (!listed.length) {
-    if (!moveLintWarnings(s, base, index).some(x => x.rule === 'close-pass')) return { summary: `No close-pass warning in the move into ${setLabel(base, index)}.`, data: { suggestions: [] }, found: [] };
-    const all = (moveLintWarnings(s, base, index).find(x => x.rule === 'close-pass')!.data?.pairs ?? []) as { pair: string; yards: number }[];
-    throw new ToolError(`None of ${only!.join(', ')} is in the close-pass warning of the move into ${setLabel(base, index)} (${all.map(x => `${x.pair} ${x.yards} yd`).join(', ')}).`);
+    const w = warningIn(base);
+    if (!w.length) return { summary: `No ${noun} warning in the move into ${setLabel(base, index)}.`, data: { suggestions: [] }, found: [] };
+    throw new ToolError(`None of ${only!.join(', ')} is in the ${noun} warning of the move into ${setLabel(base, index)} (${(pairsRule ? pairsOf(w).map(x => `${x.pair} ${x.yards} yd`) : [...new Set(w.flatMap(x => x.performers))]).join(', ')}).`);
   }
-  const profile = profileFor(s, base), lim = { winds: .75, battery: 1, guard: 1, ...profile.passes };
+  const lim = { winds: .75, battery: 1, guard: 1, ...profile.passes };
   const kind = new Map(base.performers.map(p => [p.id, kindOf(base, s, p)]));
   const needs = (id: string) => { const k = kind.get(id); return k === 'pit' ? 0 : k === 'battery' ? lim.battery : k === 'guard' ? lim.guard : lim.winds; };
+  const closeNeed = (a: string, b: string) => needs(a) && needs(b) ? Math.max(needs(a), needs(b)) : 0;
+  // Pairs with guard need the profile's equipment room in a move (the pit too, as the lint counts them); the rest their passing distance.
+  const roomNeed = (a: string, b: string) => kind.get(a) === 'guard' || kind.get(b) === 'guard' ? Math.max(guardMin, closeNeed(a, b)) : closeNeed(a, b);
   const grouped = new Set(move.groupMotions?.flatMap(g => g.members) ?? []), jb = judged(s, mi, base), person = new Map(base.performers.map(p => [p.id, p]));
   const fromP = base.sets[mi].positions;
   let searched = 0;
-  const search = (project: Project, pairs: [string, string][]) => {
+  const search = (project: Project, targets: Target[]) => {
     const t0 = performance.now(), dest = project.sets[index];
     const formOf = (id: string) => dest.liveFormations?.find(f => f.members.some(m => m.performerId === id));
-    const r = searchPassFixes({
-      project, mi, pairs, field: base.field, label,
-      passing: (a, b) => needs(a) && needs(b) ? Math.max(needs(a), needs(b)) : 0,
-      limit: (id, to) => stepLimitFor(s, project, mi, person.get(id)!, fromP[id], to) ?? resolveAnalysisRules(jb, mi, person.get(id)!).maximumStride,
-      groupOf: id => { const f = formOf(id); if (f) return { name: f.name, ids: f.members.map(m => m.performerId) }; const sec = base.sections.find(x => x.id === person.get(id)!.sectionId); return sec ? { name: sec.name, ids: base.performers.filter(x => x.sectionId === sec.id).map(x => x.id) } : undefined; },
-      free: id => !grouped.has(id) && !s.fixed.has(id),
-    });
+    const common = {
+      project, mi, field: base.field, label,
+      limit: (id: string, to: Point) => stepLimitFor(s, project, mi, person.get(id)!, fromP[id], to) ?? resolveAnalysisRules(jb, mi, person.get(id)!).maximumStride,
+      groupOf: (id: string) => { const f = formOf(id); if (f) return { name: f.name, ids: f.members.map(m => m.performerId) }; const sec = base.sections.find(x => x.id === person.get(id)!.sectionId); return sec ? { name: sec.name, ids: base.performers.filter(x => x.sectionId === sec.id).map(x => x.id) } : undefined; },
+      free: (id: string) => !grouped.has(id) && !s.fixed.has(id),
+    };
+    const r = rule === 'step-size' ? searchStepFixes({ ...common, passing: roomNeed, members: targets.map(x => x.ids[0]), group: moveTempo(project, mi).group })
+      : searchPassFixes({ ...common, passing: rule === 'close-pass' ? closeNeed : roomNeed, pairs: targets.map(x => x.ids as [string, string]) });
     searched += performance.now() - t0;
     return r;
   };
@@ -222,39 +238,44 @@ async function clearPasses(s: Session, base: Project, index: number, only: strin
     return d;
   };
   const dangers = (issues: TransitionIssue[]) => issues.filter(i => i.severity === 'danger').length, strides = (issues: TransitionIssue[]) => issues.filter(i => i.type === 'stride').length;
+  // The warning's own count, and every other rule, which may not get worse.
+  const metric = (l: LintTally) => rule === 'close-pass' ? l.passes : rule === 'guard-spacing-move' ? l.guard : l.stepPeople;
+  const otherWorse = (was: LintTally, now: LintTally) => now.step > was.step || (rule !== 'step-size' && now.stepPeople > was.stepPeople) || (rule !== 'close-pass' && now.passes > was.passes) || (rule !== 'guard-spacing-move' && now.guard > was.guard) || Object.entries(now.other).some(([r, n]) => n > (was.other[r] ?? 0));
   type State = { project: Project; lint: LintTally; issues: TransitionIssue[] };
   const start: State = { project: base, lint: lintTally(s, base, index), issues: (await analyzeMove(base, index, undefined, undefined, s)).issues };
   const nextLintBefore = lintTally(s, base, index + 1), crampedBefore = crampedPairs(s, base, index).length;
   let nextBefore: number | undefined;
   const nextScore = async (project: Project) => { const r = await analyzeMove(project, index + 1, undefined, undefined, s); return r.error ? Infinity : score(r.issues); };
-  type Checked = State & { text: string; pair: string; yards: [number, number]; changes: Change[] };
-  // The full analysis is the slow part: at most 24 per call, 10 when the move has more passes than a repair can part.
+  type Checked = State & { text: string; pair: string; yards: [number, number]; changes: Change[]; order: number };
+  // The full analysis is the slow part: at most 24 per call, 6 when the move has more trouble than a repair can clear.
   let analyses = 0, checks = 0;
-  const cap = start.lint.passes > 6 ? 6 : 24, checkCap = start.lint.passes > 6 ? 12 : 60;
-  // A fix is kept only if it leaves fewer close passes than the state it starts from, no other rule worse, no danger or
+  const cap = metric(start.lint) > 6 ? 6 : 24, checkCap = metric(start.lint) > 6 ? 12 : 60;
+  // A fix is kept only if it lowers the warning's count from the state it starts from, no other rule worse, no danger or
   // step-size finding added, and the findings up by no more than the passes it cleared (a cleared pass may stay inside the interval).
-  const check = async (from: State, changes: Change[], text: string, pair: string, yards: [number, number]): Promise<Checked | undefined> => {
+  const check = async (from: State, changes: Change[], text: string, pair: string, yards: [number, number], order = 0): Promise<Checked | undefined> => {
     if (++checks > checkCap) return undefined;
     let project: Project; try { project = validateProject(apply(from.project, changes)); } catch { return undefined; }
     const lint = lintTally(s, project, index), was = from.lint;
-    if (lint.passes >= was.passes) return undefined;
-    if (lint.step > was.step || lint.stepPeople > was.stepPeople || Object.entries(lint.other).some(([r, n]) => n > (was.other[r] ?? 0))) return undefined;
+    if (metric(lint) >= metric(was) || otherWorse(was, lint)) return undefined;
     const dotsMoved = Object.keys(base.sets[index].positions).some(id => dist(base.sets[index].positions[id], project.sets[index].positions[id]) > 1e-9);
     if (dotsMoved && crampedPairs(s, project, index).length > crampedBefore) return undefined;
     if (dotsMoved && index + 1 < base.sets.length && worseLint(nextLintBefore, lintTally(s, project, index + 1))) return undefined;
     if (++analyses > cap) return undefined;
     const full = await analyzeMove(project, index, undefined, undefined, s);
-    if (full.error || dangers(full.issues) > dangers(from.issues) || strides(full.issues) > strides(from.issues) || full.issues.length > from.issues.length + (was.passes - lint.passes)) return undefined;
+    if (full.error || dangers(full.issues) > dangers(from.issues) || strides(full.issues) > strides(from.issues) || full.issues.length > from.issues.length + (pairsRule ? metric(was) - metric(lint) : 0)) return undefined;
     if (dotsMoved && index + 1 < base.sets.length) { nextBefore ??= await nextScore(base); if (await nextScore(project) > nextBefore) return undefined; }
-    return { project, lint, issues: full.issues, text, pair, yards, changes };
+    return { project, lint, issues: full.issues, text, pair, yards, changes, order };
   };
-  // Round one: up to three checked fixes per pair, each from the move as it is. Then, fix by fix, the best for the closest
-  // pass left, searched again on the move as fixed so far, until no pass is left or none of the rest can be cleared.
-  const first = search(base, listed.map(x => x.ids)), singles: Checked[] = [], firstChecked = new Map<string, Checked | undefined>();
+  // Round one: up to three checked fixes per pair (or member), each from the move as it is. Then, fix by fix, the best for the
+  // first left, searched again on the move as fixed so far, until none is left or none of the rest can be cleared.
+  const first = search(base, listed), singles: Checked[] = [], firstChecked = new Map<string, Checked | undefined>();
+  const measured = first.measured;
+  // Members over the step limit, the worst first.
+  if (measured) listed.sort((a, b) => (measured.get(a.ids[0])?.now ?? 99) - (measured.get(b.ids[0])?.now ?? 99));
   for (const f of first.fixes) {
     const tries = first.fixes.filter(x => x.pair === f.pair && firstChecked.has(x.text)).length;
     if (singles.filter(x => x.pair === f.pair).length >= 3 || tries >= 5) continue;
-    const c = await check(start, f.changes, f.text, f.pair, [f.before, f.after]); firstChecked.set(f.text, c); if (c) singles.push(c);
+    const c = await check(start, f.changes, f.text, f.pair, [f.before, f.after], first.fixes.indexOf(f)); firstChecked.set(f.text, c); if (c) singles.push(c);
   }
   const steps: Checked[] = [];
   let state: State = start, fixes = first.fixes;
@@ -263,30 +284,115 @@ async function clearPasses(s: Session, base: Project, index: number, only: strin
     for (const f of fixes.slice(0, 12)) { took = round === 0 && firstChecked.has(f.text) ? firstChecked.get(f.text) : await check(state, f.changes, f.text, f.pair, [f.before, f.after]); if (took) break; }
     if (!took) break;
     steps.push(took); state = took;
-    const left = passesIn(state.project);
+    const left = targetsIn(state.project);
     if (!left.length) break;
-    fixes = search(state.project, left.map(x => x.ids)).fixes;
+    fixes = search(state.project, left).fixes;
   }
   const offered: Checked[] = [];
-  if (steps.length > 1) offered.push({ ...state, text: steps.map(x => x.text).join('; '), pair: steps.map(x => x.pair).join(', '), yards: [Math.min(...steps.map(x => x.yards[0])), Math.min(...steps.map(x => x.yards[1]))], changes: steps.flatMap(x => x.changes) });
+  if (steps.length > 1) offered.push({ ...state, text: steps.map(x => x.text).join('; '), pair: steps.map(x => x.pair).join(', '), yards: [Math.min(...steps.map(x => x.yards[0])), Math.min(...steps.map(x => x.yards[1]))], changes: steps.flatMap(x => x.changes), order: -1 });
   for (const c of singles) if (!offered.some(o => o.text === c.text)) offered.push(c);
-  offered.sort((a, b) => dangers(a.issues) - dangers(b.issues) || strides(a.issues) - strides(b.issues) || a.lint.passes - b.lint.passes || a.changes.length - b.changes.length || a.issues.length - b.issues.length);
+  // Pairs: the fewest people changed. Steps: the search's own order, a form leaving together before one member alone.
+  offered.sort((a, b) => dangers(a.issues) - dangers(b.issues) || strides(a.issues) - strides(b.issues) || metric(a.lint) - metric(b.lint) || a.lint.passes - b.lint.passes || (pairsRule ? a.changes.length - b.changes.length : a.order - b.order) || a.issues.length - b.issues.length);
   offered.splice(max);
   if (register) s.suggestions.clear();
   const r2 = (n: number) => Math.round(n * 100) / 100;
+  const strategy = rule === 'close-pass' ? 'clear-pass' : rule === 'guard-spacing-move' ? 'clear-guard' : 'clear-step';
+  const limitOf = (name: string) => measured?.get(idOf.get(name.split(', ')[0]) ?? '')?.need;
   const out = offered.map((c, k) => {
     const id = `R${index}.${k + 1}`;
     if (register) s.suggestions.set(id, { id, label: c.text, project: c.project, moveIndex: mi, summary: {} });
-    return { id, strategy: 'clear-pass', description: c.text, pair: c.pair, yards: { before: r2(c.yards[0]), after: r2(c.yards[1]) }, findingsBefore: start.issues.length, findingsAfter: c.issues.length, dangerBefore: dangers(start.issues), dangerAfter: dangers(c.issues), strideAfter: strides(c.issues), closePassesBefore: start.lint.passes, closePassesAfter: c.lint.passes, remaining: c.issues.slice(0, 5).map((i, n) => findingRecord(judged(s, mi, c.project), mi, i, n + 1).data), diff: diffMarkdown(diffProjects(base, c.project)) };
+    const what = pairsRule ? { pair: c.pair, yards: { before: r2(c.yards[0]), after: r2(c.yards[1]) } } : { member: c.pair, stepsPer5: { before: c.yards[0], after: c.yards[1], limit: limitOf(c.pair) } };
+    return { id, strategy, description: c.text, ...what, findingsBefore: start.issues.length, findingsAfter: c.issues.length, dangerBefore: dangers(start.issues), dangerAfter: dangers(c.issues), strideAfter: strides(c.issues), closePassesBefore: start.lint.passes, closePassesAfter: c.lint.passes, ...(rule === 'close-pass' ? {} : { rule, lintBefore: metric(start.lint), lintAfter: metric(c.lint) }), remaining: c.issues.slice(0, 5).map((i, n) => findingRecord(judged(s, mi, c.project), mi, i, n + 1).data), diff: diffMarkdown(diffProjects(base, c.project)) };
   });
-  const what = `${listed.length} close pass(es) in the move into ${setLabel(base, index)} (${listed.slice(0, 4).map(x => `${x.pair} ${x.yards} yd`).join(', ')}${listed.length > 4 ? '…' : ''})`;
-  const tried = 'staggers, window shifts, bows (timed members too), nudges and form timing, alone and two at a time';
+  const shown = listed.slice(0, 4).map(x => pairsRule ? `${x.name} ${x.yards} yd` : (() => { const m = measured?.get(x.ids[0]); return m ? `${x.name} ${m.now} to 5, limit ${m.need}` : x.name; })()).join(', ');
+  const what = `${listed.length} ${rule === 'close-pass' ? 'close pass(es)' : rule === 'guard-spacing-move' ? `pair(s) with guard inside ${guardMin} yd` : 'member(s) over the step limit'} in the move into ${setLabel(base, index)} (${shown}${listed.length > 4 ? '…' : ''})`;
+  const tried = pairsRule ? 'staggers, window shifts, bows (timed members too), nudges and form timing, alone and two at a time' : 'more time (the form leaving earlier with them, or they alone; a later landing), a bow travelled straight, and the dot up to a yard closer';
+  const roomText = (name: string, n: { after: number; need: number; text: string }) => pairsRule ? `${name} widens to ${r2(n.after)} yd at best, short of ${r2(n.need)} (${n.text})` : `${name} comes to ${n.after} to 5 at best, short of ${n.need} (${n.text})`;
+  // The most room any change found for each pair (or the smallest step for each member), cleared or not.
+  const room = listed.map(x => { const n = first.nearest.get(x.name); return pairsRule ? { pair: x.name, yards: x.yards, need: r2(rule === 'close-pass' ? closeNeed(x.ids[0], x.ids[1]) : roomNeed(x.ids[0], x.ids[1])), ...(n ? { best: r2(n.after), change: n.text } : {}) } : { member: x.name, stepsPer5: measured?.get(x.ids[0])?.now, need: measured?.get(x.ids[0])?.need, ...(n ? { best: n.after, change: n.text } : {}) }; });
   if (!out.length) {
-    const near = [...first.nearest].sort((a, b) => b[1].after - a[1].after).slice(0, 2).map(([pair, n]) => `${pair} widens to ${r2(n.after)} yd at best, short of ${r2(n.need)} (${n.text})`);
-    return { summary: `No change tried here clears ${what}: ${tried}${first.fixes.length ? `; ${first.fixes.length} cleared a pair in the samples but added a warning, a danger or findings elsewhere` : ''}.${near.length ? ` ${near.join('; ')}.` : ''} Restage the crossing: another assignment for one of the groups, a set halfway (set_add after, arriveAt) so they pass at different times, or a destination that leaves a lane.`, data: { suggestions: [], searchedMs: Math.round(searched) }, found: [] };
+    const near = [...first.nearest].sort((a, b) => pairsRule ? b[1].after - a[1].after : b[1].after - a[1].after).slice(0, 3).map(([name, n]) => roomText(name, n));
+    const restage = pairsRule ? 'Restage the crossing: another assignment for one of the groups, a set halfway (set_add after, arriveAt) so they pass at different times, or a destination that leaves a lane.' : 'Give the move more counts (repair_suggest with strategies: ["extend"], or borrow from the move before), bring the destination closer (form_place fit), or reassign.';
+    return { summary: `No change tried here ${pairsRule ? 'clears' : 'fixes'} ${what}: ${tried}${first.fixes.length ? `; ${first.fixes.length} cleared ${pairsRule ? 'a pair' : 'a member'} in the samples but added a warning, a danger or findings elsewhere` : ''}.${near.length ? ` ${near.join('; ')}.` : ''} ${restage}`, data: { suggestions: [], room, searchedMs: Math.round(searched) }, found: [] };
   }
-  const best = out[0], left = best.closePassesAfter ? ` ${best.closePassesAfter} close pass(es) remain: none of ${tried} clears them${(() => { const n = [...first.nearest].find(([pair]) => !best.pair.includes(pair)); return n ? ` (${n[0]} widens to ${r2(n[1].after)} yd at best, short of ${r2(n[1].need)}: ${n[1].text})` : ''; })()}.` : '';
-  return { summary: `${out.length} validated fix(es) for ${what}; best: ${best.description} (${best.pair} ${best.yards.before} → ${best.yards.after} yd; lint close passes ${best.closePassesBefore} → ${best.closePassesAfter}; findings ${best.findingsBefore} → ${best.findingsAfter}). Apply with repair_apply.${left}`, data: { suggestions: out, searchedMs: Math.round(searched) }, found: out.map((entry, k) => ({ entry, project: offered[k].project })) };
+  const best = out[0], o0 = offered[0], remain = metric(o0.lint), lim0 = limitOf(o0.pair);
+  const n = remain ? [...first.nearest].find(([name]) => !o0.pair.includes(name)) : undefined;
+  const leftNote = remain ? ` ${remain} ${rule === 'close-pass' ? 'close pass(es) remain' : rule === 'guard-spacing-move' ? 'pair(s) with guard remain inside the room' : 'member(s) remain over the step limit'}: none of ${tried} ${pairsRule ? 'clears' : 'fixes'} them${n ? ` (${roomText(n[0], n[1])})` : ''}.` : '';
+  const tally = rule === 'close-pass' ? `lint close passes ${best.closePassesBefore} → ${best.closePassesAfter}` : `${rule === 'guard-spacing-move' ? 'lint guard pairs' : 'members over the step limit'} ${metric(start.lint)} → ${remain}`;
+  const change = pairsRule ? `${o0.pair} ${r2(o0.yards[0])} → ${r2(o0.yards[1])} yd` : `${o0.pair} ${o0.yards[0]} → ${o0.yards[1]} to 5${lim0 ? `, limit ${lim0}` : ''}`;
+  return { summary: `${out.length} validated fix(es) for ${what}; best: ${best.description} (${change}; ${tally}; findings ${best.findingsBefore} → ${best.findingsAfter}). Apply with repair_apply.${leftNote}`, data: { suggestions: out, room, searchedMs: Math.round(searched) }, found: out.map((entry, k) => ({ entry, project: offered[k].project })) };
+}
+
+/** A block of dots moved front to back at one set; live forms that move whole move with it, the rest let their moved members go. */
+function shiftAt(project: Project, index: number, ids: string[], dy: number): Project | undefined {
+  const set = project.sets[index], moved = new Set(ids);
+  if ([project.moves[index - 1], project.moves[index]].some(m => m?.groupMotions?.some(g => g.members.some(id => moved.has(id))))) return undefined;
+  const positions = { ...set.positions };
+  for (const id of ids) { const q = positions[id]; if (!q || q.y + dy < 0 || q.y + dy > project.field.height) return undefined; positions[id] = { x: q.x, y: q.y + dy }; }
+  const whole = (f: LiveFormation) => f.members.every(m => moved.has(m.performerId)), m = (q: Point) => ({ x: q.x, y: q.y + dy });
+  const live = set.liveFormations?.map(f => !whole(f) ? f : { ...f, options: { ...f.options, center: m(f.options.center) }, ...(f.bezier ? { bezier: { ...f.bezier, anchors: f.bezier.anchors.map(a => ({ ...a, point: m(a.point), incoming: m(a.incoming), outgoing: m(a.outgoing) })) } } : {}), ...(f.scatter ? { scatter: { ...f.scatter, points: f.scatter.points.map(m), region: { ...f.scatter.region, vertices: f.scatter.region.vertices.map(m) } } } : {}) });
+  // Members of a form that moved whole count as unmoved, so only partly moved forms let members go.
+  const stayed = new Set((live ?? []).filter(f => whole(f)).flatMap(f => f.members.map(x => x.performerId)));
+  const before = Object.fromEntries(Object.entries(set.positions).map(([id, q]) => [id, stayed.has(id) ? positions[id] : q]));
+  const next = detachMoved({ ...set, positions, ...(live ? { liveFormations: live } : {}) }, before);
+  try { return validateProject({ ...project, sets: project.sets.map((x, k) => k === index ? next : x) }); } catch { return undefined; }
+}
+
+/**
+ * repair_suggest lint: "phasing": brings the battery within the phasing distance of the winds at a set, front to back, as a
+ * drill writer would: the battery whole steps toward the winds, the winds toward the battery, or both part of the way, each
+ * as a block (live forms move with it). Each is checked on the moves on both sides (no danger or step-size finding added, no
+ * more findings) and by drill_lint at this set and the next (no other warning added).
+ */
+async function clearPhasing(s: Session, base: Project, index: number, max: number) {
+  const profile = profileFor(s, base), w = phasingWarnings(s, profile, base, index)[0];
+  if (!w) return { summary: `No phasing warning at ${setLabel(base, index)}.`, data: { suggestions: [] } };
+  const gap = Number(w.data!.yards), limit = Number(w.data!.limit), behind = w.data!.battery === 'behind', STEP = 5 / 8;
+  const kind = new Map(base.performers.map(p => [p.id, kindOf(base, s, p)])), pos = base.sets[index].positions;
+  const battery = base.performers.filter(p => kind.get(p.id) === 'battery' && pos[p.id]).map(p => p.id), winds = base.performers.filter(p => (kind.get(p.id) === 'brass' || kind.get(p.id) === 'woodwind') && pos[p.id]).map(p => p.id);
+  // Whole steps, a little past the limit; y grows toward the audience.
+  const need = Math.max(1, Math.ceil((gap - limit + .05) / STEP - 1e-9)), toward = behind ? 1 : -1;
+  const fwd = (d: number) => d > 0 ? 'forward' : 'back', st = (k: number) => `${k} step${k === 1 ? '' : 's'}`;
+  const ways: { text: string; shifts: [string[], number][] }[] = [
+    ...[need, need + 1, need + 2].map(k => ({ text: `The battery moves ${st(k)} ${fwd(toward)} as a block`, shifts: [[battery, toward * k * STEP]] as [string[], number][] })),
+    ...[need, need + 1].map(k => ({ text: `The winds move ${st(k)} ${fwd(-toward)} as a block`, shifts: [[winds, -toward * k * STEP]] as [string[], number][] })),
+    ...(need >= 2 ? [{ text: `The battery moves ${st(Math.ceil(need / 2))} ${fwd(toward)} and the winds ${st(Math.floor(need / 2))} ${fwd(-toward)}`, shifts: [[battery, toward * Math.ceil(need / 2) * STEP], [winds, -toward * Math.floor(need / 2) * STEP]] as [string[], number][] }] : []),
+  ];
+  const moves = [index, index + 1].filter(k => k >= 1 && k < base.sets.length);
+  const weightOf = (x: LintWarning) => Number(x.data?.count ?? /^(\d+) (?:pair|member)/.exec(x.rationale)?.[1] ?? Math.max(1, x.performers.length));
+  const tallyOf = (project: Project) => { const by: Record<string, number> = {}; for (const x of lint({ ...s, project } as Session, profile, { sets: moves.length ? [...new Set([index, ...moves])] : [index] }).warnings) if (x.severity === 'warning') by[x.rule] = (by[x.rule] ?? 0) + weightOf(x); return by; };
+  const findings = async (project: Project) => Promise.all(moves.map(async k => (await analyzeMove(project, k, undefined, undefined, s)).issues));
+  const lintBefore = tallyOf(base), before = await findings(base), dangers = (i: TransitionIssue[]) => i.filter(x => x.severity === 'danger').length, strides = (i: TransitionIssue[]) => i.filter(x => x.type === 'stride').length;
+  const kept: { text: string; project: Project; issues: TransitionIssue[][]; people: number; yards: number }[] = [], refused: string[] = [];
+  for (const way of ways) {
+    let project: Project | undefined = base;
+    for (const [ids, dy] of way.shifts) project = project && shiftAt(project, index, ids, dy);
+    if (!project) { refused.push(`${way.text}: leaves the field or breaks group movement`); continue; }
+    if (phasingWarnings(s, profile, project, index).length) { refused.push(`${way.text}: still too far apart`); continue; }
+    const now = tallyOf(project), worse = Object.entries(now).filter(([r, n]) => r !== 'phasing' && n > (lintBefore[r] ?? 0)).map(([r, n]) => `${r} ${lintBefore[r] ?? 0} → ${n}`);
+    if (worse.length) { refused.push(`${way.text}: ${worse.join(', ')}`); continue; }
+    const after = await findings(project), bad = moves.map((k, n) => dangers(after[n]) > dangers(before[n]) ? `dangers ${dangers(before[n])} → ${dangers(after[n])} into ${setLabel(base, k)}` : strides(after[n]) > strides(before[n]) ? `step-size findings ${strides(before[n])} → ${strides(after[n])} into ${setLabel(base, k)}` : after[n].length > before[n].length ? `findings ${before[n].length} → ${after[n].length} into ${setLabel(base, k)}` : '').filter(Boolean);
+    if (bad.length) { refused.push(`${way.text}: ${bad.join(', ')}`); continue; }
+    kept.push({ text: way.text, project, issues: after, people: way.shifts.reduce((a, [ids]) => a + ids.length, 0), yards: way.shifts.reduce((a, [ids, dy]) => a + ids.length * Math.abs(dy), 0) });
+  }
+  s.suggestions.clear();
+  const total = (i: TransitionIssue[][]) => i.reduce((a, x) => a + x.length, 0);
+  // The fewest findings, then the fewest people moved, the least.
+  kept.sort((a, b) => total(a.issues) - total(b.issues) || a.people - b.people || a.yards - b.yards);
+  const out = kept.slice(0, max).map((k, n) => {
+    const id = `R${index}.${n + 1}`, apart = phasingGap(s, k.project, index);
+    s.suggestions.set(id, { id, label: k.text, project: k.project, moveIndex: index - 1, summary: {} });
+    return { id, strategy: 'phasing', description: k.text, yards: { before: gap, after: apart, limit }, findingsBefore: total(before), findingsAfter: total(k.issues), diff: diffMarkdown(diffProjects(base, k.project)) };
+  });
+  const head = `The battery stands ${gap} yd ${behind ? 'behind' : 'in front of'} the winds at ${setLabel(base, index)} (limit ${limit} yd at this tempo)`;
+  if (!out.length) return { summary: `${head}; no block shift tried here clears it without making the moves on either side or the lint worse: ${refused.slice(0, 4).join('; ')}. Restage the battery's form nearer the winds (form_place), or thin the texture here.`, data: { suggestions: [], refused } };
+  return { summary: `${head}. ${out.length} validated fix(es); best: ${out[0].description} (${gap} → ${out[0].yards.after} yd apart; findings ${out[0].findingsBefore} → ${out[0].findingsAfter} in the moves into and out of the set; no other lint warning added). Apply with repair_apply.`, data: { suggestions: out, ...(refused.length ? { refused } : {}) } };
+}
+/** The battery's front-to-back distance from the winds at a set, median to median. */
+function phasingGap(s: Pick<Session, 'fixed'>, project: Project, index: number) {
+  const pos = project.sets[index].positions, kind = new Map(project.performers.map(p => [p.id, kindOf(project, s as Session, p)]));
+  const y = (k: (x: string) => boolean) => median(project.performers.filter(p => k(kind.get(p.id)!) && pos[p.id]).map(p => pos[p.id].y));
+  return Math.round(Math.abs(y(k => k === 'battery') - y(k => k === 'brass' || k === 'woodwind')) * 10) / 10;
 }
 
 export const analysisTools: Tool<Context>[] = [
@@ -342,11 +448,13 @@ export const analysisTools: Tool<Context>[] = [
   {
     name: 'repair_suggest', title: 'Suggest repairs',
     description: 'Proposes concrete, validated fixes for the findings in the move into a set. Strategies: stagger (hold-then-go or arrive-early for one performer of a pair), detour (bow one path ±1–3 yd), nudge (for the last few percent: a destination moved up to about half a yard, toward the start for a step just over the limit, or sideways for a pass just inside the passing distance; or a held start released a count or two sooner), swap (exchange two same-section destinations), reassign (joint minimum-travel re-assignment of the cluster around the finding, same destination dots), clear-lane (stagger or bow a nearby third performer), wave (staggered departures for the whole group along its direction of travel, for systemic compression), regroup (a whole crossing form or section leaves late or arrives early, so two groups pass at different times), sequence (the sections in the findings leave in turn: "Tenors leave first; Bass drums hold 4", chosen within stride limits), revoice (a crossing placement re-assigned on its own dots with its sections kept together and the order and direction that pass fewest people, as form_place assign voiced), section-reassign (joint minimum-travel re-assignment of a whole section to its own dots), extend (add counts to the move: changes the show’s timing), combined (the validated fixes that change different people applied together while each still helps, such as two nudges in one suggestion; and a greedy sequence of the best local fixes). Every suggestion is validated: it must lower the findings and may not add or worsen a step-size or close-pass lint warning in the move. Each suggestion lists the findings before and after and a diff; apply one with repair_apply.',
-    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to repair.' }, strategies: S.arr(S.enum(['stagger', 'detour', 'nudge', 'swap', 'reassign', 'clear-lane', 'wave', 'regroup', 'sequence', 'revoice', 'section-reassign', 'extend', 'combined'])), maxSuggestions: S.int('Default 8.'), lint: S.enum(['close-pass'], 'Clear this lint warning in the move instead of lowering the findings: for each pair in it, staggers and window shifts, bows (timed members too), nudges and the form\'s timing, alone and two at a time, each checked; a fix must leave fewer close passes and add no danger, step-size finding or other warning.'), pairs: S.arr(S.str(), 'With lint: only these pairs ("CL8/SD3").') }, ['session', 'set']),
+    inputSchema: S.obj({ session, set: { type: ['integer', 'string'], description: 'Destination set of the move to repair.' }, strategies: S.arr(S.enum(['stagger', 'detour', 'nudge', 'swap', 'reassign', 'clear-lane', 'wave', 'regroup', 'sequence', 'revoice', 'section-reassign', 'extend', 'combined'])), maxSuggestions: S.int('Default 8.'), lint: S.enum(['close-pass', 'guard-spacing-move', 'step-size', 'phasing'], 'Clear this lint warning instead of lowering the findings. close-pass and guard-spacing-move (pairs with guard inside the equipment room in the move): for each pair, staggers and window shifts, bows (timed members too), nudges and the form\'s timing, alone and two at a time. step-size: for each member over the limit, more time (their form leaving earlier with them, or they alone; a later landing last), a bow travelled straight, or the dot up to a yard closer. phasing (the battery too far in front of or behind the winds at the set): the battery, the winds or both moved whole steps front to back as a block, checked on the moves on both sides and by drill_lint. Every fix is checked: it must lower the warning\'s count and add no danger, step-size finding or other warning; data.room gives the most room (or smallest step) any change found for each pair or member.'), pairs: S.arr(S.str(), 'With lint close-pass or guard-spacing-move: only these pairs ("CL8/SD3").'), members: S.arr(S.str(), 'With lint step-size: only these members ("T6").') }, ['session', 'set']),
     async run(args, ctx) {
       const s = sessionOf(ctx, args), base = s.project, index = setIndex(base, args.set);
+      // Phasing is judged at the set itself, Set 1 included.
+      if (args.lint === 'phasing') return clearPhasing(s, base, index, Number(args.maxSuggestions ?? 8));
       if (index === 0) throw new ToolError('Set 1 has no incoming move.');
-      if (args.lint === 'close-pass') { const r = await clearPasses(s, base, index, args.pairs as string[] | undefined, Number(args.maxSuggestions ?? 8)); return { summary: r.summary, data: r.data }; }
+      if (args.lint) { const r = await clearLint(s, base, index, args.lint as LintRule, (args.lint === 'step-size' ? args.members : args.pairs) as string[] | undefined, Number(args.maxSuggestions ?? 8)); return { summary: r.summary, data: r.data }; }
       const mi = index - 1, strategies = new Set((args.strategies as string[] | undefined) ?? ['stagger', 'detour', 'nudge', 'swap', 'reassign', 'clear-lane', 'regroup', 'sequence', 'revoice', 'section-reassign', 'combined']);
       const before = await analyzeMove(base, index, undefined, undefined, s);
       if (before.error) throw new ToolError(`The move could not be analysed: ${before.error}`);
