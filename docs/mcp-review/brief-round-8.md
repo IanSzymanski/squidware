@@ -102,7 +102,7 @@ slower on moves with close passes. Not addressed: voicing that weighs musical ba
    the box?
 3. Rebuild The Keeper with the new tools, starting from build-r7.mjs and finish-r7.mjs: push it further toward world
    class with builds in its tight moves, the repair mode and the phrase fixes. At most about six iterations. Save
-   renders and the .squid in review8/.
+   renders, the .squid and your final build scripts in review8/, and name them in the report.
 4. Record friction with exact calls and messages.
 
 ## Report
