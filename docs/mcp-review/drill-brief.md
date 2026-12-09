@@ -15,6 +15,11 @@ the music. There is no visual program (horn, body or equipment work) yet, so don
 recording either: each set names the moment in the music it serves (a passing moment, a build, a hold, an impact, a
 feature and so on), so judge the pacing against that.
 
+Reward phrasing and development (pictures that grow out of one another across a phrase rather than a new picture
+every set), variability (contrast in form, density, depth and the size of moves), contrary motion (groups travelling
+against each other) and velocity (fast, far-travelling moves), wherever the music would benefit from them; where it
+would and they are missing, count that against the show.
+
 ## The packet
 
 One folder per show:
