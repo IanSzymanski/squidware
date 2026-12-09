@@ -4,7 +4,7 @@
 // brass behind them in mirrored columns with the low brass outside) so moves stay short and sections never cross. The
 // battery travels with the visual (off-centre in the traffic, inside the intersection) with its basses together in voice
 // order, and the guard is featured front and centre on the Glint fermata, then changes silks for each movement.
-import { cleanUp, show, steps } from './common.mjs';
+import { cleanUp, show, steps, withWays } from './common.mjs';
 
 const BRASS_OUT_IN = ['Sousaphones', 'Baritones', 'Trombones', 'Mellophones', 'Trumpets'];
 const WW_CENTER_OUT = ['Flutes', 'Clarinets', 'Alto saxes', 'Tenor saxes'];
@@ -49,29 +49,33 @@ await show('glass-city', async call => {
 
   // Wind work on every phrase: horns on the hits, body work through the transitions.
   const work = async (set, list) => { for (const [members, what, args] of list) await cue(set, members, what, args); };
-  const develop = (set, args) => call('staggered_development', { session, set, ...args });
+  const develop = (set, args) => withWays(call, 'staggered_development', { session, set, ...args });
 
   const complete = await steps([
     // ===== I. Skyline =====
     [1, async () => {
       await place(1, [
-        brass({ type: 'union', mirror: true, counts: [4, 6, 5], parts: [line(P(30, 19.5), P(30, 15)), line(P(38, 19.5), P(38, 12)), line(P(46, 19.5), P(46, 13.5))] }, { name: 'Towers' }),
+        // A real skyline: six towers of different heights on one street, the landmark just Side 2 of the 50, low brass
+        // in the outside towers and trumpets inside, as in the mirrored pictures that follow.
+        ...[[['BR1', 'BR2', 'SS1', 'SS2'], 31, 1.25], [['MP1', 'MP2', 'MP3', 'TB2', 'TB3', 'TB4'], 37, 1.75], [['TP5', 'TP6', 'TP7', 'TP8', 'TP9'], 43.5, 1.25],
+          [['TP1', 'TP2', 'TP3', 'TP4', 'TP10'], 52.5, 1.5], [['MP4', 'MP5', 'MP6', 'TB1', 'TB5', 'TB6'], 58.5, 2.5], [['BR3', 'BR4', 'SS3', 'SS4'], 66, 1.25]]
+          .map(([members, x, gap], k) => ({ members, shape: line(P(x, 19.5), P(x, 19.5 - gap * (members.length - 1))), name: `Tower ${k + 1}` })),
         ww(line(P(26, 24), P(74, 24)), { name: 'Street' }),
-        ...drums(50, 10),
+        ...drums(46.5, 9.5),
         guard(line(P(13, 14), P(19, 24), { mirror: true }), { name: 'Cranes' }),
       ]);
       await face(1, 'all', { face: 'box' });
-      await notes(1, 'Skyline: the city seen from far away, deep in the backfield: brass towers of three heights on each side (low brass outside, trumpets inside), the woodwinds as the street in front, battery behind the city, the guard as cranes in the back corners.');
+      await notes(1, 'Skyline: the city seen from far away, deep in the backfield: six brass towers of different heights, the tallest a landmark just Side 2 of the 50 (low brass in the outside towers, trumpets inside), the woodwinds as the street in front, the battery behind the city, the guard as cranes in the back corners.');
     }],
     [2, async () => {
       await add({ arriveAt: { mark: 'A' }, name: 'Lights on' });
       await transform(2, 'brass@side1', 'combined', { ops: [{ op: 'rotate', degrees: 9, pivot: P(38, 19.5) }, { op: 'translate', forward: 7.5, unit: 'yards' }] });
       await transform(2, 'brass@side2', 'combined', { ops: [{ op: 'rotate', degrees: -9, pivot: P(62, 19.5) }, { op: 'translate', forward: 7.5, unit: 'yards' }] });
       await place(2, [ww({ type: 'arc', from: P(29, 32), to: P(71, 32), bulge: '3 steps' }, { name: 'Street' }), ...drums(50, 17.5), guard(line(P(24, 27), P(27.5, 34.5), { mirror: true }), { name: 'Cranes' })]);
-      // The towers light up in turn, from the centre out.
-      await develop(2, { members: 'brass', order: 'center-out' });
+      // The towers light up in turn, low brass first, in the order that keeps the paths clear.
+      await develop(2, { members: 'brass', order: 'clear' });
       await work(2, [['woodwinds', 'lean', { start: 2, end: 8 }]]);
-      await notes(2, 'A (168): the lights come on and the city surges seven yards toward the audience, the towers lighting up one section after another from the centre out; the street bows toward the audience; the cranes swing forward and the horns come up.');
+      await notes(2, 'A (168): the lights come on and the city surges seven yards toward the audience, the towers lighting up one section after another, sousaphones first and trumpets last on 16; the street bows toward the audience; the cranes swing forward and the horns come up.');
     }],
     [3, async () => {
       await add({ counts: 16, name: 'Panes' });

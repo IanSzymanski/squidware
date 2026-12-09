@@ -70,16 +70,49 @@ export async function cleanUp(call, session, rounds = 3, { all = false } = {}) {
     const lint = await call('drill_lint', { session });
     const passes = lint.data.warnings.filter(w => w.rule === 'close-pass' || w.rule === 'guard-spacing-move').map(w => w.set);
     const sets = [...new Set([...serious.map(f => f.move.toSet), ...passes])].sort((a, b) => a - b);
-    if (!sets.length) return check.data.total ?? check.data.findings.length;
+    if (!sets.length) break;
     let applied = 0;
     for (const set of sets) {
       const r = await call('repair_suggest', { session, set, maxSuggestions: 4 });
       const best = r.data.suggestions?.[0];
       if (best && (best.dangerAfter < best.dangerBefore || best.closePassesAfter < best.closePassesBefore || best.findingsAfter < best.findingsBefore)) { await call('repair_apply', { session, suggestion: best.id }); applied++; }
     }
-    if (!applied) return check.data.total ?? check.data.findings.length;
+    if (!applied) break;
   }
+  await clearLint(call, session, rounds);
   return (await call('analysis_run', { session })).data.total;
+}
+
+/** Clears the lint warnings repair_suggest can name (close-pass, guard-spacing-move, step-size, phasing): each of its
+ * suggestions is checked to lower that warning without adding another, so the first one is applied. */
+async function clearLint(call, session, rounds) {
+  const named = ['close-pass', 'guard-spacing-move', 'step-size', 'phasing'];
+  for (let round = 0; round < rounds; round++) {
+    const warnings = (await call('drill_lint', { session })).data.warnings.filter(w => named.includes(w.rule));
+    let applied = 0;
+    for (const key of [...new Set(warnings.map(w => `${w.set}|${w.rule}`))]) {
+      const [set, rule] = key.split('|');
+      const r = await call('repair_suggest', { session, set: Number(set), lint: rule }, { allowError: true });
+      const best = r.isError ? undefined : r.data?.suggestions?.[0];
+      if (best) { await call('repair_apply', { session, suggestion: best.id }); applied++; }
+    }
+    if (!applied) return;
+  }
+}
+
+/** Calls a tool and, when it refuses with checked ways through, takes the first one that passes, as an agent following
+ * the message would. Returns the result and the arguments that were used. */
+export async function withWays(call, tool, args) {
+  const first = await call(tool, args, { allowError: true });
+  if (!first.isError) return { result: first, args };
+  const details = first.data?.waysThrough ? first.data : first.data?.details ?? (() => { const line = first.text.split('\n').find(l => l.trim().startsWith('{"waysThrough"')); return line ? JSON.parse(line) : {}; })();
+  for (const way of details.waysThrough ?? []) {
+    const next = { ...args, ...way.args };
+    for (const key of way.omit ?? []) delete next[key];
+    const r = await call(tool, next, { allowError: true });
+    if (!r.isError) return { result: r, args: next };
+  }
+  throw new Error(`${tool}: ${first.text.split('\n')[0]}`);
 }
 
 /** Runs the steps of a show in order; STOP_AT=n stops after the step that builds Set n (for designing set by set). */
