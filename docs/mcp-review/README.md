@@ -200,6 +200,14 @@ ensemble, the concept, every set with its measure, meter, tempo and the designer
 sheet; a box view of every set; a top-down strip of every move), the scale and a request for the reasons behind each
 rating and drill changes that would raise it. Reviewers get no tool details and no history of earlier rounds.
 
+| Round | Drill of | Overall | Gridiron Classic | Glass City | Fault Lines | Pulse |
+|---|---|---|---|---|---|---|
+| [1](drill-round-1.md) | d6693f7 | 5.0 | 6.0 | 5.0 | 4.5 | 4.0 |
+
+Round 1 judged the drill against the best work in each idiom and found the same habits in all four shows: a visual
+score stamped from one template, instant equipment changes, motion through fermatas, weak features and endings, guard
+and battery used as frames, repeated pictures, and notes that claim effects the drill does not draw.
+
 [next-steps-prompt.md](next-steps-prompt.md) is the prompt that started the round 5 work.
 
 ## Running things
