@@ -102,6 +102,35 @@ async function clearLint(call, session, rounds) {
 
 /** Calls a tool and, when it refuses with checked ways through, takes the first one that passes, as an agent following
  * the message would. Returns the result and the arguments that were used. */
+/** Swaps the dots of neighbours whose straight paths into `set` pass closer than `min` yards, when the swap clears the
+ * pass: one dot each, usually at the boundary of two sections' files, so the picture keeps its shape. Only for members
+ * who travel the whole move (no late or early timing). With `before`, the two trade dots in the set before instead (so
+ * each keeps its section's place in `set`), when that clears the pass without adding one in the move before.
+ * Returns the swapped labels. */
+export async function uncross(call, session, set, members, { min = .9, before = false } = {}) {
+  const at = async s => Object.fromEntries((await call('query_positions', { session, set: s, members })).data.positions.map(q => [q.label, q]));
+  const closest = (p0, p1, q0, q1) => {
+    const dx = p0.x - q0.x, dy = p0.y - q0.y, vx = p1.x - p0.x - (q1.x - q0.x), vy = p1.y - p0.y - (q1.y - q0.y), vv = vx * vx + vy * vy;
+    const t = vv ? Math.max(0, Math.min(1, -(dx * vx + dy * vy) / vv)) : 0;
+    return Math.hypot(dx + vx * t, dy + vy * t);
+  };
+  const o = before ? await at(set - 2) : undefined, a = await at(set - 1), b = await at(set);
+  const labels = Object.keys(b), dots = {};
+  for (let i = 0; i < labels.length; i++) for (let j = i + 1; j < labels.length; j++) {
+    const m = labels[i], n = labels[j];
+    if (dots[m] || dots[n] || Math.hypot(a[m].x - a[n].x, a[m].y - a[n].y) > 3 || closest(a[m], b[m], a[n], b[n]) >= min) continue;
+    if (before) {
+      if (closest(a[n], b[m], a[m], b[n]) < min || closest(o[m], a[n], o[n], a[m]) < min) continue;
+      dots[m] = { x: a[n].x, y: a[n].y }; dots[n] = { x: a[m].x, y: a[m].y };
+    } else {
+      if (closest(a[m], b[n], a[n], b[m]) < min) continue;
+      dots[m] = { x: b[n].x, y: b[n].y }; dots[n] = { x: b[m].x, y: b[m].y };
+    }
+  }
+  if (Object.keys(dots).length) await call('dots_set', { session, set: before ? set - 1 : set, dots });
+  return Object.keys(dots);
+}
+
 export async function withWays(call, tool, args) {
   const first = await call(tool, args, { allowError: true });
   if (!first.isError) return { result: first, args };
