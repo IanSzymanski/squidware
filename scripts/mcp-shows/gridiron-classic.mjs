@@ -1,5 +1,5 @@
 // "Gridiron Classic": a 220-member college show band in the traditional style: fanfare, march, swing feature, alma mater
-// with a letter form, fight-song closer. The winds keep one organisation throughout, mirrored columns from the sidelines
+// with the guard kneeling in white silks, fight-song closer that spells STATE. The winds keep one organisation throughout, mirrored columns from the sidelines
 // in (sousaphones outside, the saxophones at the centre), so blocks, fronts and arcs change shape without sections crossing;
 // the drumline stays close behind the winds through the march except for its break out front (blocks that only move are
 // translated, so no drummer is reassigned), then leaves the 50: it drives the Side 1 arm of the shout chorus, pinwheels
