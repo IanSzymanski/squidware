@@ -1,4 +1,5 @@
-// Builds a drill review packet from the built shows: renders and plain show sheets, nothing about the tools.
+// Builds a drill review packet from the built shows: renders and plain show sheets of the dots and the music they serve,
+// nothing about the tools. Set notes written as "Music: … Drill: …" fill the music and drill columns.
 // node scripts/mcp-shows/packet.mjs <out folder>   (SHOWS=fault-lines,glass-city,... picks shows; SHOW_OUT reads builds from there)
 import { McpClient } from '../mcp-client.mjs';
 import fs from 'node:fs';
@@ -14,7 +15,7 @@ const shows = (process.env.SHOWS ?? 'fault-lines,glass-city,gridiron-classic,pul
 const concepts = {
   'fault-lines': 'A drum corps in three movements about the earth splitting and re-forming. The land mass rests, cracks into plates that sink, surge and collide; a tremor in 7/8 shears them apart; a ballad of islands and a channel; and a finale in which the crust fractures, becomes the sea, and re-forms.',
   'glass-city': 'A high school band show about a city of glass. The city opens far away and surges forward when the lights come on (opener at 96, then 168); a ballad at 66 featuring the woodwinds as reflections in the windows; and a closer at 176 that accelerates to 192, ending on "Lights out".',
-  'gridiron-classic': 'A college show band in the traditional style: fanfare, a march with a drum break, a swing feature with a sax break and a shout chorus, the alma mater with the guard kneeling in front in white silks, and a fight-song closer that spells STATE.',
+  'gridiron-classic': 'A college show band in the traditional style: fanfare, a march with a drum break, a swing feature with a sax break and a shout chorus, the alma mater, and a fight-song closer that spells STATE.',
   pulse: 'An indoor percussion ensemble on an 84 by 50 ft floor: a heart monitor in five scenes. The resting heart, three leads of trace, arrhythmia in 7/8, the flatline and the shock that restarts it, then the drive to the final hit.',
 };
 
@@ -43,13 +44,11 @@ for (const show of shows) {
   };
   const rows = summary.setList.map((s, k) => {
     const notes = (doc.sets[k]?.notes ?? '').replace(/\s*Visual score:[\s\S]*$/, '').replace(/\s+/g, ' ').replace(/\|/g, '/').trim();
+    const [, idea = '', drill = notes] = notes.match(/^Music:\s*(.*?)\s*(?:Drill:\s*(.*))?$/) ?? [];
     const move = k ? `${s.counts} counts; ${music(s.arrivalCount - s.counts, s.arrivalCount)}` : `opens at ${music(0, 1)}`;
-    return `| ${s.number} | ${s.name} | m${s.measure ?? ''} | ${move} | ${notes} |`;
+    return `| ${s.number} | ${s.name} | m${s.measure ?? ''} | ${move} | ${idea} | ${drill} |`;
   });
   const sections = summary.sections.map(x => `${x.name} ${x.count}`).join(', ');
-  // Every cue line, a blank line between sets.
-  const cues = (await call('visual_score', { session })).data?.cues ?? [];
-  const score = cues.map((c, k) => `${k && cues[k - 1].set !== c.set ? '\n' : ''}Set ${c.set} ${c.measure}: ${c.cue.replace(/ \(3D\)/g, '')} · ${c.performers}`).join('\n');
   const sheet = [
     `# ${summary.title}`,
     '',
@@ -61,18 +60,12 @@ for (const show of shows) {
     '',
     '## Sets',
     '',
-    'Each set lands on its measure; "move in" is the move into the set: its counts, meter and tempo. Notes are the',
-    'designer\'s intent for the set.',
+    'Each set lands on its measure; "move in" is the move into the set: its counts, meter and tempo. Music is the',
+    'moment in the music the set and its move serve; drill is the designer\'s intent for the dots.',
     '',
-    '| Set | Name | Measure | Move in | Notes |',
-    '|---|---|---|---|---|',
+    '| Set | Name | Measure | Move in | Music | Drill |',
+    '|---|---|---|---|---|---|',
     ...rows,
-    '',
-    '## Visual score (horn, body and equipment work by set and count)',
-    '',
-    '```',
-    score,
-    '```',
     '',
   ].join('\n');
   fs.writeFileSync(path.join(dir, 'show.md'), sheet);
@@ -90,11 +83,12 @@ fs.writeFileSync(path.join(out, 'README.md'), [
   '',
   'One folder per show. In each:',
   '',
-  '- `show.md`: the ensemble, the concept, every set with its counts, measure, tempo and the designer\'s notes, and the',
-  '  visual score (horn, body and equipment work by set and count).',
+  '- `show.md`: the ensemble, the concept, and every set with its measure, the counts, meter and tempo of the move into',
+  '  it, the moment in the music it serves, and the designer\'s intent for the dots.',
   '- `contact-sheet.png`: every set drawn from above, with the paths travelled into it. The audience (front sideline) is',
   '  at the bottom and Side 1 on the left; dots are coloured by section.',
-  '- `set-NN-box.png`: set NN as the audience and judges see it from the press box, with horns, bodies and equipment.',
+  '- `set-NN-box.png`: set NN as the audience and judges see it from the press box. The figures only mark where each',
+  '  performer stands: there is no horn, body or equipment work yet.',
   '- `move-NN.png`: eight moments of the move into set NN drawn from above (audience at the bottom), in order, with each',
   '  performer\'s travel.',
   '',
