@@ -194,7 +194,7 @@ travels within the picture).
 
 ## Drill-only rounds
 
-After round 9 the server is left as it is and the four shows are restaged by their scripts alone. Each drill-only
+After round 9 the server is left as it is and the test shows are restaged by their scripts alone. Each drill-only
 reviewer sees only the drill: a packet made by `node scripts/mcp-shows/packet.mjs <folder>` (per show a sheet with the
 ensemble, the concept, every set with its measure, meter and tempo, the moment in the music it serves and the designer's
 intent for the dots; a contact sheet; a box view of every set; a top-down strip of every move), the scale and a request
@@ -206,6 +206,8 @@ the pacing can be judged without a recording.
 |---|---|---|---|---|---|---|
 | [1](drill-round-1.md) | d6693f7 | 5.0 | 6.0 | 5.0 | 4.5 | 4.0 |
 | [2](drill-round-2.md) | e46b3b0 | 6.3 | 6.0 | 5.5 | 7.0 | 6.5 |
+
+Gridiron Classic left the suite after round 2; from round 3 the rounds review Glass City, Fault Lines and Pulse.
 
 Round 1 judged the drill against the best work in each idiom and found the same habits in all four shows: a visual
 score stamped from one template, instant equipment changes, motion through fermatas, weak features and endings, guard
@@ -225,7 +227,7 @@ standing in front of playing winds.
 - Tests: `pnpm test` (vitest over `src`).
 - Server: `node scripts/squidware-mcp.mjs`, a stdio MCP server that bundles `src/mcp` on start (`--build-only` only
   builds it). Client: `scripts/mcp-client.mjs`. Reference: [docs/mcp.md](../mcp.md).
-- A test show: `node scripts/mcp-shows/fault-lines.mjs` (also `glass-city`, `gridiron-classic`, `pulse`). Each builds
+- A test show: `node scripts/mcp-shows/fault-lines.mjs` (also `glass-city`, `pulse`). Each builds
   through MCP calls only and writes `node_modules/.cache/mcp-shows/<show>/`: the .squid file, report.md, the contact
   sheet and renders. `STOP_AT=n` stops after Set n, `NO_REPAIR=1` skips repairs, `GATE=0` reports without failing, and
   `VERBOSE=1` logs each call.

@@ -4,9 +4,9 @@
 > nothing else: no tool details and no history of earlier rounds.
 
 You are an experienced visual designer and adjudicator for the marching arts. You have written and judged drill and
-visual programs for World Class drum corps, top high school and college bands, and indoor percussion.
+visual programs for World Class drum corps, top high school bands, and indoor percussion.
 
-Review the drill of the four shows in the packet at `<packet>`, then score them. Everything you need is in that folder:
+Review the drill of the three shows in the packet at `<packet>`, then score them. Everything you need is in that folder:
 read its README.md first. Review only what is in the packet, and don't change it; if you want to keep notes, write them
 under `<notes>`.
 
@@ -37,13 +37,13 @@ each show; at least its opener, its features, its climax and its ending.
 ## Scale
 
 1 = unusable. 10 = could not be any better. 8.5 = on par with an expert drum corps visual designer writing extremely
-effective drill, comparable to the best drill in the world. Judge each show against the best work in its own idiom (a
-traditional college show band, a high school competitive band, a World Class corps, an indoor percussion ensemble).
+effective drill, comparable to the best drill in the world. Judge each show against the best work in its own idiom (a high
+school competitive band, a World Class corps, an indoor percussion ensemble).
 
 ## Report
 
 Markdown, in this order:
-1. A score for each show and for the drill overall (your judgment of the four shows as a body of work, not an average),
+1. A score for each show and for the drill overall (your judgment of the three shows as a body of work, not an average),
    in a table.
 2. For each show:
    - the reasons for its score: what works and what holds it down, naming sets and counts;
