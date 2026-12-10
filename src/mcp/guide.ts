@@ -42,6 +42,21 @@ export const GUIDE = `# Writing drill with Squidware MCP
 - Develop pictures: do not carry one shape for three sets by sliding or resizing it (repeated-picture). show_critique measures density contrast, depth, symmetry and where the biggest picture lands.
 - Write the visual layer: facings at impacts, guard equipment and flag colours, flag and body cues; check it from the press box (render_set view: "box").
 - Check every set: no collisions, steps within the profile, nobody hidden in front of a soloist, sections not split when featured.
+
+## Habits from drill reviews
+Expert reviewers judged the dots alone, set by set against the music. These habits raised their scores:
+- Name every set's musical moment in its notes (passing, build, hold, impact, feature, release) next to what the dots do, then make the dots serve it. Keep notes and dots in agreement: a pinwheel turns about one common pivot, a drive moves toward the audience.
+- Judge every key set from the press box (render_set view "box"): depth reads at about a third of its size, so give spikes, files and hollow shapes extra depth or draw them across the field, and fill thin outlines that have to read as shapes.
+- Grow one picture per phrase of two to four sets (block, split, front, drive); a run of unrelated shapes reads as a slideshow, and two sets in a row with the same picture read as a stall.
+- Land the strongest picture on the climax's first downbeat, not during it. Make it the biggest and most forward picture of its section, with the loudest voices at its front (trumpets at a wedge's point; woodwinds on the arms).
+- Put velocity and contrary motion at builds and impacts, sized to the profile: drives at its top stride for 8 to 16 counts (at 8 to 5, 5 yd in 8 counts and 10 yd in 16). A form change and a drive rarely fit in one move at the stride limit: finish the form a phrase early, then drive it. Pair a push with something moving the other way (the band backing up as a feature steps out; the battery holding as the front sweeps up to it).
+- Stage a feature downfield before it starts and keep it there for its whole length; move the ensemble around it (tacet brass reshaping behind a sax soli). Do not walk the soloists home during their own solo.
+- Drum breaks: the band settles before it drops out; the battery gets its own move to a spot well in front (the front hash at the 50), then folds back in for the next tutti.
+- Company fronts and other climaxes have no hole at the centre: close it or fill it with the battery in line.
+- Contrast density: tight masses (blocks, knots, arrowheads at 2 steps) against open outlines, not every set a single-file line or an even four-rank band.
+- Guard and battery are part of the picture: they extend a form's line, fill its gaps or frame it, and they never stand in front of winds who are playing. Behind a word, keep the battery compact and clear of the letters' bars so it does not read as part of a letter.
+- Every hold is chosen: still through fermatas, ballad chords and before a release; a near-hold through a build reads as stalled. A hold of 8 then a burst of 8 makes a release land.
+- End on the strongest picture of the show: mass, brass forward, a clear focal point and the concept's payoff, with motion on the last chord if the music drives.
 `;
 
 export const GLOSSARY = `# Drill terms ↔ Squidware fields
