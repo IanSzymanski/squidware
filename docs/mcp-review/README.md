@@ -196,17 +196,27 @@ travels within the picture).
 
 After round 9 the server is left as it is and the four shows are restaged by their scripts alone. Each drill-only
 reviewer sees only the drill: a packet made by `node scripts/mcp-shows/packet.mjs <folder>` (per show a sheet with the
-ensemble, the concept, every set with its measure, meter, tempo and the designer's notes, and the visual score; a contact
-sheet; a box view of every set; a top-down strip of every move), the scale and a request for the reasons behind each
-rating and drill changes that would raise it. Reviewers get no tool details and no history of earlier rounds.
+ensemble, the concept, every set with its measure, meter and tempo, the moment in the music it serves and the designer's
+intent for the dots; a contact sheet; a box view of every set; a top-down strip of every move), the scale and a request
+for the reasons behind each rating and drill changes that would raise it. Reviewers get no tool details and no history
+of earlier rounds. From round 2 the rounds are dots only: no visual program, and every set names its musical moment so
+the pacing can be judged without a recording.
 
 | Round | Drill of | Overall | Gridiron Classic | Glass City | Fault Lines | Pulse |
 |---|---|---|---|---|---|---|
 | [1](drill-round-1.md) | d6693f7 | 5.0 | 6.0 | 5.0 | 4.5 | 4.0 |
+| [2](drill-round-2.md) | e46b3b0 | 6.3 | 6.0 | 5.5 | 7.0 | 6.5 |
 
 Round 1 judged the drill against the best work in each idiom and found the same habits in all four shows: a visual
 score stamped from one template, instant equipment changes, motion through fermatas, weak features and endings, guard
 and battery used as frames, repeated pictures, and notes that claim effects the drill does not draw.
+
+Round 2 judged the dots alone, after each show was restaged with a musical moment for every set. It found every picture
+tied to its music and the geometry clean, with Fault Lines' structural contrary motion and Pulse's frozen flatline and
+shock the strongest work. What holds all four down: pictures drawn for the overhead view that flatten from the press
+box (towers, hollow panes, small spikes), climaxes that are not the biggest or most forward pictures, little velocity,
+features that leave their spot during their own music, thin single-dot outlines with no dense masses, and the guard
+standing in front of playing winds.
 
 [next-steps-prompt.md](next-steps-prompt.md) is the prompt that started the round 5 work.
 
