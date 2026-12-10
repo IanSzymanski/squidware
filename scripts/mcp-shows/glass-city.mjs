@@ -1,10 +1,9 @@
 // "Glass City": a 72-member high school band on a high school field. Opener (96, then 168), a ballad at 66 that features
-// the woodwinds, and a closer at 176 that accelerates to 192. The opener changes scale and orientation from set to set
-// (staggered panes, one large diamond, zigzag facets, a street grid, a facade, a starburst held through the Glint fermata);
-// the ballad holds still through the Still and its fermata, so the burst on m49 is the largest change in the show; the
-// closer runs lanes, stop-and-go traffic, an intersection with the guard at its centre and a gridlock that rises into a
-// solid skyline, which goes dark from the centre out on the release. The battery stands inside every picture, and the
-// guard's silk changes are staged: the flags are laid down and new ones picked up from pre-set spots.
+// the woodwinds, and a closer at 176 that accelerates to 192. Dots only. The opener changes scale and orientation from set to
+// set (staggered panes, one large diamond, zigzag facets, a street grid, a facade, a starburst held through the Glint
+// fermata); the ballad holds still through the Still and its fermata, so the burst on m49 is the largest change in the show;
+// the closer runs lanes, stop-and-go traffic, an intersection with the guard at its centre and a gridlock that clears into
+// the opening skyline. The battery stands inside every picture. Each set note names the moment in the music it serves.
 import { cleanUp, show, steps, withWays } from './common.mjs';
 
 const OUT_IN = ['Sousaphones', 'Baritones', 'Trombones', 'Mellophones', 'Trumpets'], IN_OUT = [...OUT_IN].reverse();
@@ -66,7 +65,7 @@ await show('glass-city', async call => {
         guard(line(P(13, 14), P(19, 24), { mirror: true }), { name: 'Cranes' }),
       ]);
       await face(1, 'all', { face: 'box' });
-      await notes(1, 'Skyline, the city dark and far away in the backfield: six brass towers of different heights on one street, the tallest a landmark just Side 2 of the 50, low brass in the outside towers and trumpets in the middle two; the battery stands in the gap between the trumpet towers at the foot of the skyline; the woodwinds are the street in front; the guard are cranes in the back corners. Horns down: no lights yet.');
+      await notes(1, 'Music: the first sound of the show: a quiet low-brass pedal at 96, the city at night, far away. Drill: the city in the backfield: six brass towers of different heights on one street, the tallest a landmark just Side 2 of the 50, low brass in the outside towers and trumpets in the middle two; the battery stands in the gap between the trumpet towers at the foot of the skyline; the woodwinds are the street in front; the guard are cranes in the back corners.');
     }],
     [2, async () => {
       await add({ arriveAt: { mark: 'A' }, name: 'Lights on' });
@@ -74,7 +73,7 @@ await show('glass-city', async call => {
       await transform(2, 'brass@side2', 'combined', { ops: [{ op: 'rotate', degrees: -9, pivot: P(62, 19.5) }, { op: 'translate', forward: 7.5, unit: 'yards' }] });
       await transform(2, 'battery', 'translate', { forward: 7.5, unit: 'yards' });
       await place(2, [ww({ type: 'arc', from: P(29, 32), to: P(71, 32), bulge: '3 steps' }, { name: 'Street' }), guard(line(P(24, 34.5), P(28, 39), { mirror: true }), { name: 'Cranes' })]);
-      await notes(2, 'I. Skyline (96) into A: the city surges seven and a half yards toward the audience with the battery in its gap, and the lights come on from the centre out: trumpet towers first, then mellophones, trombones, baritones and sousaphones, two counts apart, then the street lights run along the woodwinds from Side 1 to Side 2; the cranes swing forward to the front corners of the street.');
+      await notes(2, 'Music: the Skyline intro (m1–4) swells from that pedal through the brass, trumpets last, and lands on the downbeat of A at 168: the first impact. Drill: the city surges seven and a half yards toward the audience, each half of the skyline turning 9° so its inner end leads, a shallow V aimed at the audience, the battery coming forward in its gap; the street bows out into an arc toward the audience; the cranes swing forward to the front corners of the street.');
     }],
     [3, async () => {
       await add({ counts: 16, name: 'Panes' });
@@ -87,7 +86,7 @@ await show('glass-city', async call => {
         guard(line(P(31, 39.5), P(39, 39.5)), { members: `${G}@side1`, name: 'Glint 1' }),
         guard(line(P(61, 33.5), P(69, 33.5)), { members: `${G}@side2`, name: 'Glint 2' }),
       ], { sequence: true });
-      await notes(3, 'Panes: two panes of glass, hollow brass boxes twelve by six yards, staggered six yards in depth, the Side 1 pane forward and the Side 2 pane back; each has its woodwind sill in front and its guard glint in front of that, so each side is one unit; the battery stands between them on the 50.');
+      await notes(3, 'Music: A, first phrase (m5–8): the main theme in the trumpets, forte, a passing phrase. Drill: Panes: two panes of glass, hollow brass boxes twelve by six yards, staggered six yards in depth, the Side 1 pane forward and the Side 2 pane back; each has its woodwind sill in front and its guard glint in front of that, so each side is one unit; the battery stands between them on the 50.');
     }],
     [4, async () => {
       await add({ counts: 16, name: 'Diamond' });
@@ -99,7 +98,7 @@ await show('glass-city', async call => {
         ...drums(50, 27.5),
         guard({ type: 'polygon', points: [P(50, 38), P(53, 41), P(50, 44), P(47, 41)] }, { name: 'Small diamond' }),
       ], { sequence: true });
-      await notes(4, 'Diamond: the whole band becomes one large diamond, thirty-seven yards wide and seventeen deep, with real corners: brass on the two back edges, trumpets meeting at the back corner, woodwinds on the two front edges, flutes meeting at the front corner; the battery at its heart; the guard a small diamond of flags just off its front point.');
+      await notes(4, 'Music: A, second phrase (m9–12): the theme answered by the woodwinds, building. Drill: Diamond: the whole band becomes one large diamond, thirty-seven yards wide and seventeen deep, with real corners: brass on the two back edges, trumpets meeting at the back corner, woodwinds on the two front edges, flutes meeting at the front corner; the battery at its heart; the guard a small diamond just off its front point.');
     }],
     [5, async () => {
       await add({ counts: 16, name: 'Facets' });
@@ -109,7 +108,7 @@ await show('glass-city', async call => {
         ...drums(50, 27.5),
         guard(line(P(46.5, 43), P(53.5, 43), { ranks: 2, rankInterval: 2.5 }), { name: 'Bright facet' }),
       ], { sequence: true });
-      await notes(5, 'Facets: the diamond breaks into two zigzags across forty-two yards, the brass zigzag behind with a V at the 50 that opens to the audience, the woodwind zigzag in front of it, offset half a facet; the battery stands in the mouth of the brass V; the guard, a block of flags in front of the centre, is the bright facet.');
+      await notes(5, 'Music: A, third phrase (m13–16): the theme in canon between the brass and the woodwinds, a step up in intensity. Drill: Facets: the diamond breaks into two zigzags across forty-two yards, the brass zigzag behind with a V at the 50 that opens to the audience, the woodwind zigzag in front of it, offset half a facet; the battery stands in the mouth of the brass V; the guard, a block in front of the centre, is the bright facet.');
     }],
     [6, async () => {
       await add({ arriveAt: { mark: 'B' }, name: 'Blocks' });
@@ -119,7 +118,7 @@ await show('glass-city', async call => {
         { members: 'battery', shape: { type: 'block', center: P(50, 22), columns: 4, rows: 2, interval: 1.25, rankInterval: 2 }, assign: 'battery', name: 'Battery block' },
         guard(line(P(48.5, 32), P(48.5, 26), { mirror: true }), { name: 'Avenue' }),
       ], { sequence: true });
-      await notes(6, 'B (168), Blocks: the city tightens into a street grid four blocks around the 50: two brass blocks behind with the battery block in line between them, two woodwind blocks in front, the guard lining the avenue on the 50 that runs back to the battery; a compact picture after the wide facets.');
+      await notes(6, 'Music: the end of A (m17–20), a two-bar build into the downbeat of B (m21): a heavy, square second theme, marcato. Drill: Blocks: the city tightens into a street grid of four blocks around the 50: two brass blocks behind with the battery block in line between them, two woodwind blocks in front, the guard lining the avenue on the 50 that runs back to the battery; a compact picture after the wide facets.');
     }],
     [7, async () => {
       await add({ counts: 16, name: 'Facade' });
@@ -129,7 +128,7 @@ await show('glass-city', async call => {
         ...drums(50, 25),
         guard(line(P(36, 28.25), P(64, 28.25)), { name: 'Windows' }),
       ], { sequence: true });
-      await notes(7, 'Facade: the blocks stretch into one long building front, two ranks of brass across thirty-three yards with the battery in its door on the 50, the woodwinds an awning bowed toward the audience, the guard the lit windows between them.');
+      await notes(7, 'Music: B, first phrase (m21–24): the heavy theme in the low brass, a passing phrase. Drill: Facade: the blocks stretch into one long building front, two ranks of brass across thirty-three yards with the battery in its door on the 50, the woodwinds an awning bowed toward the audience, the guard the windows between them.');
     }],
     [8, async () => {
       await add({ arriveAt: { mark: 'II. Reflection' }, name: 'Glint' });
@@ -149,7 +148,7 @@ await show('glass-city', async call => {
       await schedule(8, G, 'early', { counts: 12 });
       await schedule(8, 'woodwinds', 'window', { start: 3, end: 16 });
       await face(8, 'all', { face: 'box' });
-      await notes(8, 'Glint (168 → 120, fermata): the facade explodes into a burst of light around the guard: six rays fan out from them, the woodwinds straight out to either side with the flutes nearest the centre, the brass rays fanning back toward the corners and the battery closing the back between them; the front is left open, so the guard at the hub are the flash the rays come from. The guard reach the hub first, the band lands by the end of B and stands still through the Glint, while the guard throw and hold flags up through the fermata.');
+      await notes(8, 'Music: B, second phrase (m25–28), building into the Glint (m29–30): a ritardando from 168 to 120 onto a shimmering chord held under a fermata, the end of the opener. Drill: the facade bursts open into rays of light around the guard: six rays fan out from the hub, the woodwinds straight out to either side with the flutes nearest the centre, the brass rays fanning back toward the corners and the battery closing the back between them; the front is left open, so the guard at the hub are the flash the rays come from. The guard reach the hub by count 12, the band lands by the end of B, and the whole field holds still through the Glint and its fermata.');
     }],
     // ===== II. Reflection =====
     [9, async () => {
@@ -164,7 +163,7 @@ await show('glass-city', async call => {
       await schedule(9, G, 'window', { start: 0, end: 12 });
       await schedule(9, 'woodwinds', 'window', { start: 3, end: 16 });
       await face(9, 'all', { face: 'box' });
-      await notes(9, 'II. Reflection (66), five bars in: the city seen in the water from an angle, the whole picture three yards Side 2 of the 50. The woodwinds feature in a shallow arc cupped toward the audience, the flute soloist (FL1) at its centre and the clarinet soloist (CL2) at the inside of the clarinets beside the flutes; the brass hold a long quiet bowl behind it with the tacet battery in line at its deepest point; the guard leave the hub before the woodwinds close in behind them, for two short lines either side of the soloists, angled in toward them like reflections, where the silver flags lie pre-set.');
+      await notes(9, 'Music: II. Reflection (66), first phrase (m31–34): the woodwinds alone, piano, introducing the flute and clarinet soloists; the battery tacet. Drill: the city seen in the water from an angle, the whole picture three yards Side 2 of the 50. The woodwinds feature in a shallow arc cupped toward the audience, the flute soloist (FL1) at its centre and the clarinet soloist (CL2) at the inside of the clarinets beside the flutes; the brass hold a long quiet bowl behind it with the battery in line at its deepest point; the guard leave the hub before the woodwinds close in behind them, for two short lines either side of the soloists, angled in toward them like reflections.');
     }],
     [10, async () => {
       await add({ counts: 32, name: 'Ripple' });
@@ -175,11 +174,11 @@ await show('glass-city', async call => {
         guard({ type: 'arc', from: P(52, 41.5), to: P(68, 41.5), bulge: 1 }, { name: 'Ripples' }),
       ]);
       await call('dots_shift', { session, set: 10, members: 'brass', side1: 4, unit: 'yards' });
-      // The guard change silks where they stand before they move.
+      // The guard wait for the soloists to begin.
       await schedule(10, G, 'late', { counts: 6 });
       // The wave runs across the front: the woodwinds land one by one from Side 1 to Side 2.
       await develop(10, { members: 'woodwinds', by: 'member', order: 'side1-to-side2' });
-      await notes(10, 'Ripple: the woodwind arc ripples into a wave across the front, landing one player at a time from Side 1 to Side 2 while their horns come up one at a time behind it, like windows lighting; the brass bowl rises into a wave behind that drifts four yards toward Side 1, the battery standing in the pocket of its centre trough; as the soloists begin, the guard lay the blue flags down, kneel and come up with the silver flags pre-set at their spots, then ripple across to Side 2 in front, clear of the soloists.');
+      await notes(10, 'Music: the ballad theme (m35–42): the flute solo answered by the clarinet over sustained brass, one slow eight-bar phrase. Drill: Ripple: the woodwind arc ripples into a wave across the front, landing one player at a time from Side 1 to Side 2; the brass bowl rises into a wave behind that drifts four yards toward Side 1, the battery standing in the pocket of its centre trough; the guard wait six counts for the soloists to begin, then drift across to Side 2 in front, clear of the soloists.');
     }],
     [11, async () => {
       await add({ arriveAt: { mark: 'Still' }, name: 'Glow' });
@@ -189,20 +188,20 @@ await show('glass-city', async call => {
         ...drums(52, 21.5),
         guard({ type: 'arc', from: P(53, 43.5), to: P(69, 43.5), bulge: 1, toward: 'back' }, { name: 'Light' }),
       ], { sequence: true });
-      // The guard arrive early to change flags: the orange flags lie furled at these spots.
+      // The guard arrive first.
       await schedule(11, G, 'window', { start: 0, end: 8 });
-      await notes(11, 'Glow (66): the woodwinds close into a glowing ring; the brass halo it from behind, two yards Side 2 of it, open at the back where the battery stands in line; the guard are the light that falls in front on Side 2. They arrive by count 8, lay the silver flags down and pick up the orange flags lying furled at their spots, so no orange shows yet.');
+      await notes(11, 'Music: the peak of the ballad (m43–46): the brass join under the woodwinds\' last statement and swell to forte. Drill: Glow: the woodwinds close into a ring; the brass halo it from behind, two yards Side 2 of it, open at the back where the battery stands in line; the guard arrive first, by count 8, as the light that falls in front on Side 2.');
     }],
     [12, async () => {
       await add({ arriveAt: { mark: 'III. Rush Hour' }, name: 'Still' });
-      await notes(12, 'Still (66 → 56, fermata): nobody moves for two bars and the fermata; the brass lower their horns, the woodwind ring holds the last chord, the guard hold the furled orange flags low.');
+      await notes(12, 'Music: the Still (m47–48): the ballad thins to the woodwinds\' last chord, a ritardando from 66 to 56 and a fermata. Drill: nobody moves for two bars and the fermata: the woodwind ring, its brass halo, the battery behind and the guard in front all hold.');
     }],
     // ===== III. Rush Hour =====
     [13, async () => {
       await add({ counts: 16, name: 'Burst' });
       await place(13, [
         { members: 'woodwinds', shape: { type: 'scatter', region: { from: P(34, 34.5), to: P(66, 44.5) }, spacing: 2.5, seed: 'burst' }, assign: 'min-travel', name: 'Sparks' },
-        brass({ type: 'arc', center: P(50, 64), radius: 37, startAngle: 240, endAngle: 263, ranks: 2, rankInterval: '3 steps', mirror: true }, { name: 'Burst', assign: 'min-travel' }),
+        brass({ type: 'arc', center: P(50, 64), radius: 37, startAngle: 240, endAngle: 263, ranks: 2, rankInterval: '3 steps', mirror: true }, { name: 'Burst' }),
         ...drums(50, 27.5),
         guard(line(P(38, 47), P(62, 47)), { name: 'Flare' }),
       ], { sequence: true });
@@ -210,7 +209,7 @@ await show('glass-city', async call => {
       await schedule(13, ['brass', 'battery', G], 'early', { counts: 4 });
       await schedule(13, 'woodwinds', 'early', { counts: 2 });
       await face(13, 'all', { face: 'box' });
-      await notes(13, 'III. Rush Hour (176), the burst on the downbeat after the fermata: the woodwind ring blows apart into sparks across the front, the brass snap forward and out from the halo into a wide arc that opens to the audience with the battery in its centre, and the guard unfurl orange at the front on count 1 into a double toss. The brass, battery and guard are set by count 12, the sparks by count 14.');
+      await notes(13, 'Music: III. Rush Hour (176), attacca: a fortissimo hit on the downbeat of m49, then the driving groove of the closer. Drill: the burst on the downbeat: the woodwind ring blows apart into sparks across the front, the brass drive forward and out from the halo into a wide arc that opens to the audience with the battery in its centre, and the guard run to a line across the front. Everything is set by count 14, most of the brass, the battery and the guard by count 12, and the picture holds for the last two counts.');
     }],
     [14, async () => {
       await add({ counts: 16, name: 'Lanes' });
@@ -220,7 +219,7 @@ await show('glass-city', async call => {
         ...drums(50, 28.5),
         guard(line(P(46.5, 44), P(53.5, 44), { ranks: 2, rankInterval: 2.5 }), { name: 'Signals' }),
       ], { sequence: true });
-      await notes(14, 'Lanes: the burst settles into lanes of traffic across the field: the woodwind lane in front, then two brass lanes, the battery running in the back lane between the brass; the guard stand at the front centre as the signals.');
+      await notes(14, 'Music: Rush Hour, first phrase (m53–56): the theme in the trumpets over the driving battery, a passing phrase. Drill: Lanes: the burst settles into lanes of traffic across the field: the woodwind lane in front, then two brass lanes, the battery running in the back lane between the brass; the guard stand at the front centre as the signals.');
     }],
     [15, async () => {
       await add({ counts: 16, name: 'Traffic' });
@@ -234,7 +233,7 @@ await show('glass-city', async call => {
       await schedule(15, 'woodwinds', 'stabs', { hits: [0, 8], burst: 4 });
       await schedule(15, [...back, 'battery'], 'stabs', { hits: [0, 8], burst: 4 });
       await schedule(15, front, 'stabs', { hits: [4, 12], burst: 4 });
-      await notes(15, 'Traffic: stop and go. The two brass lanes slide past each other in turns, the back lane with the battery five yards toward Side 2 on counts 1–4 and 9–12, the front lane eight yards toward Side 1 on counts 5–8 and 13–16, each freezing while the other goes; the woodwind lane parts at the centre on the same counts as the back lane, each half four yards out, opening the street the guard will take; the guard signal each change.');
+      await notes(15, 'Music: Rush Hour, second phrase (m57–60), in stop-time: one-bar riffs traded between the back of the band and the front, each answered by silence. Drill: stop and go. The two brass lanes slide past each other in turns, the back lane with the battery five yards toward Side 2 on counts 1–4 and 9–12, the front lane eight yards toward Side 1 on counts 5–8 and 13–16, each freezing while the other goes; the woodwind lane parts at the centre on the same counts as the back lane, each half four yards out, opening the street the guard will take; the guard hold the front centre.');
     }],
     [16, async () => {
       await add({ counts: 16, name: 'Intersection' });
@@ -248,7 +247,7 @@ await show('glass-city', async call => {
       await schedule(16, 'woodwinds', 'window', { start: 0, end: 10 });
       await schedule(16, G, 'window', { start: 4, end: 16 });
       await face(16, 'all', { face: 'box' });
-      await notes(16, 'Intersection: the lanes turn into the four corners of a wide crossing, brass at the back corners and woodwinds at the front, with the battery in the back street; the woodwinds clear the street first and the guard come straight down it to the very centre, a ring of orange flags where the streets meet.');
+      await notes(16, 'Music: Rush Hour, third phrase (m61–64): the band drops to a mezzo-piano groove under the battery for a guard feature. Drill: Intersection: the lanes turn into the four corners of a wide crossing, brass at the back corners and woodwinds at the front, with the battery in the back street; the woodwinds clear the street first and the guard come straight down it to the very centre, a ring where the streets meet.');
     }],
     [17, async () => {
       await add({ arriveAt: { mark: 'Final' }, name: 'Gridlock' });
@@ -271,101 +270,31 @@ await show('glass-city', async call => {
       await schedule(17, 'woodwinds', 'stabs', { hits: [2, 6, 10], burst: 2 });
       await schedule(17, G, 'window', { start: 0, end: 10 });
       await schedule(17, 'battery', 'window', { start: 4, end: 16 });
-      await notes(17, 'Accel (176 → 192), Gridlock: the crossing jams. Each corner packs into cars, one for each section group: the low brass, the mellophones with the trombones and the trumpets on each side, out of line with each other front and back in turn, and the woodwinds in two smaller cars on each side in front of them. The brass move three counts and freeze on the fourth and the woodwinds go on the off-beats of that, so the jam lurches as the tempo climbs; the guard leave the centre for the front first and the battery moves up into the middle of the jam.');
+      await notes(17, 'Music: the Accel (m65–68): a four-bar accelerando from 176 to 192 and a crescendo, the jam building. Drill: Gridlock: the crossing jams. Each corner packs into cars, one for each section group: the low brass, the mellophones with the trombones and the trumpets on each side, out of line with each other front and back in turn, and the woodwinds in two smaller cars on each side in front of them. The brass move three counts and freeze on the fourth and the woodwinds go on the off-beats of that, so the jam lurches as the tempo climbs; the guard leave the centre for the front first and the battery moves up into the middle of the jam.');
     }],
     [18, async () => {
       await add({ counts: 8, name: 'Night skyline' });
-      const tower = (members, x, rows, gap, name) => ({ members, shape: { type: 'block', center: P(x, 30.5 - gap * (rows - 1) / 2), columns: 2, rows, interval: 1.75, rankInterval: gap }, assign: 'min-travel', name });
+      // A two-section tower gives each section its own file, the files a little wider apart than the rows, so each player stands beside their own section.
+      const tower = (members, x, rows, gap, name, order) => ({ members, shape: { type: 'block', center: P(x, 30.5 - gap * (rows - 1) / 2), columns: 2, rows, interval: order ? gap + .25 : 1.75, rankInterval: gap }, ...(order ? { assign: 'section-columns', sectionOrder: order } : { assign: 'min-travel' }), name });
       await place(18, [
-        tower(['Sousaphones@side1', 'Baritones@side1'], 29.5, 2, 2, 'Tower 1'),
-        tower(['Mellophones@side1', 'Trombones@side1'], 37, 3, 2, 'Tower 2'),
+        tower(['Sousaphones@side1', 'Baritones@side1'], 29.5, 2, 2, 'Tower 1', [SS, BR]),
+        tower(['Mellophones@side1', 'Trombones@side1'], 37, 3, 2, 'Tower 2', [TB, MP]),
         tower('Trumpets@side1', 43.5, 3, 2, 'Tower 3'),
         { members: 'battery', shape: { type: 'block', center: P(50, 29.625), columns: 4, rows: 2, interval: 1.25, rankInterval: 1.75 }, assign: 'battery', name: 'Battery' },
         tower('Trumpets@side2', 56.5, 3, 2, 'Tower 4'),
-        tower(['Mellophones@side2', 'Trombones@side2'], 63, 3, 2.75, 'Tower 5'),
-        tower(['Sousaphones@side2', 'Baritones@side2'], 70.5, 2, 2, 'Tower 6'),
+        tower(['Mellophones@side2', 'Trombones@side2'], 63, 3, 2.75, 'Tower 5', [MP, TB]),
+        tower(['Sousaphones@side2', 'Baritones@side2'], 70.5, 2, 2, 'Tower 6', [BR, SS]),
         { members: 'woodwinds', shape: line(P(28, 35), P(46, 35), { mirror: true }), assign: 'min-travel', name: 'Street' },
         guard(line(P(38, 41.5), P(62, 41.5)), { name: 'Lights' }),
       ], { sequence: true });
       await face(18, 'all', { face: 'box' });
-      await notes(18, 'Final (192), Night skyline: the jam clears into the skyline of the opening, eleven yards closer and lit: six brass towers on one base line, each section its own tower, the landmark again the mellophone and trombone tower Side 2 of the 50, the battery in line between the trumpet towers as in the opening; the woodwinds are the street in front and the guard the lights along it. Final chord.');
+      await notes(18, 'Music: Final (192), m69–70: the last statement of the theme, fortissimo, landing on the final chord at m71. Drill: Night skyline: the jam clears into the skyline of the opening, eleven yards closer: six brass towers on one base line, each section in its own file, the landmark again the mellophone and trombone tower Side 2 of the 50, the battery in line between the trumpet towers as in the opening; the woodwinds are the street in front and the guard the lights along it.');
     }],
     [19, async () => {
-      await add({ counts: 8, name: 'Lights out' });
-      await notes(19, 'Lights out: the band holds the last chord, then on the release the city goes dark from the centre out, one count apart: trumpet towers, then mellophone and trombone towers, then the outside towers, then the street; horns snap down and bodies fold, the battery last with sticks down, and the guard drop their flags.');
+      await add({ counts: 8, name: 'Final chord' });
+      await notes(19, 'Music: the final chord (m71–72), held and released. Drill: the skyline holds to the end.');
     }],
   ]);
-  if (complete) {
-    // The visual score, written for the music of each section: [set, members, cue, start, end, args].
-    const lowBrass = [TB, BR, SS], highBrass = [TP, MP], winds = 'winds', WW = 'woodwinds';
-    const score = [
-      // I. Skyline (96): the city dark, then the lights come on from the centre out as it surges forward.
-      [2, winds, 'horns-down', 0, 1, { angle: 30 }],
-      [2, TP, 'horns-up', 4, 5, { angle: 15 }], [2, MP, 'horns-up', 6, 7, { angle: 15 }], [2, TB, 'horns-up', 8, 9, { angle: 15 }], [2, BR, 'horns-up', 10, 11, { angle: 15 }], [2, SS, 'horns-up', 12, 13, { angle: 15 }],
-      [2, WW, 'horns-up', 12, 16, { angle: 10, spread: 3, order: 'side1-to-side2' }],
-      [2, G, 'flag-up', 0, 4], [2, G, 'lean', 6, 10], [2, G, 'toss', 12, 15, { toss: 'single' }],
-      [2, 'battery', 'note', 12, 16, { text: 'sticks up on 13, in on 16' }],
-      // A (168): glass, sharp edges. Hits land on the arrivals.
-      [3, winds, 'horns-level', 0, 1], [3, 'brass@side1', 'horn-swing', 7, 8, { toward: 'side 2' }], [3, 'brass@side2', 'horn-swing', 7, 8, { toward: 'side 1' }], [3, winds, 'horns-up', 15, 16, { angle: 20 }],
-      [3, G, 'spin', 0, 8], [3, G, 'toss', 9, 12.5, { toss: 'single' }], [3, G, 'flag-up', 14, 16],
-      [4, winds, 'horns-level', 0, 1], [4, WW, 'turn', 4, 8, { spread: 3, order: 'center-out' }], [4, 'brass', 'horns-up', 12, 16, { angle: 25, spread: 3, order: 'ends-in' }],
-      [4, G, 'note', 0, 8, { text: 'flags circle low, travelling' }], [4, G, 'toss', 10, 14.5, { toss: 'double' }], [4, G, 'lunge', 14.5, 16],
-      [5, winds, 'horns-level', 0, 1], [5, 'brass', 'lean', 6, 10, { spread: 3, order: 'side1-to-side2' }], [5, WW, 'jump', 14, 16], [5, winds, 'horns-up', 15, 16, { angle: 25 }],
-      [5, 'battery', 'turn', 8, 12],
-      [5, G, 'spin', 0, 6], [5, G, 'toss', 7, 10.5, { toss: 'single', spread: 1, order: 'side1-to-side2' }], [5, G, 'flag-up', 12, 16],
-      // B (168): blocks and a facade, square and heavy.
-      [6, winds, 'horns-down', 0, 1, { angle: 20 }], [6, winds, 'note', 1, 8, { text: 'mark time, square body, horns down' }], [6, 'brass', 'horns-up', 12, 13, { angle: 25 }], [6, WW, 'horns-up', 14, 15, { angle: 20 }],
-      [6, 'battery', 'note', 0, 8, { text: 'stick visual: rim clicks over the head' }],
-      [6, G, 'drop', 0, 2], [6, G, 'contract', 2, 6], [6, G, 'note', 6, 8, { text: 'pick up the flags' }], [6, G, 'toss', 9, 12.5, { toss: 'single' }], [6, G, 'flag-up', 13, 16],
-      [7, winds, 'horns-level', 0, 1], [7, 'brass', 'horn-swing', 4, 6, { toward: 'side 2' }], [7, 'brass', 'horn-swing', 10, 12, { toward: 'box' }], [7, WW, 'lean-back', 12, 16],
-      [7, G, 'spin', 0, 8], [7, G, 'toss', 9, 14, { toss: 'double', spread: 1.5, order: 'center-out' }], [7, G, 'flag-up', 14, 16],
-      // Into the Glint: everyone lands by count 14 and stands still; the guard at the centre carry the Glint and the fermata.
-      [8, winds, 'horns-level', 0, 1], [8, winds, 'horns-up', 13, 14, { angle: 30 }], [8, winds, 'note', 14, 24, { text: 'still: horns up through the fermata' }],
-      [8, 'battery', 'note', 14, 24, { text: 'still, sticks up through the fermata' }],
-      [8, G, 'spin', 0, 12], [8, G, 'toss', 14, 19.5, { toss: 'double' }], [8, G, 'spin', 19.5, 21], [8, G, 'flag-up', 21, 24],
-      // II. Reflection (66): smooth, one gesture at a time.
-      [9, winds, 'horns-down', 0, 4, { angle: 15 }], [9, 'brass', 'note', 4, 16, { text: 'glide step, horns low' }], [9, WW, 'lean-back', 10, 16],
-      [9, 'battery', 'note', 0, 16, { text: 'tacet: sticks at rest' }],
-      [9, G, 'spin', 0, 10], [9, G, 'flag-up', 12, 16],
-      [10, WW, 'horns-up', 10, 32, { angle: 15, spread: 20, order: 'side1-to-side2' }], [10, 'brass', 'lean', 16, 28, { spread: 8, order: 'side1-to-side2' }], [10, 'brass', 'horns-level', 28, 30],
-      [10, G, 'drop', 0, 3], [10, G, 'kneel', .5, 3], [10, G, 'note', 3, 4.5, { text: 'pick up the silver flags' }], [10, G, 'silk', 4.5, 4.5, { color: 'silver' }], [10, G, 'flag-up', 4.5, 6],
-      [10, G, 'spin', 6, 12], [10, G, 'toss', 14, 16, { toss: 'single', spread: .5, order: 'side1-to-side2' }], [10, G, 'lean', 18, 24], [10, G, 'flag-up', 26, 32],
-      [11, 'brass', 'horns-down', 8, 12, { angle: 20 }], [11, WW, 'contract', 12, 16],
-      [11, G, 'drop', 8, 11], [11, G, 'note', 11, 13, { text: 'pick up the furled orange flags' }], [11, G, 'note', 13, 16, { text: 'flags held low and furled' }],
-      // The Still: nothing moves. Horns low, the woodwinds hold the chord.
-      [12, 'brass', 'note', 0, 8, { text: 'still, horns down: tacet' }], [12, WW, 'note', 0, 8, { text: 'still: the last chord' }], [12, G, 'note', 0, 8, { text: 'still, furled flags low' }],
-      // III. Rush Hour (176): everything on the downbeat.
-      [13, 'brass', 'horns-up', 0, 1, { angle: 30 }], [13, WW, 'horns-up', 0, 1, { angle: 20 }], [13, 'battery', 'jump', 0, 1],
-      [13, G, 'silk', 0, 0, { color: 'orange' }], [13, G, 'toss', 0, 5, { toss: 'double' }], [13, G, 'spin', 5, 12], [13, G, 'flag-up', 12, 16],
-      [13, winds, 'horns-level', 12, 13], [13, WW, 'lunge', 12, 16],
-      [14, 'brass', 'horn-swing', 0, 2, { toward: 'side 1' }], [14, 'brass', 'horn-swing', 6, 8, { toward: 'box' }], [14, WW, 'lean', 8, 12, { spread: 3, order: 'side2-to-side1' }], [14, winds, 'horns-up', 15, 16, { angle: 25 }],
-      [14, G, 'spin', 0, 6], [14, G, 'toss', 7, 10.5, { toss: 'single' }], [14, G, 'flag-up', 12, 16],
-      // Traffic: each lane snaps its horns on its own go and freezes on its stop.
-      [15, 'woodwinds@side1', 'horn-swing', 0, 1, { toward: 'side 1' }], [15, 'woodwinds@side2', 'horn-swing', 0, 1, { toward: 'side 2' }], [15, WW, 'horn-swing', 4, 5, { toward: 'box' }],
-      [15, 'woodwinds@side1', 'horn-swing', 8, 9, { toward: 'side 1' }], [15, 'woodwinds@side2', 'horn-swing', 8, 9, { toward: 'side 2' }], [15, WW, 'horn-swing', 12, 13, { toward: 'box' }],
-      [15, 'brass', 'note', 0, 16, { text: 'front lane goes on 5 and 13, back lane on 1 and 9; freeze in between' }],
-      [15, 'battery', 'lean', 0, 4], [15, 'battery', 'lean', 8, 12],
-      [15, G, 'flag-up', 0, 2], [15, G, 'lean', 3, 5], [15, G, 'flag-up', 7, 9], [15, G, 'lean', 11, 13], [15, G, 'toss', 13, 16, { toss: 'flat' }],
-      [16, winds, 'horns-level', 0, 1], [16, 'brass', 'horns-up', 12, 16, { angle: 30, spread: 3, order: 'ends-in' }], [16, WW, 'horns-up', 14, 16, { angle: 25 }],
-      [16, G, 'spin', 0, 8], [16, G, 'toss', 10, 15, { toss: 'double' }], [16, G, 'flag-up', 15, 16],
-      // Accel into the gridlock: travel and freezes, the freezes shorter as the tempo climbs.
-      [17, 'brass', 'note', 0, 16, { text: 'jam: go 1–3, freeze 4; go 5–7, freeze 8; go 9–11, freeze 12; go 13–15, hit 16' }], [17, WW, 'note', 0, 16, { text: 'go on 3–4, 7–8 and 11–12, frozen while the brass go' }],
-      [17, 'brass', 'horns-down', 3, 4, { angle: 15 }], [17, 'brass', 'horns-up', 7, 8, { angle: 20 }], [17, 'brass', 'horns-down', 11, 12, { angle: 15 }], [17, winds, 'horns-up', 15, 16, { angle: 30 }],
-      [17, WW, 'lean', 2, 4], [17, WW, 'lean', 6, 8], [17, WW, 'lean', 10, 12],
-      [17, 'battery', 'jump', 15, 16],
-      [17, G, 'spin', 0, 3], [17, G, 'flag-up', 3, 5], [17, G, 'spin', 5, 7], [17, G, 'flag-up', 7, 9], [17, G, 'toss', 9, 13, { toss: 'single' }], [17, G, 'flag-up', 13, 16],
-      // Final: the skyline rises, then lights out from the centre out on the release.
-      [18, 'brass', 'horns-up', 6, 8, { angle: 35, spread: 1.5, order: 'center-out' }], [18, WW, 'horns-up', 7, 8, { angle: 30 }],
-      [18, G, 'toss', 0, 4, { toss: 'double', spread: 1, order: 'center-out' }], [18, G, 'flag-up', 4, 8],
-      [19, TP, 'horns-down', 4, 4.5, { angle: 45 }], [19, TP, 'contract', 4, 5],
-      [19, [MP, TB], 'horns-down', 5, 5.5, { angle: 45 }], [19, [MP, TB], 'contract', 5, 6],
-      [19, [BR, SS], 'horns-down', 6, 6.5, { angle: 45 }], [19, [BR, SS], 'contract', 6, 7],
-      [19, WW, 'horns-down', 7, 7.5, { angle: 45 }], [19, WW, 'contract', 7, 8],
-      [19, 'battery', 'contract', 7.5, 8],
-      [19, G, 'drop', 7, 8],
-    ];
-    for (const [set, members, cue, start, end, args = {}] of score) await call('visual_cue', { session, set, members, cue, start, end, ...args });
-  }
   if (complete) await cleanUp(call, session);
-  return { session, review: { sets: [1, 3, 4, 5, 6, 8, 9, 13, 16, 17, 18], moves: [2, 13, 15], gifs: [19] } };
+  return { session, review: { sets: [1, 3, 4, 5, 6, 8, 9, 13, 16, 17, 18], moves: [2, 13, 15], gifs: [17] } };
 }, { profile: 'high-school', features: [{ sets: [9, 10], members: ['Flutes', 'Clarinets'] }, { sets: [11, 12], members: ['Flutes'] }, { sets: [8, 16], members: ['Color guard'] }] });

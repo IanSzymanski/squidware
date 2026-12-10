@@ -1,9 +1,7 @@
 // "Gridiron Classic": a 220-member college show band in the traditional style: fanfare, a march with a drum break, a swing
-// feature with a sax break and a shout chorus, the alma mater with the guard kneeling in white silks, and a fight song that
-// spells STATE. The winds keep one organisation throughout, mirrored columns from the sidelines in (sousaphones outside,
-// the saxophones at the centre), so blocks, fronts and wedges change shape without sections crossing. The visual score is
-// written for each style: high step and horn snaps in the march, glide step and swung horn hits in the swing, stillness in
-// the alma mater, high step and horn flashes in the fight song. The guard stages its silk changes with real exchange counts.
+// feature with a sax soli and a shout chorus, the alma mater, and a fight song that spells STATE. Dots only: the winds keep
+// one organisation throughout, mirrored columns from the sidelines in (sousaphones outside, the saxophones at the centre), so
+// blocks, fronts and wedges change shape without sections crossing. Each set note names the moment in the music it serves.
 import { cleanUp, show, steps, uncross } from './common.mjs';
 
 const COLUMNS = ['Sousaphones', 'Baritones', 'Trombones', 'Mellophones', 'Trumpets', 'Clarinets', 'Piccolos', 'Tenor saxes', 'Alto saxes'];
@@ -52,12 +50,12 @@ await show('gridiron-classic', async call => {
   const complete = await steps([
     [1, async () => {
       await place(1, [
-        winds({ type: 'block', center: P(40.6, 26), columns: 12, rows: 7, interval: '2.5 steps', mirror: true }, { name: 'Block band' }),
+        winds({ type: 'block', center: P(40.6, 26), columns: 12, rows: 7, interval: '2.5 steps', rankInterval: '2.25 steps', mirror: true }, { name: 'Block band' }),
         drumBlock(50, 17.5),
         guard({ type: 'block', center: P(21, 26), columns: 4, rows: 3, interval: 2.2, mirror: true }, { name: 'Flags' }),
       ]);
       await face(1, 'all', { face: 'box' });
-      await notes(1, 'Fanfare (112): one block band across the 50, sousaphones on the outside files, brass then woodwinds toward the centre and the saxophones in the middle; drumline block right behind; two blocks of gold flags framing it.');
+      await notes(1, 'Music: the opening chord of the fanfare at 112, full band fortissimo, played in place. Drill: one block band across the 50, two mirrored blocks of twelve files by seven ranks, sousaphones on the outside files, brass then woodwinds toward the centre and the saxophones in the middle; the drumline in a block right behind; two blocks of flags framing it on the 21s.');
     }],
     [2, async () => {
       await add({ arriveAt: { mark: 'March' }, name: 'Step off' });
@@ -66,7 +64,7 @@ await show('gridiron-classic', async call => {
       await call('move_schedule', { session, set: 2, members: ['winds', 'battery'], pattern: 'late', counts: 8 });
       await transform(2, 'Color guard@side1', 'rotate', { degrees: 45, pivot: P(21, 26) });
       await transform(2, 'Color guard@side2', 'rotate', { degrees: -45, pivot: P(79, 26) });
-      await notes(2, 'March (144, 2/4): the band steps off six steps toward the audience; the flag blocks pinwheel 45°.');
+      await notes(2, 'Music: the fanfare (m1–4): two bars of brass calls played in place, then two bars of drum roll that launch the march; the set lands on its first downbeat (m5, 2/4 at 144). Drill: the band and the drumline play the first eight counts in place, then march six steps straight toward the audience in the last eight; the two flag blocks turn 45° on the spot, Side 1 and Side 2 in opposite directions.');
     }],
     [3, async () => {
       await add({ counts: 16, name: 'Split' });
@@ -76,7 +74,7 @@ await show('gridiron-classic', async call => {
       await call('move_schedule', { session, set: 3, members: 'winds', pattern: 'early', counts: 4 });
       await call('move_schedule', { session, set: 3, members: 'battery', pattern: 'late', counts: 6 });
       await place(3, [guard(line(P(14, 22), P(14, 36), { mirror: true, ranks: 2, rankInterval: 2.2 }), { name: 'Flag lines' })]);
-      await notes(3, 'The block splits into two, nine steps each way, and the drumline climbs six yards up into the gap behind the saxophones as they part; the flags form lines on the flanks.');
+      await notes(3, 'Music: the march, first strain (m5–12): the melody in the trumpets over the low brass, a passing phrase. Drill: the block splits down the 50 into two blocks, each sliding nine steps out toward its own sideline in the first twelve counts and holding four; the drumline waits six counts, then climbs six yards forward into the gap between them; the flags run out to front-to-back lines on the flanks.');
     }],
     [4, async () => {
       await add({ counts: 16, name: 'Pinwheel' });
@@ -84,7 +82,7 @@ await show('gridiron-classic', async call => {
       await transform(4, 'winds@side2', 'rotate', { degrees: -40, pivot: 'centroid' });
       await transform(4, 'battery', 'translate', { forward: 4, unit: 'yards' });
       await place(4, [guard(line(P(12, 30), P(18, 40), { mirror: true, ranks: 2, rankInterval: 2.2 }), { name: 'Flag lines' })]);
-      await notes(4, 'Both blocks pinwheel 40° about their centres the same way, a turning pinwheel rather than a mirror, while the drumline marches up through the gap to the front of them; the flags swing to the front corners.');
+      await notes(4, 'Music: the march, second strain (m13–20): the tune again with the low brass on the melody under a trumpet countermelody, building toward the break. Drill: both blocks turn 40° about their centres the same way, a pinwheel rather than a mirror, while the drumline marches four yards up through the gap between them; the flag lines swing out toward the front corners.');
     }],
     [5, async () => {
       await add({ counts: 16, name: 'Unwind' });
@@ -94,20 +92,19 @@ await show('gridiron-classic', async call => {
       await call('move_schedule', { session, set: 5, members: 'battery', pattern: 'early', counts: 2 });
       await place(5, [guard(line(P(20, 39), P(30, 46), { mirror: true, ranks: 2, rankInterval: 2.2 }), { name: 'Flag lines' })]);
       await call('feature_stage', { session, set: 5, members: 'battery' });
-      await call('visual_cue', { session, set: 5, members: 'battery', cue: 'note', start: 8, end: 16, text: 'drum break: stick tricks, basses split-note run' });
-      await notes(5, 'The drum break: the blocks wheel back square and drive forward while the drumline comes out through the gap to play its break in front of the band.');
+      await notes(5, 'Music: the drum break (m21–28): four bars of the full band, then the band drops out and the drumline plays four bars alone (m25–28); the band comes back in on m29. Drill: the blocks turn back square and step forward three steps while the drumline comes out through the gap, seven yards in fourteen counts, and plants in front of the band for the last bar of its break; the flag lines move in to frame the front corners.');
     }],
     [6, async () => {
       await add({ arriveAt: { mark: 'Swing' }, name: 'Company front' });
       await place(6, [
-        winds(line(P(19.5, 35), P(45, 35), { mirror: true, ranks: 4, rankInterval: '2.4 steps' }), { name: 'Company front' }),
+        winds(line(P(19, 35), P(44.5, 35), { mirror: true, ranks: 4, rankInterval: '2.4 steps' }), { name: 'Company front' }),
         guard({ type: 'arc', from: P(37, 42), to: P(63, 42), bulge: 1, toward: 'front', ranks: 2, rankInterval: 2.2 }, { name: 'Flag front' }),
       ]);
       const drums5 = (await call('query_positions', { session, set: 5, members: 'battery' })).data.positions;
       await transform(6, 'battery', 'translate', { back: Math.max(...drums5.map(q => q.y)) - 31.25, unit: 'yards' });
       await call('move_schedule', { session, set: 6, members: 'Trombones', pattern: 'late', counts: 3 });
       await face(6, 'all', { face: 'box' });
-      await notes(6, 'Swing (152): company front, four ranks deep from the 23 to the 23, every section in its own files, the drumline back from its break into the gap at the centre, flush with the back rank; the flags sweep in from the corners to an arc in front of the centre.');
+      await notes(6, 'Music: the last strain of the march, the grandioso (m29–36): the trio tune at fortissimo, the climax of the march; the set lands on the opening hit of the swing (m37, 4/4 at 152). Drill: company front: the two blocks spread into one front four ranks deep across the field, every section in its own files, with an eleven-yard gap at the centre; the drumline comes back from its break into that gap, level with the back ranks; the flags sweep in from the corners to an arc in front of the centre.');
     }],
     [7, async () => {
       await add({ counts: 16, name: 'Sax break' });
@@ -118,7 +115,7 @@ await show('gridiron-classic', async call => {
       ]);
       await uncross(call, session, 7, ['Alto saxes', 'Tenor saxes']);
       await face(7, ['Alto saxes', 'Tenor saxes'], { toward: 'box' });
-      await notes(7, 'Swing, into the sax break: all 24 saxophones leave the centre files of the front and gather as one block at the 50, five steps ahead of the band, in front of the drumline in the gap behind them; the flags part to the front corners to give them the front.');
+      await notes(7, 'Music: the swing tune, first chorus (m37–40): the brass on the melody with saxophone riffs underneath, setting up the sax soli. Drill: the front holds while all 24 saxophones leave its centre files and gather into one block at the 50, five steps ahead of the front rank, the drumline in the gap behind them; the flags part to the front corners to clear the front for them.');
     }],
     [8, async () => {
       await add({ counts: 16, name: 'Swing curve' });
@@ -133,7 +130,7 @@ await show('gridiron-classic', async call => {
       // The saxophones play their break on the spot, then settle back into the crossing point.
       await call('move_schedule', { session, set: 8, members: ['Alto saxes', 'Tenor saxes'], pattern: 'late', counts: 5 });
       await face(8, 'all', { face: 'box' });
-      await notes(8, 'The sax break (m41–44): the saxophones play it on their spot at the 50 while the front behind them swings forward into an S-curve across the field, the Side 1 half bowing back and the Side 2 half forward, crossing at the 50 right where they stand; on count 5 they settle back into the crossing point, low brass at the ends of the curve; the drumline holds behind the centre; the flags echo the curve in front of the band.');
+      await notes(8, 'Music: the sax soli (m41–44): the saxophones alone over the drumline, the brass tacet; a feature. Drill: the saxophones hold their block for the first five counts, then slide back into the band; behind them the front swings forward into an S-curve across the field, the Side 1 half bowing back and the Side 2 half forward, crossing at the 50 right where the saxophones land; low brass at the ends of the curve; the drumline holds behind the centre; the flags echo the curve in front.');
     }],
     [9, async () => {
       await add({ counts: 16, name: 'Shout' });
@@ -144,7 +141,7 @@ await show('gridiron-classic', async call => {
       ]);
       await transform(9, 'battery', 'translate', { back: 4, unit: 'yards' });
       await face(9, 'all', { face: 'box' });
-      await notes(9, 'The shout chorus (m45–48): the curve snaps into a double wedge, two Vs side by side with the trumpets at both points, aimed at the audience from the 36s; the saxophones close the notch between them at the 50 with the drumline right behind; the flags fill the front between the two points.');
+      await notes(9, 'Music: the shout chorus (m45–48): the full band fortissimo on the brass hits, the climax of the swing. Drill: the curve breaks into a double wedge, two Vs side by side aimed at the audience with the trumpets at both points; the saxophones close the notch between them at the 50 with the drumline four yards behind them; the flags line the front between the two points.');
     }],
     [10, async () => {
       await add({ arriveAt: { mark: 'Alma Mater' }, name: 'Dome' });
@@ -155,14 +152,11 @@ await show('gridiron-classic', async call => {
         guard({ type: 'arc', center: P(50, 70), radius: 24, startAngle: 240, endAngle: 300, ranks: 2, rankInterval: 2.5 }, { name: 'Small dome' }),
       ]);
       await transform(10, 'battery', 'translate', { back: 2, unit: 'yards' });
-      // The guard reaches the small dome by count 8 to change silks there: gold flags laid down, white silks picked up.
-      await call('move_schedule', { session, set: 10, members: 'Color guard', pattern: 'early', counts: 8 });
-      await call('equipment_set', { session, members: 'Color guard', flagColor: 'white', set: 10, at: 11 });
       // Neighbours of two sections sharing a file trade dots rather than walk through each other.
       await uncross(call, session, 10, ['Clarinets', 'Piccolos', 'Tenor saxes', 'Alto saxes']);
       await uncross(call, session, 10, 'brass');
       await face(10, 'all', { face: 'box' });
-      await notes(10, 'Alma Mater (76): the double wedge rounds into a four-rank dome, its crown deep at the 50 and its ends seven yards forward of it on the 22s; the drumline drops back behind the crown; the guard reaches a small dome of its own in front by count 8, lays the gold flags at its feet, picks up the white silks pre-set there and kneels.');
+      await notes(10, 'Music: the last four bars of the swing (m49–52) wind down out of the shout; the set lands on the first chord of the alma mater (m53, 76). Drill: the double wedge rounds into a four-rank dome, the brass on its shoulders and the woodwinds on its crown, the crown deep at the 50 and the ends seven yards forward of it; the drumline drops two yards back behind the crown; the flags form a small dome of their own in front of it.');
     }],
     [11, async () => {
       await add({ arriveAt: { mark: 'Alma Mater', measure: 5 }, name: 'Hymn' });
@@ -190,11 +184,11 @@ await show('gridiron-classic', async call => {
       await win(['TD1', 'TD5'], 10, 16);
       await win(['BD1', 'BD6', 'Cymbals'], 12, 16);
       await face(11, 'all', { face: 'box' });
-      await notes(11, 'Alma Mater, the verse: one slow move in the first phrase, the dome settling into one long line of four ranks with the woodwinds four and a half yards in front of the brass as a choir; the guard stays kneeling in white in front of them and the drumline re-forms behind it in turns, front row first, snares and tenors in a line with the basses and cymbals behind.');
+      await notes(11, 'Music: the alma mater, first phrase (m53–56): the hymn at 76, the woodwinds alone at piano, the drumline tacet. Drill: one slow move: the dome settles into one long line of four ranks, the woodwinds four and a half yards in front of the brass as a choir; the drumline re-forms behind the line in turns, the front-row snares out to the ends first, then the inner tenors, the back row through behind them, the basses and cymbals last; the flags hold their small dome.');
     }],
     [12, async () => {
       await add({ arriveAt: { mark: 'Fight' }, name: 'Amen' });
-      await notes(12, 'Alma Mater, the second phrase and the fermata: the band stands still; the guard rises and lifts the white flags on count 4 and holds them up through the fermata.');
+      await notes(12, 'Music: the alma mater, second phrase (m57–60): the full band joins and swells to the climax, the last chord held under a fermata. Drill: the whole field holds still through the phrase and the fermata: the hymn line with the woodwind choir in front, the drumline behind and the flags in their small dome.');
     }],
     [13, async () => {
       await add({ counts: 16, name: 'Fight' });
@@ -207,16 +201,13 @@ await show('gridiron-classic', async call => {
       ]);
       await transform(13, 'battery', 'translate', { forward: 5, unit: 'yards' });
       await uncross(call, session, 13, 'winds');
-      // The guard changes back to gold on the spot (white silks dropped, the gold flags picked up), then runs to its lines.
-      await call('move_schedule', { session, set: 13, members: 'Color guard', pattern: 'late', counts: 4 });
-      await call('equipment_set', { session, members: 'Color guard', flagColor: 'gold', set: 13, at: 2.5 });
       await face(13, 'all', { face: 'box' });
-      await notes(13, 'Fight (160): the hymn line snaps into a true wedge aimed at the box, four ranks deep, its point at the 50 with the saxophones, the low brass at the ends of its arms on the 23s; the drumline drives the wedge from inside its mouth; the guard drops the white silks at the kneeling spots, picks up the gold flags laid there and runs to two short lines that echo the arms in front of them.');
+      await notes(13, 'Music: the fight song intro (m61–64): attacca at 160, the drumline cadence under brass stabs, fortissimo. Drill: the hymn line folds into a true wedge aimed at the audience, four ranks deep, its point at the 50 with the saxophones and the low brass at the ends of its arms; the drumline moves five yards up inside its mouth; the flags run to two short lines in front of the arms near the point.');
     }],
     [14, async () => {
       await add({ counts: 8, name: 'Drive' });
       await transform(14, ['winds', 'battery', 'Color guard'], 'translate', { forward: 4, unit: 'yards' });
-      await notes(14, 'Fight: the whole wedge drives eight steps at the box, the flag lines driving with it.');
+      await notes(14, 'Music: a two-bar drum fill under brass hits (m65–66), the push into the melody. Drill: the whole wedge, drumline and flags drive four yards straight at the audience in eight counts.');
     }],
     [15, async () => {
       await add({ arriveAt: { mark: 'Tag' }, name: 'STATE' });
@@ -231,94 +222,14 @@ await show('gridiron-classic', async call => {
       // The sections peel off toward the letters from the ends of the arms to the point, and STATE lands whole on the tag.
       await call('staggered_development', { session, set: 15, members: 'winds', by: 'section', style: 'leave', order: COLUMNS, size: 2 });
       await face(15, 'all', { toward: 'box' });
-      await notes(15, 'Fight, to the tag: the sections peel off two at a time, from the ends of the arms to the point, and spell STATE across the field in nineteen-yard letters; the drumline goes first and lands in its line just behind the tops of the letters; the flags run out into one gold line that underlines the word.');
+      await notes(15, 'Music: the fight song (m67–76): the melody at fortissimo over a driving drumline, ten bars building to the tag. Drill: the drumline goes first, straight back to just behind where the tops of the letters will be, and lands sixteen counts early; the sections peel off two at a time, from the ends of the arms to the point, and spell STATE across the field in nineteen-yard letters, the word landing whole on the tag; the flags run out into one line that underlines it.');
     }],
     [16, async () => {
       await add({ counts: 8, name: 'Tag' });
-      // The letters as groups, by the gaps between them, for the horn flash letter by letter.
-      const w = (await call('query_positions', { session, set: 15, members: 'winds' })).data.positions.slice().sort((a, b) => a.x - b.x);
-      const cuts = w.slice(1).map((q, k) => ({ k: k + 1, gap: q.x - w[k].x })).sort((a, b) => b.gap - a.gap).slice(0, 4).map(c => c.k).sort((a, b) => a - b);
-      const letters = [0, ...cuts, w.length].slice(0, -1).map((from, k) => w.slice(from, [...cuts, w.length][k]).map(q => q.label).join(', '));
-      await call('groups_set', { session, groups: { 'Letter S': letters[0], 'Letter T': letters[1], 'Letter A': letters[2], 'Letter T2': letters[3], 'Letter E': letters[4] } });
-      await notes(16, 'Tag: the word holds; on the last four counts the horns flash up letter by letter, S-T-A-T-E, and the flags rise on the final chord.');
+      await notes(16, 'Music: the tag (m77–78): the final chord, held to the cutoff. Drill: STATE holds to the end.');
     }],
   ]);
-  if (complete) {
-    // The visual score, written for each style of music rather than stamped phrase by phrase.
-    const notWinds = ['Piccolos', 'Clarinets', 'Trumpets', 'Mellophones', 'Trombones', 'Baritones', 'Sousaphones'];
-    const saxes = ['Alto saxes', 'Tenor saxes'], lowBrass = ['Trombones', 'Baritones', 'Sousaphones'], highBrass = ['Trumpets', 'Mellophones'];
-    const G = 'Color guard';
-    const score = [
-      // Fanfare (112): played in place, horns up; step off on 8.
-      [2, 'winds', 'horns-up', 0, 1, { angle: 40 }], [2, 'winds', 'horns-level', 7, 8], [2, 'winds', 'note', 8, 16, { text: 'step off on 8: high step, horns level' }],
-      [2, 'battery', 'note', 0, 1, { text: 'sticks snap up to the fanfare chord' }],
-      [2, G, 'flag-up', 0, 2], [2, G, 'toss', 3, 6.5, { toss: 'single' }], [2, G, 'spin', 8, 12], [2, G, 'flag-up', 14, 16],
-      // March (144, 2/4): high step; bells lead the split, horn snaps on the stingers.
-      [3, 'winds', 'note', 0, 16, { text: 'high step at 144, horns carried level' }],
-      [3, 'winds@side1', 'horn-swing', 0, 1, { toward: 'side 1' }], [3, 'winds@side2', 'horn-swing', 0, 1, { toward: 'side 2' }], [3, 'winds', 'horn-swing', 7, 8, { toward: 'box' }],
-      [3, highBrass, 'horns-up', 11, 11.5, { angle: 20 }], [3, highBrass, 'horns-level', 12, 12.5], [3, 'winds', 'horns-up', 15, 15.5, { angle: 30 }],
-      [3, 'battery', 'note', 6, 16, { text: 'climbing into the gap: stick clicks on the and of 2' }],
-      [3, G, 'note', 0, 8, { text: 'drill-down: flag swings on 1 of each bar' }], [3, G, 'toss', 8, 11.5, { toss: 'single' }], [3, G, 'flag-up', 15, 16],
-      [4, 'winds', 'horns-level', 0, 1], [4, 'winds', 'note', 0, 16, { text: 'high step through the wheel' }],
-      [4, lowBrass, 'horns-up', 3, 3.5, { angle: 20 }], [4, lowBrass, 'horns-level', 4, 4.5], [4, highBrass, 'horns-up', 7, 7.5, { angle: 20 }], [4, highBrass, 'horns-level', 8, 8.5],
-      [4, 'winds', 'horns-up', 15, 15.5, { angle: 30 }],
-      [4, 'battery', 'note', 0, 16, { text: 'marching up through the gap: back-sticking on the and of 1' }],
-      [4, G, 'spin', 0, 4], [4, G, 'toss', 8, 13.5, { toss: 'double' }], [4, G, 'flag-up', 14, 16],
-      // The drum break: horns at parade rest, eyes on the drumline.
-      [5, 'winds', 'horns-level', 0, 1], [5, 'winds', 'note', 0, 8, { text: 'high step, driving forward' }],
-      [5, 'winds', 'horns-down', 8, 9, { angle: 45 }], [5, 'winds', 'note', 8, 15, { text: 'horns at parade rest through the break, heads to the drumline' }], [5, 'winds', 'horns-up', 15, 16, { angle: 30 }],
-      [5, 'Snares', 'note', 9, 12, { text: 'stick flips on 9 and 11' }], [5, 'Bass drums', 'turn', 12, 14], [5, 'Cymbals', 'note', 15, 16, { text: 'plates flashed overhead' }],
-      [5, G, 'note', 8, 15, { text: 'flags lowered across the body for the break' }], [5, G, 'flag-up', 15, 16],
-      [6, 'winds', 'horns-level', 0, 1], [6, 'winds', 'note', 0, 12, { text: 'high step into the company front' }],
-      [6, 'winds', 'horns-up', 12, 16, { angle: 35, spread: 2, order: 'center-out' }],
-      [6, G, 'note', 0, 8, { text: 'flags sweep in low from the corners' }], [6, G, 'toss', 12, 15.5, { toss: 'single' }],
-      // Swing (152): glide step, bells swung only on the swung hits.
-      [7, 'winds', 'horns-level', 0, 1], [7, 'winds', 'note', 0, 16, { text: 'glide step (roll step) in swing time' }],
-      [7, [...highBrass, 'Trombones'], 'horn-swing', 3.5, 4, { toward: 'side 1' }], [7, [...highBrass, 'Trombones'], 'horn-swing', 7.5, 8, { toward: 'box' }],
-      [7, ['Baritones', 'Sousaphones'], 'horn-swing', 11.5, 12, { toward: 'side 2' }], [7, ['Baritones', 'Sousaphones'], 'horn-swing', 13.5, 14, { toward: 'box' }],
-      [7, saxes, 'horns-up', 14, 16, { angle: 30 }],
-      [7, G, 'note', 0, 8, { text: 'slow figure-eights in swing time' }], [7, G, 'spin', 8, 12], [7, G, 'toss', 12, 15.5, { toss: 'single' }],
-      // The sax break, played on the spot.
-      [8, saxes, 'lean-back', 0, 2], [8, saxes, 'horn-swing', 2, 3, { toward: 'side 1' }], [8, saxes, 'horn-swing', 4, 5, { toward: 'side 2' }],
-      [8, saxes, 'horns-up', 5.5, 6, { angle: 45 }], [8, saxes, 'note', 6, 16, { text: 'slide into the crossing point, swaying with the backbeat' }], [8, saxes, 'horns-level', 8, 9],
-      [8, notWinds, 'horns-down', 0, 1, { angle: 30 }], [8, notWinds, 'note', 0, 14, { text: 'glide into the curve, horns down, heads to the saxophones' }], [8, notWinds, 'horns-up', 14, 16, { angle: 30 }],
-      [8, 'battery', 'note', 0, 16, { text: 'rim clicks and ride pattern under the break' }],
-      [8, G, 'note', 0, 12, { text: 'flags low, slow swings toward the saxophones' }], [8, G, 'flag-up', 14, 16],
-      // The shout: horn flashes and lean-backs on the hits.
-      [9, 'winds', 'note', 0, 16, { text: 'glide step; horn flashes on the shout hits' }],
-      [9, 'winds', 'horns-up', 0, 0.5, { angle: 45 }], [9, 'winds', 'lean-back', 0, 1],
-      [9, 'Trumpets', 'horn-swing', 3.5, 4, { toward: 'side 1' }], [9, 'Trumpets', 'horn-swing', 4, 4.5, { toward: 'box' }],
-      [9, 'Trombones', 'horn-swing', 7.5, 8, { toward: 'side 2' }], [9, 'Trombones', 'horn-swing', 8, 8.5, { toward: 'box' }],
-      [9, 'winds', 'horns-up', 12, 12.5, { angle: 50 }], [9, 'winds', 'lean-back', 12, 13],
-      [9, 'battery', 'note', 12, 13, { text: 'stick flash overhead with the band' }],
-      [9, G, 'toss', 0, 5.5, { toss: 'double' }], [9, G, 'spin', 8, 12], [9, G, 'flag-up', 12, 16],
-      [10, 'winds', 'horns-level', 0, 1], [10, 'winds', 'note', 0, 12, { text: 'glide step into the dome' }],
-      [10, 'winds', 'horns-up', 11.5, 12, { angle: 35 }], [10, 'winds', 'horns-level', 15, 16],
-      [10, G, 'drop', 8, 9], [10, G, 'note', 9, 11, { text: 'pick up the white silks pre-set on the small dome' }], [10, G, 'kneel', 12, 16],
-      // Alma Mater (76): stillness.
-      [11, 'winds', 'horns-up', 0, 4, { angle: 15 }], [11, 'winds', 'note', 0, 16, { text: 'slow glide; horns held at 15°, no other horn or body work through the alma mater' }],
-      [11, 'battery', 'note', 0, 16, { text: 'tacet, sticks at rest' }], [11, G, 'note', 0, 16, { text: 'kneeling, white silks furled across the body' }],
-      [12, 'winds', 'note', 0, 16, { text: 'standing still through the fermata' }],
-      [12, G, 'note', 0, 4, { text: 'rise slowly' }], [12, G, 'flag-up', 4, 8],
-      // Fight (160): the silk exchange on the spot, then high step and horn flashes.
-      [13, G, 'drop', 0, 1], [13, G, 'note', 1, 3, { text: 'pick up the gold flags laid at the kneeling spots' }], [13, G, 'flag-up', 14, 16],
-      [13, 'winds', 'horns-up', 0, 0.5, { angle: 30 }], [13, 'winds', 'note', 0, 16, { text: 'high step at 160, horns at 30°' }],
-      [13, 'Trumpets', 'horn-swing', 7.5, 8, { toward: 'side 1' }], [13, 'Trumpets', 'horn-swing', 8, 8.5, { toward: 'box' }], [13, 'winds', 'horns-up', 15, 15.5, { angle: 45 }],
-      [13, 'battery', 'note', 0, 1, { text: 'stick flash on the downbeat' }],
-      [14, lowBrass, 'horn-swing', 3.5, 4, { toward: 'side 1' }], [14, lowBrass, 'horn-swing', 4, 4.5, { toward: 'box' }], [14, 'winds', 'lean-back', 6, 7],
-      [14, G, 'spin', 0, 4], [14, G, 'flag-up', 6, 8],
-      [15, 'winds', 'horns-level', 0, 1], [15, 'winds', 'note', 0, 34, { text: 'high step; the sections peel off to their letters' }],
-      [15, 'winds', 'horns-up', 32, 36, { angle: 30, spread: 3, order: 'side1-to-side2' }],
-      [15, 'battery', 'note', 0, 36, { text: 'driving the peel-off; stick flash on 36' }],
-      [15, G, 'spin', 8, 12], [15, G, 'toss', 16, 19.5, { toss: 'single' }], [15, G, 'flag-up', 36, 40],
-      // The tag: a horn flash letter by letter, S-T-A-T-E.
-      [16, 'Letter S', 'horns-up', 4, 4.5, { angle: 45 }], [16, 'Letter T', 'horns-up', 4.5, 5, { angle: 45 }], [16, 'Letter A', 'horns-up', 5, 5.5, { angle: 45 }],
-      [16, 'Letter T2', 'horns-up', 5.5, 6, { angle: 45 }], [16, 'Letter E', 'horns-up', 6, 6.5, { angle: 45 }],
-      [16, G, 'toss', 0, 5.5, { toss: 'double' }], [16, G, 'flag-up', 6, 8], [16, 'battery', 'note', 7, 8, { text: 'sticks flashed overhead on the cutoff' }],
-    ];
-    for (const [set, members, cue, start, end, args = {}] of score) await call('visual_cue', { session, set, members, cue, start, end, ...args });
-    await cleanUp(call, session);
-  }
+  if (complete) await cleanUp(call, session);
   return { session, review: { sets: [1, 3, 4, 6, 7, 8, 9, 10, 13, 15], moves: [5, 15] } };
 }, { profile: 'college-band', features: [{ sets: [7, 8], members: ['Alto saxes', 'Tenor saxes'] }], exceptions: [
   { rule: 'section-static', sets: [14], performers: ['PC1', 'CL1', 'TS1'], reason: 'A traditional show band keeps its woodwinds in the centre files of every form, so from the swing through the fight song the forms change around them (curve, double wedge, dome, hymn line, wedge, letters) while they hold the middle; they step out as a choir for the hymn verse and feature in the sax break.' },
