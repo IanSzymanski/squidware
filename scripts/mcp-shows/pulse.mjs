@@ -1,38 +1,68 @@
-// "Pulse": a 32-member indoor percussion ensemble on an 84 × 50 ft floor. A heart monitor in five scenes: the resting heart,
-// three leads of trace, arrhythmia in 7/8, the flatline and the shock that restarts it, then the drive to the hit.
-// The battery keeps its layering throughout (snares in front, tenors in the middle, basses behind, cymbals on the flanks),
-// so sections never cross each other. Coordinates in feet.
-import { cleanUp, show } from './common.mjs';
+// "Pulse": an indoor percussion ensemble (19 battery, 13 front ensemble) on an 84 × 50 ft floor, written only through MCP
+// tools, dots only: every set's notes name the music it serves, then the drill. A heart monitor in five scenes: the heart,
+// the trace in three leads, arrhythmia in 7/8, the flatline and the shock, then the restart and the drive back to the heart.
+// Every dot is placed in feet (x from Side 1, y from the back of the floor toward the audience), by section and in order.
+import { cleanUp, show, steps } from './common.mjs';
 
-// Design depth 0–40 ft maps onto the 2–29 ft upstage of the two-row front ensemble.
-const ft = (x, y) => ({ x, y: Math.round((2 + y * .68) * 100) / 100, unit: 'ft' });
-/** n points evenly spaced along a polyline (feet). */
-function along(poly, n) {
-  const seg = poly.slice(1).map((p, i) => Math.hypot(p[0] - poly[i][0], p[1] - poly[i][1])), L = seg.reduce((a, b) => a + b, 0);
+const r2 = v => Math.round(v * 100) / 100;
+const F = ([x, y]) => ({ x: r2(x), y: r2(y), unit: 'ft' });
+const labels = (k, n) => Array.from({ length: n }, (_, i) => `${k}${i + 1}`);
+const SD = labels('SD', 8), TD = labels('TD', 4), BD = labels('BD', 5), CY = labels('CY', 2), BATTERY = [...SD, ...TD, ...BD, ...CY];
+const SECTIONS = [['Snares', SD], ['Tenors', TD], ['Bass drums', BD], ['Cymbals', CY]];
+/** n points evenly spaced along a polyline of [x, y] feet, ends included. */
+const along = (poly, n) => {
+  const seg = poly.slice(1).map((q, i) => Math.hypot(q[0] - poly[i][0], q[1] - poly[i][1])), total = seg.reduce((a, b) => a + b, 0);
   return Array.from({ length: n }, (_, k) => {
-    let d = L * k / (n - 1), i = 0;
-    while (i < seg.length - 1 && d > seg[i]) d -= seg[i++];
-    const t = seg[i] ? d / seg[i] : 0, a = poly[i], b = poly[i + 1];
-    return ft(Math.round((a[0] + (b[0] - a[0]) * t) * 100) / 100, Math.round((a[1] + (b[1] - a[1]) * t) * 100) / 100);
+    let t = n === 1 ? total / 2 : total * k / (n - 1), i = 0;
+    while (i < seg.length - 1 && t > seg[i]) { t -= seg[i]; i++; }
+    const f = seg[i] ? Math.min(1, t / seg[i]) : 0;
+    return [poly[i][0] + (poly[i + 1][0] - poly[i][0]) * f, poly[i][1] + (poly[i + 1][1] - poly[i][1]) * f];
   });
-}
-/** A heart outline pointing at the audience, sampled from its point so the point and the notch between the lobes both get a dot (even n). */
-const heart = (cx, cy, k, n) => along(Array.from({ length: 81 }, (_, i) => { const t = Math.PI + Math.PI * 2 * i / 80; return [cx + k * 16 * Math.sin(t) ** 3, cy - k * (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t))]; }), n + 1).slice(0, n);
-const arc = (cx, cy, r, a0, a1, n) => Array.from({ length: n }, (_, k) => { const a = (a0 + (a1 - a0) * k / (n - 1)) * Math.PI / 180; return ft(Math.round((cx + r * Math.cos(a)) * 100) / 100, Math.round((cy + r * Math.sin(a)) * 100) / 100); });
-const drums = ['Snares', 'Tenors', 'Bass drums'];
-/** Basses always in voice order (BD1 to BD5) along their line or arc. */
-const basses = (points, name = 'Basses') => ({ members: 'Bass drums', shape: { type: 'points', points }, assign: 'by-label', name });
-const line = (x1, y1, x2, y2, n) => along([[x1, y1], [x2, y2]], n);
+};
+// Round the heart from its point: the basses at the point, the snares up its sides, the tenors on the lobes, the cymbals either side of the notch.
+const HEART = { BD3: 0, BD2: 1, BD1: 2, SD4: 3, SD3: 4, SD2: 5, SD1: 6, TD1: 7, TD2: 8, CY1: 9, CY2: 10, TD3: 11, TD4: 12, SD8: 13, SD7: 14, SD6: 15, SD5: 16, BD5: 17, BD4: 18 };
+/** A heart pointing at the audience: centre x, top of the lobes, width and depth in feet. */
+const heart = (cx, top, w, d) => {
+  const raw = Array.from({ length: 401 }, (_, i) => { const t = Math.PI + 2 * Math.PI * i / 400; return [16 * Math.sin(t) ** 3, 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)]; });
+  const hi = Math.max(...raw.map(q => q[1])), lo = Math.min(...raw.map(q => q[1]));
+  const dots = along(raw.map(([x, y]) => [cx + x * w / 32, top + (hi - y) * d / (hi - lo)]), 20);
+  return Object.fromEntries(Object.entries(HEART).map(([who, k]) => [who, dots[k]]));
+};
+/** The cymbals either side of the notch stand a little apart, so the notch reads. */
+const notched = (plan, gap = 5.6) => { const cx = (plan.CY1[0] + plan.CY2[0]) / 2; return { ...plan, CY1: [cx - gap / 2, plan.CY1[1]], CY2: [cx + gap / 2, plan.CY2[1]] }; };
+const scaled = (plan, [px, py], k) => Object.fromEntries(Object.entries(plan).map(([who, [x, y]]) => [who, [px + (x - px) * k, py + (y - py) * k]]));
+const shifted = (plan, dx, dy, who = Object.keys(plan)) => Object.fromEntries(Object.entries(plan).map(([w, [x, y]]) => [w, who.includes(w) ? [x + dx, y + dy] : [x, y]]));
+const zip = (who, points) => Object.fromEntries(who.map((w, i) => [w, points[i]]));
+const perms = n => n <= 1 ? [[0]] : perms(n - 1).flatMap(p => Array.from({ length: n }, (_, k) => [...p.slice(0, k), n - 1, ...p.slice(k)]));
+/** Who takes which dot inside a section: least squared travel from where they stand (no one in the section crosses on straight paths). */
+const nearest = (from, who, dots) => { let best, cost = Infinity; for (const order of perms(who.length)) { const c = order.reduce((a, k, i) => a + (from[who[i]][0] - dots[k][0]) ** 2 + (from[who[i]][1] - dots[k][1]) ** 2, 0); if (c < cost) { cost = c; best = order; } } return Object.fromEntries(who.map((w, i) => [w, dots[best[i]]])); };
+/** A picture given as dots per section: the basses in voice order along theirs, everyone else on the nearest dot of their section. */
+const cast = (from, { SD: s, TD: t, BD: b, CY: c }) => ({ ...nearest(from, SD, s), ...nearest(from, TD, t), ...zip(BD, b), ...nearest(from, CY, c) });
+/** Closest approach of every pair on straight, simultaneous paths between two plans (a design check while iterating). */
+const tight = (a, b, under = 3.4) => {
+  const out = [];
+  for (let i = 0; i < BATTERY.length; i++) for (let j = i + 1; j < BATTERY.length; j++) {
+    const p = BATTERY[i], q = BATTERY[j], d0 = [a[p][0] - a[q][0], a[p][1] - a[q][1]], d1 = [b[p][0] - b[q][0], b[p][1] - b[q][1]], dd = [d1[0] - d0[0], d1[1] - d0[1]];
+    const t = Math.max(0, Math.min(1, -(d0[0] * dd[0] + d0[1] * dd[1]) / (dd[0] ** 2 + dd[1] ** 2 || 1))), d = Math.hypot(d0[0] + t * dd[0], d0[1] + t * dd[1]);
+    if (d < under) out.push(`${p}/${q} ${d.toFixed(2)}@${t.toFixed(2)}`);
+  }
+  return out;
+};
 
 await show('pulse', async call => {
   const { data: p } = await call('project_create', { title: 'Pulse', ensemble: 'Indoor percussion · 32', preset: 'indoor-percussion-32' });
   const session = p.session;
-  const place = (set, placements) => call('form_place', { session, set, placements });
   const add = args => call('set_add', { session, ...args });
   const notes = (set, text) => call('set_update', { session, set, notes: text });
-  const transform = (set, members, op, args) => call('move_transform', { session, set, members, op, ...args });
-  const face = (set, members, how, extra = {}) => call('facings_set', { session, set, members, ...how, ...extra });
-  const cue = (set, members, what, args = {}) => call('visual_cue', { session, set, members, cue: what, ...args });
+  const schedule = (set, members, pattern, args = {}) => call('move_schedule', { session, set, members, pattern, ...args });
+  const plans = {};
+  /** Places every section of the battery on its own dots, in the order given (one live form per section). */
+  const put = async (set, picture, names = {}) => {
+    const plan = picture.SD ? cast(plans[set - 1], picture) : picture;
+    plans[set] = plan;
+    await call('form_place', { session, set, placements: SECTIONS.map(([section, who]) => ({ members: who, shape: { type: 'points', points: who.map(w => F(plan[w])) }, assign: 'list-order', name: names[section] ?? section })) });
+    if (process.env.DEV && plans[set - 1]) { const t = tight(plans[set - 1], plan); if (t.length) console.log(`  Set ${set} tight: ${t.join(', ')}`); }
+  };
   await call('timing_import', { session, source: { kind: 'sections', sections: [
     { label: 'Heartbeat', measures: 8, meter: '4/4', tempo: 72 },
     { label: 'Groove', measures: 16, tempo: 132 },
@@ -43,175 +73,151 @@ await show('pulse', async call => {
     { label: 'Hit', measures: 2, tempo: 168 },
   ] } });
   await call('rules_set', { session, profile: 'indoor' });
-  // Front ensemble in two rows: keyboards graduated from the marimbas in the middle, timpani, synths and auxiliary behind.
-  await call('pit_layout', { session, rows: 2, members: ['FE13', 'FE9', 'FE10', 'FE5', 'FE1', 'FE6', 'FE2', 'FE8', 'FE3', 'FE7', 'FE4', 'FE11', 'FE12'], instruments: ['rack', 'timpani', 'synth', 'vibraphone', 'marimba', 'vibraphone', 'marimba', 'xylophone', 'marimba', 'vibraphone', 'marimba', 'synth', 'rack'], gap: '0.1 yd' });
-  await call('props_add', { session, name: 'Monitor', at: ft(42, 2), width: '6 yd', depth: '0.4 yd', height: '2.5 yd' });
+  // The front ensemble in one row across the front of the floor, keyboards in the middle, so the battery has the depth.
+  await call('pit_layout', { session, members: ['FE13', 'FE9', 'FE10', 'FE5', 'FE1', 'FE6', 'FE2', 'FE8', 'FE3', 'FE7', 'FE4', 'FE11', 'FE12'], instruments: ['rack', 'timpani', 'synth', 'vibraphone', 'marimba', 'vibraphone', 'marimba', 'xylophone', 'marimba', 'vibraphone', 'marimba', 'synth', 'rack'], gap: '0.1 yd' });
+  await call('props_add', { session, name: 'Monitor', at: F([42, 2]), width: '6 yd', depth: '0.4 yd', height: '2.5 yd' });
 
-  // 1. The heart small and deep, Side 1 of centre; the bass line alone downstage beats it, cymbals beside them.
-  await place(1, [
-    { members: ['Snares', 'Tenors'], shape: { type: 'points', points: heart(34, 13, .55, 12) }, name: 'Heart', assign: 'section-layers', sectionOrder: ['Snares', 'Tenors'] },
-    basses(arc(46, 24, 11, 130, 50, 5), 'Pulse'),
-    { members: 'Cymbals', shape: { type: 'points', points: [ft(34, 31), ft(58, 31)] }, name: 'Sparks' },
-  ]);
-  await face(1, ['Snares', 'Tenors'], { toward: ft(46, 34) });
-  await face(1, ['Bass drums', 'Cymbals'], { face: 'front' });
-  await notes(1, 'Heartbeat (72): the heart is drawn small and deep by snares and tenors, upstage Side 1 of centre, facing the bass line. The basses, in voice order downstage, play the heartbeat alone; the cymbals spark beside them.');
-
-  // 2–3. The heart comes forward until its point holds the pulse, then fills toward Side 1.
-  await add({ arriveAt: { mark: 'Groove' }, name: 'Systole' });
-  await place(2, [
-    { members: ['Snares', 'Tenors'], shape: { type: 'points', points: heart(42, 14, .75, 12) }, name: 'Heart', assign: 'section-layers', sectionOrder: ['Snares', 'Tenors'] },
-    basses(arc(42, 24, 10, 140, 40, 5), 'Pulse'),
-    { members: 'Cymbals', shape: { type: 'points', points: [ft(20, 22), ft(64, 22)] }, name: 'Frame' },
-  ]);
-  await face(2, 'battery', { face: 'front' });
-  for (const at of [4, 12, 20, 28]) await cue(2, ['Snares', 'Tenors'], 'contract', { start: at, end: at + 2 });
-  await notes(2, 'Groove (132): the heart walks forward until its point holds the bass line, the outline contracting on every second downbeat; the cymbals open to frame it.');
-
-  await add({ counts: 16, name: 'Diastole' });
-  await transform(3, 'battery', 'combined', { ops: [{ op: 'scale', factor: 1.25, pivot: ft(42, 16) }, { op: 'translate', side1: 6, unit: 'steps' }] });
-  await cue(3, 'battery', 'lean', { start: 4, end: 16, ripple: .25, order: 'side1-to-side2' });
-  await notes(3, 'The heart fills and drifts toward Side 1; the lean ripples across it like blood through a chamber.');
-
-  // 4–5. Three leads of an ECG stacked on a diagonal: basses in front from Side 1, snares, tenors upstage toward Side 2.
-  await add({ counts: 16, name: 'Leads' });
-  await place(4, [
-    basses(along([[6, 37], [14, 37], [18, 33], [22, 40], [26, 37], [40, 37]], 5), 'Lead I'),
-    { members: 'Snares', shape: { type: 'points', points: along([[18, 27], [30, 27], [33, 25], [36, 27], [39, 27], [41, 29], [44, 21], [47, 30], [50, 27], [62, 27]], 8) }, name: 'Lead II' },
-    { members: 'Tenors', shape: { type: 'points', points: along([[40, 16], [52, 16], [56, 10], [64, 16], [72, 16]], 4) }, name: 'Lead III' },
-    { members: 'Cymbals', shape: { type: 'points', points: [ft(4, 31), ft(74, 20)] }, name: 'Cursors' },
-  ]);
-  // The leads unroll in turn from the front: the bass line lands first, the tenors last.
-  await call('staggered_development', { session, set: 4, members: 'all', by: 'section', order: 'front-to-back' });
-  await cue(4, 'Snares', 'lean', { start: 6, end: 14, ripple: .5, order: 'side1-to-side2' });
-  await notes(4, 'm17: the heart unrolls into three leads of an ECG stacked on a diagonal: the basses in front from Side 1 (voice order), the snares in the middle, the tenors upstage toward Side 2. The cymbals are the cursors at the ends.');
-
-  await add({ counts: 16, name: 'Scroll' });
-  await transform(5, 'battery', 'translate', { side2: 4, unit: 'steps' });
-  await call('move_schedule', { session, set: 5, members: 'battery', pattern: 'ripple', order: 'side2-to-side1', spread: 6 });
-  await cue(5, ['Snares', 'Tenors'], 'turn', { start: 6, end: 14, ripple: .3, order: 'side2-to-side1' });
-  await cue(5, 'Bass drums', 'lean', { start: 8, end: 16 });
-  await notes(5, 'm21: the traces scroll toward Side 2, rippling from the leading edge; the upper leads turn in a wave from Side 2 as they settle and the bass line leans into the scroll.');
-
-  // 6–7. Arrhythmia (7/8): the snares come down for their feature Side 2 of centre; then one jagged trace.
-  await add({ arriveAt: { mark: 'Arrhythmia' }, name: 'Fracture' });
-  await place(6, [
-    { members: 'Snares', shape: { type: 'points', points: arc(52, 20, 14, 145, 35, 8) }, name: 'Snare feature' },
-    basses(line(10, 22, 30, 18, 5), 'Fracture'),
-    { members: 'Tenors', shape: { type: 'points', points: [ft(58, 12), ft(64, 9), ft(70, 12), ft(64, 15)] }, name: 'Diamond' },
-    { members: 'Cymbals', shape: { type: 'points', points: [ft(36, 36), ft(68, 34)] }, name: 'Frame' },
-  ]);
-  await call('feature_stage', { session, set: 6, members: 'Snares' });
-  await face(6, 'Snares', { face: 'front' });
-  await cue(6, 'Snares', 'note', { start: 8, end: 16, text: 'snare feature: back-sticking, heads up' });
-  await notes(6, 'Arrhythmia (7/8, 2+2+3): the snares come down Side 2 of centre in an arc for their feature; the basses skew into a line upstage Side 1 and the tenors close into a diamond upstage Side 2.');
-
-  await add({ counts: 28, name: 'Fibrillation' });
-  const trace = along([[72, 8], [66, 14], [60, 10], [54, 18], [48, 14], [42, 23], [36, 19], [29, 28], [23, 25], [16, 34]], 17);
-  await place(7, [
-    { members: ['Tenors', 'Snares'], shape: { type: 'points', points: trace.slice(0, 12) }, name: 'Fibrillation', assign: 'section-runs', sectionOrder: ['Tenors', 'Snares'] },
-    basses(trace.slice(12).reverse(), 'Fibrillation tail'),
-    { members: 'Cymbals', shape: { type: 'points', points: [ft(12, 38), ft(74, 12)] }, name: 'Ends' },
-  ]);
-  await call('move_schedule', { session, set: 7, members: 'Tenors', pattern: 'late', counts: 14 });
-  await cue(7, 'Tenors', 'note', { start: 0, end: 14, text: 'tenor sweeps and crossovers in place' });
-  await cue(7, ['Snares', 'Bass drums'], 'contract', { start: 0, end: 2 });
-  await cue(7, ['Snares', 'Bass drums'], 'contract', { start: 7, end: 9 });
-  await notes(7, 'm29: one jagged trace from upstage Side 2 to downstage Side 1: tenors at the top (after their sweeps in place), snares, then the basses in voice order; the cymbals close both ends.');
-
-  // 8. Flatline: three flat lines upstage, everyone turned to the monitor through the fermata.
-  await add({ arriveAt: { mark: 'Flatline' }, name: 'Flatline' });
-  await place(8, [
-    { members: 'Tenors', shape: { type: 'line', from: ft(44, 7), to: ft(66, 7) }, name: 'Flat III' },
-    { members: 'Snares', shape: { type: 'line', from: ft(20, 13), to: ft(64, 13) }, name: 'Flat II' },
-    basses(line(20, 19, 48, 19, 5), 'Flat I'),
-    { members: 'Cymbals', shape: { type: 'points', points: [ft(12, 15), ft(72, 15)] }, name: 'Flat ends' },
-  ]);
-  await face(8, 'battery', { face: 'back' });
-  await cue(8, 'battery', 'contract', { start: 24, end: 28 });
-  await notes(8, 'Flatline (60, fermata): three flat lines upstage, everyone turned to the monitor and folded over. Silence.');
-
-  // 9–11. The shock (6/8), the bass feature and the bloom; the basses stay the front layer to the end.
-  await add({ arriveAt: { mark: 'Restart' }, name: 'Shock' });
-  await place(9, [
-    basses(arc(42, 12, 22, 130, 50, 5), 'Shock I'),
-    { members: 'Snares', shape: { type: 'points', points: arc(42, 12, 15, 140, 40, 8) }, name: 'Shock II' },
-    { members: 'Tenors', shape: { type: 'points', points: arc(42, 12, 9, 120, 60, 4) }, name: 'Shock III' },
-    { members: 'Cymbals', shape: { type: 'points', points: [ft(16, 30), ft(68, 30)] }, name: 'Flash' },
-  ]);
-  await face(9, 'battery', { face: 'front' });
-  await cue(9, 'battery', 'jump', { start: 5, end: 7 });
-  await cue(9, 'Cymbals', 'note', { start: 7, end: 8, text: 'crash, plates high' });
-  await call('visual_cue', { session, set: 9, members: drums, cue: 'plie', start: 7, end: 8, transition: .5 });
-  await notes(9, 'Restart (6/8): the shock: everyone leaps forward into three arcs around one centre, basses outside, and lands in a plié; the cymbals flash.');
-
-  await add({ counts: 24, name: 'Basses' });
-  await place(10, [
-    basses(arc(42, 24, 9, 140, 40, 5), 'Bass feature'),
-    { members: 'Snares', shape: { type: 'points', points: arc(42, 12, 15, 160, 20, 8) }, name: 'Restart II' },
-    { members: 'Tenors', shape: { type: 'line', from: ft(36, 9), to: ft(48, 9) }, name: 'Restart III' },
-    { members: 'Cymbals', shape: { type: 'points', points: [ft(24, 33), ft(60, 33)] }, name: 'Frame' },
-  ]);
-  await call('feature_stage', { session, set: 10, members: 'Bass drums' });
-  await cue(10, ['Snares', 'Tenors'], 'turn', { start: 12, end: 24, ripple: .5, order: 'center-out' });
-  await notes(10, 'The bass line tightens forward for its split-note feature, in voice order, a clear lane in front of it; the snares open their arc behind and the tenors draw back, turning in a ripple from the centre.');
-
-  await add({ counts: 24, name: 'Bloom' });
-  await place(11, [
-    basses(arc(50, 4, 29, 122, 58, 5), 'Bloom I'),
-    { members: 'Snares', shape: { type: 'points', points: arc(50, 4, 21, 140, 40, 8) }, name: 'Bloom II' },
-    { members: 'Tenors', shape: { type: 'points', points: arc(50, 4, 13, 135, 45, 4) }, name: 'Bloom III' },
-    { members: 'Cymbals', shape: { type: 'points', points: [ft(20, 30), ft(74, 28)] }, name: 'Bloom ends' },
-  ]);
-  await face(11, 'battery', { face: 'front' });
-  await cue(11, drums, 'lean-back', { start: 14, end: 24, ripple: .2, order: 'center-out' });
-  await notes(11, 'Drive begins (152): the arcs bloom outward toward the audience and swing open toward Side 2, everyone opening back from the centre out as the bloom lands.');
-
-  // 12–14. Drive and hit.
-  await add({ counts: 16, name: 'Engine' });
-  // One forward-leaning diagonal: the bass line downstage Side 1 in voice order, the snares a leaning block at the centre,
-  // the tenors climbing upstage Side 2, so the trace can unroll from it without anyone crossing.
-  await place(12, [basses([[16, 30], [20.5, 29], [25, 28], [29.5, 27], [34, 26]].map(([x, y]) => ft(x, y)), 'Engine front'),
-    { members: 'Snares', shape: { type: 'points', points: [[38, 24], [43, 24], [48, 24], [53, 24], [41, 16], [46, 16], [51, 16], [56, 16]].map(([x, y]) => ft(x, y)) }, name: 'Engine', assign: 'keep-order' },
-    { members: 'Tenors', shape: { type: 'points', points: [[61, 12], [65.5, 10], [70, 8], [74.5, 6]].map(([x, y]) => ft(x, y)) }, name: 'Exhaust' },
-    { members: 'Cymbals', shape: { type: 'points', points: [ft(10, 24), ft(78, 12)] }, name: 'Sparks' }]);
-  await cue(12, ['Snares', 'Tenors'], 'note', { start: 8, end: 16, text: 'back-sticking, heads down' });
-  await notes(12, 'Accelerating (152 → 168): the pulse races: one forward-leaning diagonal from the bass line downstage Side 1, through a leaning block of snares at the centre, to the tenors climbing upstage Side 2; the cymbals at either end.');
-
-  // 13–14. The heart restarts as one ECG trace, drawn as the monitor shows it from the box: upstage is up, so the P wave,
-  // the QRS spike and the T wave rise toward the monitor. The bass line is the P wave on Side 1, the snares the spike,
-  // the tenors the T wave on Side 2, the cymbals the ends of the trace. On the final hit the spike leaps to full height
-  // while the baseline drives forward.
-  const ecg = (amp, base) => {
-    const r = 24 * amp;
-    return {
-      basses: [[9, base], [13.5, base - 1], [18, base - 4 * amp], [22.5, base - 1], [27, base]],
-      snares: [[32, base + r / 8], [35, base - r * 5 / 24], [37.5, base - r * 13 / 24], [40, base - r * 21 / 24], [44.5, base - r * 21 / 24], [47, base - r / 2], [49.5, base - r / 8], [52, base + r * 5 / 24]],
-      tenors: [[58, base], [62.5, base - 4 * amp], [67, base - 4 * amp], [71.5, base]],
-      cymbals: [[5, base], [77, base]],
-    };
+  // Lead I is the bass line, lead II the snares, lead III the tenors with the cymbals; each lead keeps to its own depth band.
+  const LEADS = {
+    BD: [[6, 37], [12, 37], [17, 29], [22, 37], [28, 37]],
+    SD: [[26, 22], [30, 22], [33, 18], [36, 13.5], [39, 18.5], [42.5, 24.5], [50, 23], [58, 16.5]],
+    TD: [[52, 9], [57, 9], [70.5, 9], [75.5, 9]], CY: [[61.5, 5], [66, 5]],
   };
-  const tracePlace = (set, amp, base) => { const t = ecg(amp, base), pts = list => list.map(([x, y]) => ft(x, Math.round(y * 100) / 100)); return place(set, [
-    basses(pts(t.basses), 'P wave'),
-    { members: 'Snares', shape: { type: 'points', points: pts(t.snares) }, name: 'QRS', assign: 'keep-order' },
-    { members: 'Tenors', shape: { type: 'points', points: pts(t.tenors) }, name: 'T wave' },
-    { members: 'Cymbals', shape: { type: 'points', points: pts(t.cymbals) }, name: 'Trace ends' },
-  ]); };
-  await add({ arriveAt: { mark: 'Hit' }, name: 'Trace' });
-  await tracePlace(13, .6, 28);
-  await face(13, 'battery', { toward: 'box' });
-  await cue(13, 'Snares', 'lean', { start: 8, end: 16, ripple: .25, order: 'side1-to-side2' });
-  await cue(13, 'Bass drums', 'contract', { start: 12, end: 16 });
-  await notes(13, 'Hit (168): the heart restarts as one ECG trace across the floor, drawn as the monitor shows it from the box: read from Side 1, the bass line in voice order is the P wave, the snares the QRS spike climbing upstage toward the monitor just Side 1 of centre, the tenors the T wave, the cymbals the ends of the trace.');
+  // The leads scrolled until their spikes stand one above another at the centre.
+  const IN_PHASE = {
+    BD: [[32, 37], [38, 37], [43, 29], [48, 37], [54, 37]],
+    SD: [[26, 22], [31.5, 22.5], [35.5, 22.5], [39, 18], [42.5, 13.5], [46, 18.5], [49.5, 24.5], [56, 22]],
+    TD: [[30, 9], [35, 9], [48.5, 9], [53.5, 9]], CY: [[39.5, 5.5], [44, 5.5]],
+  };
+  // Racing: lead I on to Side 2; lead III parts, half to each side; the snares' trace drops toward the audience and beats twice.
+  const RACING = {
+    BD: [[56, 37], [61.5, 37], [66.5, 29], [71.5, 37], [77, 37]],
+    SD: [[22, 29], [27, 29], [31, 18], [34.5, 30], [38, 18], [41.5, 30], [46, 29], [51, 29]],
+    TD: [[6, 9], [11, 9], [73, 9], [78, 9]], CY: [[15.5, 5.5], [68.5, 5.5]],
+  };
+  // From the 7/8 on, one trace across the floor from Side 1: tenors, cymbal, snares, basses, cymbal, tenors, four feet apart.
+  const X7 = Array.from({ length: 19 }, (_, k) => 6 + 4 * k), ORDER7 = ['TD1', 'TD2', 'CY1', ...SD, ...BD, 'CY2', 'TD3', 'TD4'];
+  const trace7 = y => { const at = w => [X7[ORDER7.indexOf(w)], y(X7[ORDER7.indexOf(w)], w)]; return { SD: SD.map(at), TD: TD.map(at), BD: BD.map(at), CY: CY.map(at) }; };
+  /** Height of a polyline of [x, y] at x. */
+  const yAt = (poly, x) => { const i = Math.max(0, poly.findIndex((q, k) => k > 0 && x <= q[0]) - 1), [a, b] = [poly[i], poly[i + 1]]; return a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]); };
+  const JAGS = [[6, 28], [14, 19], [26, 35], [34, 21], [46, 35], [54, 21], [66, 34], [78, 24]];
+  const FIBRILLATION = trace7(x => yAt(JAGS, x)), FLAT = trace7(() => 28);
+  // The shock: the line thrown toward the audience, its centre recoiling into one peak toward the monitor.
+  const SHOCK = trace7(x => ({ 42: 23.5, 38: 27, 46: 27, 34: 30.5, 50: 30.5 })[x] ?? 33.4);
+  // The snares' feature arc, shallow and concave to the audience, four feet apart.
+  const ARC = Array.from({ length: 8 }, (_, k) => { const a = (k - 3.5) * 4 / 27; return [36 + 27 * Math.sin(a), 55 - 27 * Math.cos(a)]; });
+  const FRACTURE = {
+    SD: ARC, BD: [[54, 22], [58, 24], [62, 26], [66, 28.5], [70, 31]],
+    TD: [[6, 20], [10, 29], [74, 33], [78, 28]], CY: [[14, 22], [70, 23]],
+  };
+  /** Dots on an arc about c: radius r, from angle a0 to a1 in degrees (180 toward Side 1, 270 toward the back). */
+  const ring = ([cx, cy], r, angles) => angles.map(a => [cx + r * Math.cos(a * Math.PI / 180), cy + r * Math.sin(a * Math.PI / 180)]);
+  const SNARE_ANGLES = Array.from({ length: 8 }, (_, k) => 205 + k * 130 / 7);
+  // The restart: the bass line at the front for its feature, the snares in a ring round it, the tenors and cymbals in an outer ring.
+  const RINGS = {
+    BD: [[34, 36], [38, 36.8], [42, 37], [46, 36.8], [50, 36]], SD: ring([42, 36], 14, SNARE_ANGLES),
+    TD: ring([42, 36], 24, [190, 205, 335, 350]), CY: ring([42, 36], 24, [220, 320]),
+  };
+  // The bloom: the snares' ring opens while the outer ring turns up toward the back.
+  const BLOOM = { ...RINGS, SD: ring([42, 36], 20, SNARE_ANGLES), TD: ring([42, 36], 25, [220, 240, 300, 320]), CY: ring([42, 36], 25, [258, 282]) };
+  // The engine: an arrowhead upstage pointing at the audience, the basses its point, the snares its arms, the tenors and cymbals filling its back.
+  const ENGINE = {
+    BD: [[35, 22], [38.5, 24.5], [42, 27], [45.5, 24.5], [49, 22]],
+    SD: [[30.5, 11.5], [33.5, 14], [36.5, 16.5], [39.5, 19], [44.5, 19], [47.5, 16.5], [50.5, 14], [53.5, 11.5]],
+    TD: [[26, 6], [31, 6.5], [53, 6.5], [58, 6]], CY: [[39, 11], [45, 11]],
+  };
+  const byHeart = plan => ({ SD: SD.map(w => plan[w]), TD: TD.map(w => plan[w]), BD: BD.map(w => plan[w]), CY: CY.map(w => plan[w]) });
 
-  await add({ counts: 8, name: 'Hit' });
-  await tracePlace(14, 1, 33);
-  await call('move_schedule', { session, set: 14, members: 'battery', pattern: 'early', counts: 2 });
-  await face(14, 'battery', { toward: 'box' });
-  await cue(14, drums, 'lunge', { start: 6, end: 8 });
-  await cue(14, 'Cymbals', 'note', { start: 7, end: 8, text: 'crash, plates to the box' });
-  await notes(14, 'Final hit: the spike leaps to full height, its tip two snares wide near the monitor, while the whole trace drives forward to the front of the floor; everyone arrives two counts early and lunges on the last note.');
-
-  await cleanUp(call, session, 3, { all: true });
-  return { session, review: { sets: [1, 4, 6, 7, 8, 10, 13, 14], moves: [2, 7, 10], gifs: [9] } };
+  const complete = await steps([
+    // ===== Heartbeat =====
+    [1, async () => {
+      await put(1, notched(heart(42, 7, 46, 28)));
+      await notes(1, 'Music: the heartbeat at 72: the bass drums alone, lub-dub, pianissimo, under a low synth pad (m1–4). Drill: a heart pointing at the audience fills the middle of the floor: the bass line, in voice order, is its point nearest the audience; the snares run up its sides, the tenors draw the lobes and the cymbals stand either side of the notch.');
+    }],
+    [2, async () => {
+      await add({ arriveAt: { mark: 'Groove' }, name: 'Systole' });
+      await put(2, scaled(plans[1], [42, 28], .64));
+      // The heart holds through the bass heartbeat, then squeezes.
+      await schedule(2, 'battery', 'late', { counts: 16 });
+      await notes(2, 'Music: m5–8: the snares and tenors join on rims and the marimbas enter, a four-bar crescendo that lands on the downbeat of the groove at 132 (m9). Drill: the heart holds through the bass heartbeat, then squeezes: everyone closes toward its centre at once, so on the downbeat the heart is a third smaller and tight, the systole.');
+    }],
+    // ===== Groove =====
+    [3, async () => {
+      await add({ counts: 16, name: 'Leads' });
+      // Each side of the heart unrolls along its own half of lead II; the snare at the back of Side 2 steps forward out of lead III's way.
+      await put(3, { ...cast(plans[2], LEADS), ...zip(['SD3', 'SD4', 'SD2', 'SD1', 'SD5', 'SD6', 'SD8', 'SD7'], LEADS.SD) }, { 'Bass drums': 'Lead I', Snares: 'Lead II', Tenors: 'Lead III', Cymbals: 'Lead III' });
+      await schedule(3, ['Tenors', 'Cymbals'], 'late', { counts: 2 });
+      await notes(3, 'Music: the groove at 132 (m9–12), forte: the snares and basses lock in on the downbeat under the marimbas and the tenors and cymbals answer two counts later. Drill: the heart pumps out into the three leads of a monitor, stacked on a diagonal: lead I, the bass line, downstage Side 1 with an eight-foot spike; lead II, the snares, across the centre, a spike eight and a half feet tall, the dip below the line and a small rise at its end; lead III, the tenors with the cymbals as its bump, upstage Side 2, peeling off the back of the heart two counts after the others. Each spike stands further toward Side 2 than the one below it.');
+    }],
+    [4, async () => {
+      await add({ counts: 16, name: 'In phase' });
+      await put(4, IN_PHASE);
+      await notes(4, 'Music: m13–16: the groove again, the tenors answering the snares across the bar. Drill: the leads scroll in contrary motion, the bass line toward Side 2 and lead III toward Side 1, while the snares\' spike travels along their trace, until the three spikes stand one above another at the centre: in phase, as a monitor shows one beat in every lead.');
+    }],
+    [5, async () => {
+      await add({ counts: 16, name: 'Racing' });
+      await put(5, RACING);
+      await notes(5, 'Music: m17–20: the pit takes the melody and the battery doubles its rhythm, the heart racing. Drill: the scroll carries on: the bass line out to Side 2 while lead III parts, half to each side; the snares\' trace drops toward the audience and beats twice, two spikes side by side.');
+    }],
+    [6, async () => {
+      await add({ arriveAt: { mark: 'Arrhythmia' }, name: 'Fracture' });
+      await put(6, FRACTURE);
+      await notes(6, 'Music: m21–24 build into the arrhythmia with a stuttered fill in m24; the 7/8 (2+2+3) starts at m25 with the snare feature. Drill: the trace breaks apart: the snares drop out of it into a shallow arc in front of centre for their feature, the bass line skews into a diagonal Side 2 of centre, and the tenors and cymbals splinter into jagged threes at both ends of the floor.');
+    }],
+    // ===== Arrhythmia =====
+    [7, async () => {
+      await add({ counts: 28, name: 'Fibrillation' });
+      await put(7, FIBRILLATION);
+      // Each section travels on its own part of the bar: the snares on the 2+2, the basses on the 3, the tenors and cymbals a beat late.
+      await schedule(7, 'Snares', 'stabs', { hits: [0, 7, 14, 21], burst: 4 });
+      await schedule(7, 'Bass drums', 'stabs', { hits: [4, 11, 18, 25], burst: 3 });
+      await schedule(7, ['Tenors', 'Cymbals'], 'stabs', { hits: [2, 9, 16, 23], burst: 4 });
+      await notes(7, 'Music: the snare feature in 7/8 (m25–28), the rest of the battery answering off the beat. Drill: the pieces jolt together into one jagged trace across the floor (tenors, cymbal, snares, basses, cymbal, tenors), each zag a different height: the snares travel only on the 2+2 and freeze on the 3, the basses travel only on the 3, the tenors and cymbals a beat behind the snares, so the trace twitches into place a bar at a time.');
+    }],
+    [8, async () => {
+      await add({ arriveAt: { mark: 'Flatline' }, name: 'Flatline' });
+      await put(8, FLAT);
+      await schedule(8, 'Snares', 'stabs', { hits: [0, 7, 14, 21], burst: 4 });
+      await schedule(8, 'Bass drums', 'stabs', { hits: [4, 11, 18, 25], burst: 3 });
+      await schedule(8, ['Tenors', 'Cymbals'], 'stabs', { hits: [2, 9, 16, 23], burst: 4 });
+      await notes(8, 'Music: fibrillation (m29–32): the whole battery in 7/8, louder each bar, cut off dead at m33, where one synth tone sounds alone at 60. Drill: in the same stutters the jagged trace collapses to one flat line across the floor, nineteen dots four feet apart, on the downbeat of m33.');
+    }],
+    // ===== Flatline and shock =====
+    [9, async () => {
+      await add({ arriveAt: { mark: 'Restart' }, name: 'Shock' });
+      await put(9, SHOCK);
+      // Frozen for six counts, then the jolt in two.
+      await schedule(9, 'battery', 'late', { counts: 6 });
+      await notes(9, 'Music: the flatline (m33–34): the synth tone alone and the battery silent, until a two-beat roll into the shock, one hit for the whole ensemble on the fermata that ends m34. Drill: the flat line stands frozen for six counts; then, in two counts, it is thrown five feet toward the audience while its centre recoils four and a half feet toward the monitor, one peak: the first heartbeat, held through the fermata.');
+    }],
+    // ===== Restart =====
+    [10, async () => {
+      await add({ counts: 24, name: 'Rings' });
+      await put(10, RINGS);
+      await notes(10, 'Music: the restart in 6/8 at 96 (m35–38): the basses bring back the heartbeat, then the snares and tenors layer in one part at a time; the bass feature starts at m39. Drill: the trace re-forms as rings round a heartbeat: the bass line comes forward to the front, in voice order, for its feature; the snares curve into a ring round it and the tenors and cymbals into an outer ring.');
+    }],
+    [11, async () => {
+      await add({ counts: 24, name: 'Bloom' });
+      await put(11, BLOOM);
+      await notes(11, 'Music: the bass feature (m39–42), a split-note run in 6/8 that hands over to the drive at m43. Drill: the basses hold their spot through the whole feature while the snares\' ring opens outward round them and the outer ring turns up toward the back, the tenors and cymbals gathering upstage.');
+    }],
+    // ===== Drive =====
+    [12, async () => {
+      await add({ counts: 16, name: 'Engine' });
+      await put(12, ENGINE);
+      await notes(12, 'Music: the drive at 152 (m43–46): snares and tenors in unison sixteenths, crescendo. Drill: everyone gathers upstage into an arrowhead pointing at the audience: the bass line its point, the snares its arms, the tenors behind the ends of its arms and the cymbals inside it; the coil before the hit.');
+    }],
+    [13, async () => {
+      await add({ arriveAt: { mark: 'Hit' }, name: 'Heart' });
+      await put(13, byHeart(notched(heart(42, 9, 54, 28))));
+      await notes(13, 'Music: m47–50 accelerate from 160 to 168 and crescendo into the hit at m51, fortissimo. Drill: the arrowhead bursts open into the heart: the basses drive forward to its point, the snares swing out and down its sides, the tenors open the lobes and the cymbals settle at the notch; the heart lands on the hit, wider and further downstage than the opening heart.');
+    }],
+    [14, async () => {
+      await add({ counts: 8, name: 'Swell' });
+      await put(14, byHeart(notched(heart(42, 4, 70, 33), 7)));
+      await notes(14, 'Music: the last two bars (m51–52): one unison drive to the last note, on the final downbeat. Drill: the heart swells to fill the floor, its point held at the front, its lobes reaching for the back corners and the monitor standing in its notch, arriving with the last note.');
+    }],
+  ]);
+  if (complete) await cleanUp(call, session, 3, { all: true });
+  return { session, review: { sets: [1, 3, 4, 7, 8, 9, 10, 12, 13, 14], moves: [2, 7, 9, 13], gifs: [9] } };
 }, { profile: 'indoor' });
