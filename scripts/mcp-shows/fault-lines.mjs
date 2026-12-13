@@ -55,16 +55,37 @@ const nearSeam = q => pathDist(q, SEAM) < 1.65;
 const BRASS = [['S', 24], ['M', 16], ['TB', 8], ['BR', 8], ['E', 12], ['T', 16]];
 const brassOf = side => BRASS.map(([k, n]) => side === 1 ? `${k}1-${k}${n / 2}` : `${k}${n / 2 + 1}-${k}${n}`);
 const part = (side, k) => { const n = Object.fromEntries(BRASS)[k]; return side === 1 ? `${k}1-${k}${n / 2}` : `${k}${n / 2 + 1}-${k}${n}`; };
-// Sections in blocks inside each half of the land, from the sideline in toward the seam.
+// Sections in blocks inside each half of the land from Side 1, both halves alike, so the plates carry their sections in step.
 const LAND_ORDER = { 1: [['Sopranos', 'Mellophones'], ['Trombones', 'Baritones', 'Euphoniums', 'Tubas']] };
-LAND_ORDER[2] = LAND_ORDER[1].map(x => [...x].reverse());
-/** A zigzag of height h forward of the line, peaking at x0 and every period yards from it. */
-const zig = (x0, period, h) => x => { const g = (((x - x0) / period) % 1 + 1) % 1; return h * (1 - 2 * Math.min(g, 1 - g)); };
-const TRACE = zig(40.67, 28 / 3, 3), TRACE_FLIP = zig(43, 14, 3);
-// The impact and its shockwave are concentric about one point behind the band, so the wave rolls toward the audience.
-const EPI = P(50, 6);
-// The ballad's rings once the plates have parted (Side 2 two yards farther out), and the soloist's spot in front of the channel.
-const DRIFT = { '1low': 24.5, '1high': 27, '2low': 26.5, '2high': 29 }, SOLO = P(50, 41);
+LAND_ORDER[2] = LAND_ORDER[1];
+// The Tremor's seismograph: one trace a side on a baseline just behind the front hash, from the 21 to a break at the 50,
+// small tremors at the ends and spikes up to 8.5 yd either way near the middle; each big spike has a flat tip a yard and a half wide.
+const BASE = 31, TRACES = [[P(21, 31), P(24, 29.5), P(27, 33.5), P(30, 26.5), P(31.5, 26.5), P(34.5, 38.5), P(36, 38.5), P(40.5, 22.5), P(42, 22.5), P(44, 31)],
+  [P(56, 31), P(58.3, 39.5), P(59.8, 39.5), P(64.3, 24), P(65.8, 24), P(69, 35.5), P(70.5, 35.5), P(73.5, 28.5), P(76.5, 32), P(79, 31)]];
+/** n dots along a polyline with one on every corner, the rest shared out by segment length (a flat tip gets one step). */
+const traceDots = (path, n) => {
+  const len = path.slice(1).map((p, i) => Math.hypot(p.x - path[i].x, p.y - path[i].y)), flat = len.map(l => l <= 1.5);
+  const free = n - 1 - flat.filter(Boolean).length, total = len.reduce((a, l, i) => a + (flat[i] ? 0 : l), 0);
+  const share = len.map((l, i) => flat[i] ? 1 : free * l / total), steps = share.map(v => Math.max(1, Math.floor(v)));
+  let left = n - 1 - steps.reduce((a, b) => a + b, 0);
+  share.map((v, i) => [v - Math.floor(v), i]).filter(([, i]) => !flat[i]).sort((a, b) => b[0] - a[0]).forEach(([, i]) => { if (left > 0) { steps[i]++; left--; } });
+  return [path[0], ...path.slice(1).flatMap((q, i) => Array.from({ length: steps[i] }, (_, k) => P(path[i].x + (q.x - path[i].x) * (k + 1) / steps[i], path[i].y + (q.y - path[i].y) * (k + 1) / steps[i])))];
+};
+// The impact's crescent and its shockwave are concentric about one point behind the field, so the wave rolls toward the
+// audience: four arcs (the plates' ranks alternating from the inside out), each side from its horn in to the crown.
+const EPI = P(50, 3), ARCS = { '1low': 29, '2low': 30.5, '1high': 32, '2high': 33.5 }, MID = 31.25, HORN = [140, 98.5];
+// The horns taper to a point: each arc out stops a degree shorter.
+const TAPER = { '1low': 0, '2low': 1, '1high': 2, '2high': 3 };
+/** Where a point of the trace stands once its baseline has bent the fraction f of the way onto the crescent's middle arc and
+ * its height off the baseline has scaled by k (kBack behind the baseline), the height turning with the arc. */
+const bend = (q, f, k, kBack = k) => {
+  const th = (q.x < 50 ? HORN[0] - (HORN[0] - HORN[1]) * (q.x - 21) / 24 : 180 - HORN[1] - (HORN[0] - HORN[1]) * (q.x - 55) / 24) * RAD;
+  const a = P(EPI.x + MID * Math.cos(th), EPI.y + MID * Math.sin(th)), nx = f * Math.cos(th), ny = 1 + f * (Math.sin(th) - 1), nl = Math.hypot(nx, ny), d = (q.y > BASE ? k : kBack) * (q.y - BASE);
+  return P(q.x + f * (a.x - q.x) + d * nx / nl, BASE + f * (a.y - BASE) + d * ny / nl);
+};
+// The ballad's rings once the plates have parted (Side 2 a yard and a half farther out), round a point three yards in front of
+// the impact's, and the soloist's spot in front of the channel.
+const DRIFT = { '1low': 24.5, '2low': 26, '1high': 27.5, '2high': 29 }, SHORE = P(50, 6), SOLO = P(50, 41);
 /** p turned about c by deg degrees (positive turns Side 2 toward the front). */
 const turn = (p, c, deg) => { const a = deg * RAD, dx = p.x - c.x, dy = p.y - c.y; return P(c.x + dx * Math.cos(a) - dy * Math.sin(a), c.y + dx * Math.sin(a) + dy * Math.cos(a)); };
 const centroid = pts => P(pts.reduce((a, q) => a + q.x, 0) / pts.length, pts.reduce((a, q) => a + q.y, 0) / pts.length);
@@ -77,19 +98,13 @@ const M_STROKES = [[A_FOOT, A_TOP, -52], [B_TOP, VALLEY, 41], [P(100 - VALLEY.x,
 const behind = deg => P(2.4 * Math.sin(deg * RAD), -2.4 * Math.cos(deg * RAD));
 // The core under the valley, and the far ridge of flags behind the Side 1 peak.
 const CORE = P(50, 24.5), RANGE = along([P(31, 20), P(37.5, 15.5), P(44, 20)], 6);
-// The Faultline's slip, and the wedge: each outer stroke folded in front of its inner neighbour (4.6 yd in front of it and 3 yd
-// nearer the point), so each arm is four ranks deep along the inner stroke's line.
-const SLIP = 3, U_B = P(Math.cos(41 * RAD), Math.sin(41 * RAD)), N_B = P(-Math.sin(41 * RAD), Math.cos(41 * RAD));
-const W_OFF = P(4.6 * N_B.x + 3 * U_B.x, 4.6 * N_B.y + 3 * U_B.y);
-/** n spots a side along the Side 1 arm's line, ahead of the inner stroke by `ahead` yd, from `from` to `to` yd along it past
- * the arm's back end (shifted by off), and their mirror images. */
-const armLine = (ahead, from, to, n, off = P(0, 0)) => {
-  const at = t => P(B_TOP.x + off.x + ahead * N_B.x + t * U_B.x, B_TOP.y + off.y + ahead * N_B.y + t * U_B.y);
-  const side = along([at(from), at(to)], n);
-  return [...side, ...side.map(mirror)];
-};
-// The ridge's Side 1 crest from its outer end to the peak; Side 2 mirrors it. Its low rank stands 2.5 yd behind.
-const RIDGE = [P(24.6, 23.2), P(46.5, 28.5)], TILT = Math.atan2(RIDGE[1].y - RIDGE[0].y, RIDGE[1].x - RIDGE[0].x) / RAD;
+// The wedge: its point on the 50 nearly six yards in front of the front hash and each arm running back toward a back corner at
+// 30 degrees; t is yards from the point along the Side 1 arm and off yards inside it (Side 2 mirrors it).
+const W_PT = P(50, 39), W_DEG = 30, W_U = P(-Math.cos(W_DEG * RAD), -Math.sin(W_DEG * RAD)), W_N = P(Math.sin(W_DEG * RAD), -Math.cos(W_DEG * RAD));
+const onArm = (t, off = 0) => P(W_PT.x + t * W_U.x + off * W_N.x, W_PT.y + t * W_U.y + off * W_N.y);
+const spots = (n, t0, gap, off = 0) => Array.from({ length: n }, (_, i) => onArm(t0 + gap * i, off));
+// The ridge's Side 1 crest from its outer end (forward) up to the peak (upfield); Side 2 mirrors it. Its low rank stands 2.5 yd behind.
+const RIDGE = [P(21.5, 32), P(46, 24.5)], TILT = Math.atan2(RIDGE[1].y - RIDGE[0].y, RIDGE[1].x - RIDGE[0].x) / RAD;
 const RIDGE_SPAN = Math.hypot(RIDGE[1].x - RIDGE[0].x, RIDGE[1].y - RIDGE[0].y);
 const mirror = q => P(100 - q.x, q.y);
 /** Which rank of which plate a brass label stands in: '1high', '2low' and so on. */
@@ -138,22 +153,12 @@ await show('fault-lines', async call => {
     });
     return { members: members.map(q => q.label), shape: dots(points), assign: 'list-order', name: f === 1 ? 'Twin peaks' : 'Strokes' };
   };
-  /** The wedge: the inner strokes on their lines in the M, each outer stroke folded in front of its neighbour, ranks in the
-   * order they stood (each outer stroke's foot goes to the back end of its new place, its peak end to the point). */
-  const wedge = async () => {
-    const { members, shape: { points } } = await shardsAt(1), at = Object.fromEntries(members.map((m, i) => [m, points[i]]));
-    const g = await Promise.all([1, 2, 3, 4].map(k => where(13, `Shard ${k}`)));
-    g.forEach((shard, k) => {
-      if (k === 1 || k === 2) return;
-      const [a, b] = k === 0 ? [B_TOP, VALLEY].map(q => P(q.x + W_OFF.x, q.y + W_OFF.y)) : [VALLEY, B_TOP].map(q => mirror(P(q.x + W_OFF.x, q.y + W_OFF.y)));
-      const back = behind(k === 0 ? 41 : -41), rank = r => shard.filter(q => rankOf(q.label).endsWith(r)).sort((p, q) => p.x - q.x);
-      along([a, b], rank('high').length).forEach((q, i) => { at[rank('high')[i].label] = q; });
-      along([P(a.x + back.x, a.y + back.y), P(b.x + back.x, b.y + back.y)], rank('low').length).forEach((q, i) => { at[rank('low')[i].label] = q; });
-    });
-    return { members, shape: dots(members.map(m => at[m])), assign: 'list-order', name: 'Wedge' };
+  /** One side's people on that side's arm of the wedge, in the order they stand along it, onto Side 1 spots (mirrored for Side 2). */
+  const armOf = (people, side, at, name) => {
+    const t = q => { const m = side === 1 ? q : mirror(q); return (m.x - W_PT.x) * W_U.x + (m.y - W_PT.y) * W_U.y; };
+    const ms = people.filter(q => side === 1 ? q.x < 50 : q.x > 50).sort((a, b) => t(a) - t(b));
+    return { members: ms.map(q => q.label), assign: 'list-order', name, shape: dots(ms.map((_, i) => side === 1 ? at[i] : mirror(at[i]))) };
   };
-  /** The guard on one side of the 50 in a set. */
-  const westOf = async (set, west = true) => (await where(set, ['Guard · flags', 'Guard · rifles'])).filter(q => west ? q.x < 50 : q.x > 50).map(q => q.label);
   /** The foothills: six flags a side running on from the foot of each outer stroke toward the front corners, moving with it. */
   const foothills = async f => {
     const { shape: { points: [foot] } } = await shardsAt(f), u = P(Math.cos(52 * RAD), -Math.sin(52 * RAD));
@@ -172,7 +177,7 @@ await show('fault-lines', async call => {
     { label: 'III. Rupture', movement: 'III. Rupture', measures: 16, meter: '6/8', tempo: 120, tempoUnit: 'dotted-quarter' },
     { label: 'Faultline', measures: 4, meter: '5/4', tempo: 168 },
     { label: 'Convergence', measures: 8, meter: '4/4', tempo: 184 },
-    { label: 'Final', measures: 2, tempo: 184 },
+    { label: 'Final', measures: 4, tempo: 184 },
   ] } });
   await call('cast_roles', { session, roles: { M15: 'soloist', S1: '', TB1: '' } });
   await call('rules_set', { session, profile: 'dci-world-class' });
@@ -217,11 +222,11 @@ await show('fault-lines', async call => {
     [3, async () => {
       await add({ counts: 16, name: 'Uplift' });
       // Each side of the ridge: high brass along the crest, low brass a rank behind, everyone in the order they stand from Side 1.
-      const BACK = P(.59, -2.43);
+      const BACK = P(2.5 * Math.sin(TILT * RAD), -2.5 * Math.cos(TILT * RAD));
       const ridge = async (side, from, to) => {
         const people = await where(2, brassOf(side)), kind = q => /^(S|M)\d/.test(q.label) ? 'high' : 'low';
-        // Sections in blocks from the sideline in, each section in the order its people stand.
-        const rank = side === 1 ? { S: 0, M: 1, TB: 0, BR: 1, E: 2, T: 3 } : { M: 0, S: 1, T: 0, E: 1, BR: 2, TB: 3 };
+        // Sections in blocks from Side 1 on both sides, each section in the order its people stand.
+        const rank = { S: 0, M: 1, TB: 0, BR: 1, E: 2, T: 3 };
         const byX = (a, b) => a.x - b.x, bySection = (a, b) => rank[a.label.replace(/\d+$/, '')] - rank[b.label.replace(/\d+$/, '')] || byX(a, b);
         const high = people.filter(q => kind(q) === 'high').sort(bySection), low = people.filter(q => kind(q) === 'low').sort(bySection);
         const back = q => P(q.x + (side === 1 ? BACK.x : -BACK.x), q.y + BACK.y);
@@ -231,119 +236,135 @@ await show('fault-lines', async call => {
       await place(3, [
         ...await ridge(1, RIDGE[0], RIDGE[1]),
         ...await ridge(2, mirror(RIDGE[1]), mirror(RIDGE[0])),
-        drums({ type: 'block', center: P(50, 22), columns: 5, interval: '2 steps' }, { assign: 'battery', name: 'Core' }),
-        sabres(dots([31, 33, 35, 37].flatMap(y => [P(46.5, y), P(53.5, y)])), { name: 'Crack' }),
-        rifles(line(P(34, 35.5), P(42, 38.5), { mirror: true }), { name: 'Scree' }),
-        { members: 'Front flags', shape: line(P(21, 28), P(31.5, 32), { mirror: true }), name: 'Scree' },
+        drums({ type: 'block', center: P(50, 29), columns: 5, interval: '2 steps' }, { assign: 'battery', name: 'Core' }),
+        sabres(dots([33, 35, 37, 39].flatMap(y => [P(46.5, y), P(53.5, y)])), { name: 'Crack' }),
+        rifles(line(P(34, 39), P(42, 41), { mirror: true }), { name: 'Scree' }),
+        { members: 'Front flags', shape: line(P(12, 31), P(20, 35.5), { mirror: true }), name: 'Scree' },
         { members: 'Back flags', shape: line(P(24, 9.5), P(42, 13.5), { mirror: true }), name: 'Strata' },
       ]);
-      // The crack and the crust's slide open first, then the rifles drop in behind it.
-      await schedule(3, ['Front flags', 'Guard · sabres'], 'window', { start: 0, end: 9 });
-      await schedule(3, 'Guard · rifles', 'window', { start: 8, end: 16 });
-      await notes(3, 'Music: the A theme, first phrase: the brass melody at forte over a driving battery, a passing phrase. Drill: each plate tilts up into one side of a ridge two ranks deep (mellophones and sopranos along the crest, low brass behind), the two sides rising to a peak at the 50 toward the audience; the battery gathers in a block behind the peak, each drum section in its own rank, and the sabres carry the gap between the two sides on toward the audience as an open crack; the torn crust slides down the front slopes as scree (flags first, then the rifles nearer the peak) and settles as strata behind.');
+      // The crack and the rifles go first; the crust's front slides out past the ends of the ridge all set long.
+      await schedule(3, 'Guard · sabres', 'window', { start: 0, end: 9 });
+      await schedule(3, 'Guard · rifles', 'window', { start: 0, end: 8 });
+      await notes(3, 'Music: the A theme, first phrase: the brass melody at forte over a driving battery, a passing phrase. Drill: each plate tilts up into one side of a ridge two ranks deep (mellophones and sopranos along the crest, low brass behind), the two sides climbing from their outer ends at the front hash to a peak upfield at the 50, so from the box the land rises into a mountain from the 21 to the 79; the battery gathers in a block under the peak, between the two sides, and the sabres carry the gap on toward the audience as an open crack; the rifles drop first, as scree in front of each side near the crack, while the front of the torn crust slides all the way out past the ridge\'s two ends and the back of it settles as strata behind.');
     }],
     [4, async () => {
       await add({ counts: 16, name: 'Plates' });
-      // Each half of the ridge lies down flat about its outer end and sinks back as one slab; Side 2 a little less, so the
+      // Each half of the ridge lies down flat about its outer end and settles back as one slab; Side 2 a little less, so the
       // two slabs' ranks sit half a rank apart for the collision.
-      await transform(4, 'Brass 1', 'combined', { ops: [{ op: 'rotate', degrees: -TILT, pivot: RIDGE[0] }, { op: 'translate', back: 4, unit: 'yards' }] });
-      await transform(4, 'Brass 2', 'combined', { ops: [{ op: 'rotate', degrees: TILT, pivot: mirror(RIDGE[0]) }, { op: 'translate', back: 2.75, unit: 'yards' }] });
-      await transform(4, 'battery', 'translate', { back: 9.5, unit: 'yards' });
+      await transform(4, 'Brass 1', 'combined', { ops: [{ op: 'rotate', degrees: -TILT, pivot: RIDGE[0] }, { op: 'translate', back: 2.5, unit: 'yards' }] });
+      await transform(4, 'Brass 2', 'combined', { ops: [{ op: 'rotate', degrees: TILT, pivot: mirror(RIDGE[0]) }, { op: 'translate', back: 1.25, unit: 'yards' }] });
+      await transform(4, 'battery', 'translate', { back: 8.5, unit: 'yards' });
+      // The battery drops back between the peaks before they swing down.
+      await schedule(4, 'battery', 'window', { start: 0, end: 14 });
+      await schedule(4, ['Brass 1', 'Brass 2'], 'window', { start: 6, end: 16 });
       await place(4, [
-        sabres(dots([26, 28, 30, 32].flatMap(y => [P(49, y), P(51, y)])), { name: 'Rift line' }),
-        rifles(line(P(39, 41.5), P(61, 41.5)), { name: 'Horizon' }),
-        { members: 'Front flags', shape: { type: 'union', mirror: true, counts: [6], parts: [line(P(26, 41.5), P(36, 41.5))] }, name: 'Horizon' },
+        sabres(dots([33, 35, 37, 39].flatMap(y => [P(49, y), P(51, y)])), { name: 'Rift line' }),
+        rifles(line(P(39, 43.5), P(61, 43.5)), { name: 'Horizon' }),
+        { members: 'Front flags', shape: { type: 'union', mirror: true, counts: [6], parts: [line(P(24, 43.5), P(34, 43.5))] }, name: 'Horizon' },
         { members: 'Back flags', shape: line(P(27, 6.5), P(45, 6.5), { mirror: true }), name: 'Mantle edge' },
       ]);
-      await notes(4, 'Music: the A theme, second phrase: subito piano, the low brass and battery in a quiet groove; a 16-count build starts underneath. Drill: the ridge collapses: each side lies down flat about its outer end and sinks back into a slab at the back hash, the two slabs apart with an open rift between them; the rift runs on as one line through the field, the battery in a block behind it and the sabres in front of it; the rifles and the front of the crust stretch into a horizon across the front, the back of the crust holds the mantle edge behind.');
+      await notes(4, 'Music: the A theme, second phrase: subito piano, the low brass and battery in a quiet groove; a 16-count build starts underneath. Drill: the ridge collapses: each side lies down flat about its outer end, its peak swinging down toward the audience, and settles back into a slab, the two slabs apart with an open rift between them at the 50; the rift runs on as one line through the field, the battery in a block behind it and the sabres in two files in front of it; the rifles and the front of the crust stretch into a horizon across the front, the back of the crust holds the mantle edge behind.');
     }],
     [5, async () => {
       await add({ counts: 16, name: 'Collide' });
       // The slabs' ranks sit half a rank apart, so they drive through each other rank between rank until they lie exactly across each other.
       const drive = Math.round((50 - (RIDGE[0].x + RIDGE_SPAN / 2)) * 100) / 100;
-      await transform(5, 'Brass 1', 'translate', { side2: drive, forward: 4, unit: 'yards' });
-      await transform(5, 'Brass 2', 'translate', { side1: drive, forward: 4, unit: 'yards' });
-      await transform(5, 'battery', 'translate', { forward: 4, unit: 'yards' });
+      await transform(5, 'Brass 1', 'translate', { side2: drive, forward: 7, unit: 'yards' });
+      await transform(5, 'Brass 2', 'translate', { side1: drive, forward: 7, unit: 'yards' });
+      await transform(5, 'battery', 'translate', { forward: 8, unit: 'yards' });
       await transform(5, 'Back flags', 'translate', { forward: 6, unit: 'yards' });
       await place(5, [
-        sabres(dots(arc(P(50, 18), 11.5, 60, 120, 8)), { name: 'Spray' }),
-        rifles(dots(along([P(39, 41.5), P(50, 39.5), P(61, 41.5)], 12)), { name: 'Buckle' }),
-        { members: 'Front flags', shape: { type: 'union', mirror: true, counts: [6], parts: [line(P(27, 43), P(37.5, 42))] }, name: 'Buckle' },
+        sabres(dots([...along([P(47.5, 40.5), P(42.5, 42)], 4), ...along([P(52.5, 40.5), P(57.5, 42)], 4)]), { name: 'Spray' }),
+        rifles(dots(along([P(39, 45.5), P(50, 44), P(61, 45.5)], 12)), { name: 'Buckle' }),
+        { members: 'Front flags', shape: { type: 'union', mirror: true, counts: [6], parts: [line(P(25, 45.5), P(35.5, 44.5))] }, name: 'Buckle' },
       ]);
       await schedule(5, 'battery', 'late', { counts: 6 });
       await schedule(5, 'Guard · sabres', 'window', { start: 0, end: 8 });
-      await notes(5, 'Music: the climax of A, fortissimo on beat 1 after the 16-count build. Drill: the plates slam into each other in contrary motion, fourteen yards each across the field and four forward, the fastest move of the opener, and do not stop when they meet: their ranks sit half a rank apart, so they drive on through each other until the two plates lie exactly across each other, one solid band four ranks deep between the 40s. The battery comes up behind once the plates have closed over the rift, the sabres are thrown up in front, the horizon buckles back toward the band, and the back of the crust follows it up.');
+      await notes(5, 'Music: the climax of A, fortissimo on beat 1 after the 16-count build. Drill: the plates slam into each other in contrary motion, fifteen yards each across the field and seven forward, the fastest move of the opener, and do not stop when they meet: their ranks sit half a rank apart, so they drive on through each other until the two plates lie exactly across each other, one solid band four ranks deep on the front hash from the 37 to the 63. The battery comes up behind once the plates have closed over the rift, the sabres are thrown out of the crack ahead of the band and splash open in front of it, the horizon buckles toward the audience, and the back of the crust follows the band up.');
     }],
     [6, async () => {
       await add({ arriveAt: { mark: 'Tremor' }, name: 'Tremor' });
-      // Every file moves forward together, so the four ranks stay a rank apart while the band buckles.
+      // The fused band springs apart into a seismograph across the field, one trace a side, each member to the nearest spot;
+      // the battery steps back into the break.
       const band = await where(5, 'brass');
+      const trace = side => {
+        const who = band.filter(q => side === 1 ? q.x < 50 : q.x >= 50);
+        return { members: who.map(q => q.label), shape: dots(traceDots(TRACES[side - 1], who.length)), assign: 'min-travel', name: `Trace ${side}` };
+      };
+      const tail = along([P(8, 31), P(10.5, 30), P(13, 32), P(15.5, 30.5), P(18.5, 31)], 6);
       await place(6, [
-        { members: band.map(q => q.label), shape: dots(band.map(q => P(q.x, q.y + 3 + TRACE(q.x)))), assign: 'list-order', name: 'Trace' },
-        sabres(dots(along([P(44.75, 33), P(55.25, 33)], 8)), { name: 'Fissure' }),
-        rifles(dots([...along([P(31, 39), P(41, 42)], 6), ...along([P(69, 39), P(59, 42)], 6)]), { name: 'Front shards' }),
-        { members: 'Front flags', shape: line(P(23, 36.5), P(31, 41.5), { mirror: true }), name: 'Corner shards' },
+        trace(1), trace(2),
+        sabres(line(P(44.75, 42.5), P(55.25, 42.5)), { name: 'Needle' }),
+        rifles(line(P(20, 40.5), P(28, 43.5), { mirror: true }), { name: 'Frame' }),
+        { members: 'Front flags', shape: dots([...tail, ...tail.map(mirror)]), name: 'Tails' },
         { members: 'Back flags', shape: line(P(23, 21), P(29, 14), { mirror: true }), name: 'Back shards' },
       ]);
-      await transform(6, 'battery', 'translate', { forward: 3, unit: 'yards' });
-      await notes(6, 'Music: the low brass rumble under a 16-count battery build into the meter change, landing on the first bar of the Tremor in 7/8 (2+2+3). Drill: the band surges three yards toward the audience and buckles as it comes: every file lands forward by its own amount, so the band becomes a jagged trace of three peaks across the field, like a seismograph; the battery follows it up; the crust is flung outward, rifle shards to the front corners, flags to all four corners, and the sabres split the field across the front.');
+      await transform(6, 'battery', 'translate', { back: 2, unit: 'yards' });
+      await schedule(6, 'battery', 'window', { start: 0, end: 6 });
+      await schedule(6, 'Guard · sabres', 'window', { start: 6, end: 16 });
+      await notes(6, 'Music: the low brass rumble under a 16-count battery build into the meter change, landing on the first bar of the Tremor in 7/8 (2+2+3). Drill: the fused band springs apart in contrary motion, each half racing out toward its own side, and draws a seismograph across the field: one rank of brass in a jagged trace from the 21 to the 79 just behind the front hash, small tremors at the ends and spikes eight yards either way near the middle, broken at the 50, where the battery steps back into the break behind the line; the front flags run the trace on as flat tails out to the 8s, the rifles fan out to frame its two ends from the front, the sabres close into a short line in front of the break, and the back of the crust is flung back to the corners.');
     }],
     [7, async () => {
       await add({ counts: 28, name: 'Fracture' });
-      const band = await where(6, 'brass'), core = await where(6, 'battery');
+      // On each downbeat the line bends further toward the crescent to come (its ends curling back), its back spikes stretching deeper.
+      const band = await where(6, 'brass'), tails = await where(6, 'Front flags');
       await place(7, [
-        { members: band.map(q => q.label), shape: dots(band.map(q => P(q.x, q.y - TRACE(q.x) + TRACE_FLIP(q.x)))), assign: 'list-order', name: 'Trace' },
-        { members: core.map(q => q.label), shape: dots(core.map(q => P(50 + (q.x - 50) * 1.3, q.y))), assign: 'list-order', name: 'Core' },
-        rifles(dots(arc(P(50, 26), 17, 60, 120, 12)), { name: 'Rifle feature' }),
+        { members: band.map(q => q.label), shape: dots(band.map(q => bend(q, .6, .85, 1.3))), assign: 'list-order', name: 'Trace' },
+        { members: tails.map(q => q.label), shape: dots(tails.map(q => bend(q, .6, .85, 1.3))), assign: 'list-order', name: 'Tails' },
+        { ...blockOf(ranksOf(await where(6, 'battery'), q => q.y), P(50, 35.5)), name: 'Core' },
       ]);
       await schedule(7, 'brass', 'stabs', { hits: [0, 7, 14, 21], burst: 5 });
-      await notes(7, 'Music: the Tremor, second phrase: a rifle feature over the battery\'s 7/8 ostinato, the brass stabbing on the downbeat of each bar. Drill: the trace shudders into a new shape in four jolts, one on each downbeat: the three peaks drop back and two new ones rise between them, the middle of the band falling as its flanks climb, while the battery widens under it; the rifle shards converge from both corners into an arc front and centre for their feature.');
+      await notes(7, 'Music: the Tremor, second phrase: the battery\'s 7/8 ostinato, featured, the brass stabbing on the downbeat of each bar. Drill: the battery steps forward through the break, in front of the brass either side of it, for its ostinato; round it the seismograph jolts on each downbeat, four bursts of five counts: the whole line bends a little further each time, its ends curling back toward the back corners, its back spikes stretching deeper and its forward spikes sinking toward the line, the flag tails curling with it; the rifles hold the corners and the sabres the front.');
     }],
     [8, async () => {
       await add({ arriveAt: { mark: 'Impact' }, name: 'Impact' });
-      // Each rank bends onto its own arc round the point of impact, every file keeping its place across the field, so ranks never cross.
-      const band = await where(7, 'brass'), x0 = Math.min(...band.map(q => q.x)), x1 = Math.max(...band.map(q => q.x));
-      const radius = { '1low': 19, '2low': 20.5, '1high': 22, '2high': 23.5 };
-      const angle = x => 130 - 80 * (x - x0) / (x1 - x0);
-      // The battery's five ranks fan out round the same point, snares outermost.
-      const core = (await where(7, 'battery')).sort((a, b) => b.y - a.y), fan = [16.5, 15, 13.5, 12, 10.5];
-      const ranks = [0, 5, 10, 15, 20].map((k, i) => core.slice(k, i < 4 ? k + 5 : undefined).sort((a, b) => a.x - b.x));
+      // Each rank spreads evenly along its own arc in the order it stood along the trace, Side 1 from the horn in to the crown
+      // and Side 2 on out; the crown stays open for the battery.
+      const band = await where(7, 'brass'), was = Object.fromEntries((await where(6, 'brass')).map(q => [q.label, q.x])), at = {};
+      for (const k of Object.keys(ARCS)) for (const side of [1, 2]) {
+        const rank = band.filter(q => rankOf(q.label) === k && (side === 1) === (was[q.label] < 50)).sort((a, b) => was[a.label] - was[b.label]);
+        arc(EPI, ARCS[k], side === 1 ? HORN[0] - TAPER[k] : 180 - HORN[1], side === 1 ? HORN[1] : 180 - HORN[0] + TAPER[k], rank.length).forEach((pt, i) => { at[rank[i].label] = pt; });
+      }
       await place(8, [
-        { members: band.map(q => q.label), shape: dots(band.map(q => polar(EPI, radius[rankOf(q.label)], angle(q.x)))), assign: 'list-order', name: 'Impact' },
-        { members: ranks.flat().map(q => q.label), shape: dots(ranks.flatMap((rank, i) => arc(EPI, fan[i], 104, 76, rank.length))), assign: 'list-order', name: 'Core' },
-        sabres(dots(arc(EPI, 26.5, 106, 74, 8)), { name: 'Rim' }),
-        rifles(dots(arc(EPI, 30, 110, 70, 12)), { name: 'Ground' }),
-        { members: 'Front flags', shape: dots([...arc(EPI, 29, 140, 122, 6), ...arc(EPI, 29, 58, 40, 6)]), name: 'Front plate' },
-        { members: 'Back flags', shape: dots([16, 17.8, 19.6, 21.4, 23.2, 25].flatMap(r => [polar(EPI, r, 138), polar(EPI, r, 42)])), name: 'Edges' },
+        { members: band.map(q => q.label), shape: dots(band.map(q => at[q.label])), assign: 'list-order', name: 'Impact' },
+        { ...blockOf(ranksOf(await where(7, 'battery'), q => q.y), P(50, 34)), name: 'Core' },
+        sabres(dots(arc(EPI, 36.5, 106, 74, 8)), { name: 'Rim' }),
+        rifles(dots([...arc(EPI, 44, 140, 125, 6), ...arc(EPI, 44, 55, 40, 6)]), { name: 'Horn rim' }),
+        { members: 'Front flags', shape: dots([...arc(EPI, 38.5, 146, 128, 6), ...arc(EPI, 38.5, 52, 34, 6)]), name: 'Front plate' },
+        { members: 'Back flags', shape: dots([24, 25.6, 27.2, 28.8, 30.4, 32].flatMap(r => [polar(EPI, r, 146), polar(EPI, r, 34)])), name: 'Edges' },
       ]);
-      await notes(8, 'Music: the Impact: back to 4/4 at 176, the full ensemble fortissimo on beat 1. Drill: the trace snaps into four concentric arcs round one point behind the band, the two plates\' ranks still alternating (Side 1, Side 2, Side 1, Side 2 from the inside out), every file keeping its place across the field so the arcs read as one thick crescent; the battery fans out inside it, five short arcs round the same point with the snares outermost; the sabres and the rifles in arcs in front, the front of the crust on the crescent\'s front corners and the back of the crust along its two edges.');
+      await notes(8, 'Music: the Impact: back to 4/4 at 176, the full ensemble fortissimo on beat 1. Drill: the bent line snaps into four concentric arcs round one point behind the field, one thick crescent from the 24 to the 76, its horns tapering to points toward the back corners and its crown on the front hash, the two plates\' ranks alternating from the inside out; the battery drops back two steps into the crown and stands in it as the keystone, the brass either side of it; the sabres in an arc in front of the crown, the front of the crust and the rifles in two rims round the horns and the back of the crust along their ends.');
     }],
     [9, async () => {
       await add({ arriveAt: { mark: 'II. Drift' }, name: 'Shockwave' });
-      const edges = await where(8, 'Back flags'), drums = await where(8, 'battery');
-      // The battery's fan opens wider as it rolls out, each rank keeping its order across the field.
-      const core = [16.5, 15, 13.5, 12, 10.5].map(r => drums.filter(q => Math.abs(Math.hypot(q.x - EPI.x, q.y - EPI.y) - r) < .5).sort((a, b) => a.x - b.x));
+      const edges = await where(8, 'Back flags');
+      // The keystone sinks back inside the wave and fans out, its front rank outermost, each rank keeping its order across the field.
+      const core = ranksOf(await where(8, 'battery'), q => q.y);
       await place(9, [
-        await outward(8, 'brass', EPI, { 19: 22, 20.5: 24.5, 22: 27.5, 23.5: 30.5 }, 'Shockwave'),
-        { members: core.flat().map(q => q.label), shape: dots(core.flatMap((rank, i) => arc(EPI, [19.5, 18, 16.5, 15, 13.5][i], 108, 72, rank.length))), assign: 'list-order', name: 'Core' },
-        sabres(dots(arc(EPI, 33.5, 104, 76, 8)), { name: 'Rim' }),
-        rifles(dots(arc(EPI, 37, 108, 72, 12)), { name: 'Ground' }),
-        { members: 'Front flags', shape: dots([...arc(EPI, 36, 140, 124, 6), ...arc(EPI, 36, 56, 40, 6)]), name: 'Front plate' },
-        { members: edges.map(q => q.label), shape: dots(edges.map(q => P(EPI.x + (q.x - EPI.x) * 1.3, EPI.y + (q.y - EPI.y) * 1.3))), assign: 'list-order', name: 'Edges' },
+        await outward(8, 'brass', EPI, { 29: 32, 30.5: 34.5, 32: 37.5, 33.5: 40.5 }, 'Shockwave'),
+        { members: core.flat().map(q => q.label), shape: dots(core.flatMap((rank, i) => arc(EPI, [27, 25.5, 24, 22.5, 21][i], 97.5, 82.5, rank.length))), assign: 'list-order', name: 'Core' },
+        sabres(dots(arc(EPI, 42.5, 104, 76, 8)), { name: 'Rim' }),
+        rifles(dots([...arc(EPI, 49, 140, 125, 6), ...arc(EPI, 49, 55, 40, 6)]), { name: 'Horn rim' }),
+        { members: 'Front flags', shape: dots([...arc(EPI, 44, 148, 132, 6), ...arc(EPI, 44, 48, 32, 6)]), name: 'Front plate' },
+        { members: edges.map(q => q.label), shape: dots(edges.map(q => P(EPI.x + (q.x - EPI.x) * 1.2, EPI.y + (q.y - EPI.y) * 1.2))), assign: 'list-order', name: 'Edges' },
       ]);
-      // The wave runs outward from the point of impact: the core moves first, each ring just after the one inside it.
-      await schedule(9, 'battery', 'window', { start: 0, end: 10 });
+      // The wave runs outward from the point of impact, each ring just after the one inside it.
+      await schedule(9, 'battery', 'window', { start: 0, end: 13 });
       await schedule(9, LOW, 'window', { start: 1, end: 12 });
       await schedule(9, [...HIGH, 'Back flags'], 'window', { start: 2, end: 14 });
       await schedule(9, ['Front flags', 'Guard · rifles', 'Guard · sabres'], 'window', { start: 3, end: 16 });
-      await notes(9, 'Music: the Impact chord rings for six bars and decays, then the Settle: a ritardando from 176 to 132 and a fermata (measures 39 and 40). Drill: the shockwave: every arc rolls straight outward from the point of impact, toward the audience and the sidelines, the battery first and each arc a count after the one inside it, the gaps between the arcs opening from a yard and a half to three yards as they go; all of it lands within 16 counts, and the field holds still through the rest of the Impact, the Settle and the fermata.');
+      await notes(9, 'Music: the Impact chord rings for six bars and decays, then the Settle: a ritardando from 176 to 132 and a fermata (measures 39 and 40). Drill: the shockwave: every arc rolls straight outward from the point of impact, toward the audience and the sidelines, each arc a count after the one inside it, while the battery sinks back out of the crown and fans open inside the wave, the gaps between the arcs opening from a yard and a half to three yards as they go, until the outer arc\'s crown stands ten yards in front of the front hash; all of it lands within 16 counts, and the field holds still through the rest of the Impact, the Settle and the fermata.');
     }],
     // ===== II. Drift =====
     [10, async () => {
       await add({ counts: 32, name: 'Drift' });
       // Each plate turns along its rings away from the other, the two in contrary motion, until they part at the 50.
-      const ring = await where(9, 'brass'), at = q => Math.atan2(q.y - EPI.y, q.x - EPI.x) / RAD;
-      const spot = q => { const k = rankOf(q.label), f = (130 - at(q)) / 80; return polar(EPI, DRIFT[k], k[0] === '1' ? 155 - 58 * f : 83 - 58 * f); };
+      // Each rank's place along its new ring follows its order round the crescent, Side 1 end first.
+      const ring = await where(9, 'brass'), at = q => Math.atan2(q.y - EPI.y, q.x - EPI.x) / RAD, f = {};
+      // The soloist's place is kept open at its ring's end by the channel, for its return.
+      for (const k of Object.keys(DRIFT)) ring.filter(q => rankOf(q.label) === k && q.label !== 'M15').sort((a, b) => at(b) - at(a)).forEach((q, i, r) => { f[q.label] = k === rankOf('M15') ? (i + 1) / r.length : i / (r.length - 1); });
+      f.M15 = 0;
+      const spot = q => { const k = rankOf(q.label); return polar(SHORE, DRIFT[k], k[0] === '1' ? 155 - 58 * f[q.label] : 83 - 58 * f[q.label]); };
       await place(10, [
         { members: ring.map(q => q.label), shape: dots(ring.map(spot)), assign: 'list-order', name: 'Drift' },
         { ...blockOf(ranksOf(await where(9, 'battery'), q => Math.hypot(q.x - EPI.x, q.y - EPI.y)), P(50, 14)), name: 'Core' },
@@ -353,33 +374,46 @@ await show('fault-lines', async call => {
         { members: 'Back flags', shape: line(P(26, 8), P(42, 8), { mirror: true }), name: 'Far shore' },
       ]);
       await call('dots_set', { session, set: 10, dots: { M15: SOLO } });
+      // Each ring follows its arc in to its new radius instead of cutting the chord across the rings inside it.
+      const after = Object.fromEntries((await where(10, 'brass')).map(q => [q.label, q])), bulges = {};
+      for (const q of ring) {
+        const b = after[q.label], len = Math.hypot(b.x - q.x, b.y - q.y);
+        if (q.label === 'M15' || len < .5) continue;
+        const r = (Math.hypot(q.x - EPI.x, q.y - EPI.y) + Math.hypot(b.x - EPI.x, b.y - EPI.y)) / 2, v = polar(EPI, r, (at(q) + at(b)) / 2);
+        const k = Math.round(((v.x - (q.x + b.x) / 2) * -(b.y - q.y) + (v.y - (q.y + b.y) / 2) * (b.x - q.x)) / len * 2) / 2;
+        if (k) (bulges[k] ??= []).push(q.label);
+      }
+      for (const [k, who] of Object.entries(bulges)) await call('path_curve', { session, set: 10, members: who.join(', '), bulge: Number(k) });
       await schedule(10, 'Back flags', 'window', { start: 0, end: 12 });
-      await schedule(10, 'Guard · rifles', 'window', { start: 0, end: 12 });
+      await schedule(10, 'Guard · rifles', 'window', { start: 0, end: 20 });
       await schedule(10, 'Guard · sabres', 'window', { start: 10, end: 24 });
-      await notes(10, 'Music: the ballad at 60, first phrase: a mellophone solo, pianissimo, over held low brass and the pit. Drill: the rings drift apart in contrary motion, slowly: the Side 1 plate\'s two rings turn toward Side 1 and the Side 2 plate\'s toward Side 2, so the plates slide out from across each other and part at the 50, leaving a channel between them, the Side 2 half standing two yards farther out, offset along the fault; the soloist rides the outer ring from the Side 1 end and steps out of the channel\'s mouth to the front, framed by the sabres; the battery draws back into a block behind the channel, the flags lie out as the sea in front and the far shore behind.');
+      // The soloist rides its ring out only once the rings round it are under way.
+      await schedule(10, 'M15', 'window', { start: 8, end: 24 });
+      await notes(10, 'Music: the ballad at 60, first phrase: a mellophone solo, pianissimo, over held low brass and the pit. Drill: the rings drift apart in contrary motion, slowly: the Side 1 plate\'s two rings turn toward Side 1 and the Side 2 plate\'s toward Side 2, so the plates slide out from across each other and part at the 50, each ring following its arc as it settles in toward the point, leaving a channel between them, the Side 2 half standing a yard and a half farther out, offset along the fault; the soloist rides the outer ring from the Side 1 end and steps out of the channel\'s mouth to the front, framed by the sabres; the battery draws back into a block behind the channel, the flags lie out as the sea in front and the far shore behind.');
     }],
     [11, async () => {
       await add({ counts: 24, name: 'Open' });
       // The two plates swing open about their ends at the channel like a pair of doors, their outer ends coming forward.
-      const now = await where(10, 'brass'), pivot1 = polar(EPI, 25.75, 97), pivot2 = polar(EPI, 27.75, 83);
-      const swing = q => q.label === 'M15' ? turn(polar(EPI, DRIFT['2high'], 83), pivot2, 35) : rankOf(q.label)[0] === '1' ? turn(q, pivot1, -35) : turn(q, pivot2, 35);
+      const now = await where(10, 'brass'), pivot1 = polar(SHORE, 26, 97), pivot2 = polar(SHORE, 27.5, 83);
+      const swing = q => q.label === 'M15' ? turn(polar(SHORE, DRIFT['2high'], 83), pivot2, 35) : rankOf(q.label)[0] === '1' ? turn(q, pivot1, -35) : turn(q, pivot2, 35);
       await place(11, [
         { members: now.map(q => q.label), shape: dots(now.map(swing)), assign: 'list-order', name: 'Open' },
-        // The funnel's mouth leads the file in, so each leg turns straight down the channel without cutting a corner.
-        { members: (await where(10, 'Guard · sabres')).sort((a, b) => Math.abs(a.x - 50) - Math.abs(b.x - 50) || a.x - b.x).map(q => q.label), assign: 'list-order', name: 'Channel',
-          shape: dots([26.5, 29, 31.5, 34].flatMap(y => [P(49.25, y), P(50.75, y)])) },
+        // The funnel's two legs swing up into one arc across the channel's mouth, facing the box.
+        { members: (await where(10, 'Guard · sabres')).sort((a, b) => a.x - b.x).map(q => q.label), assign: 'list-order', name: 'Channel mouth', shape: dots(arc(P(50, 27), 14, 113, 67, 8)) },
       ]);
       await schedule(11, 'M15', 'window', { start: 0, end: 8 });
       await schedule(11, 'Guard · sabres', 'window', { start: 8, end: 24 });
       await transform(11, 'battery', 'translate', { forward: 8, unit: 'yards' });
-      await notes(11, 'Music: the ballad\'s second phrase: the full brass take the melody and swell to the climax of the ballad, forte, then ease. Drill: the two plates swing open about their ends at the channel like a pair of doors, in contrary motion, their outer ends sweeping fifteen yards forward from the back corners, until each plate is a bow curving toward the audience from the sideline to the channel; the soloist steps back into the outer ring first, then the sabres file down the channel between the two bows for their feature, and the battery moves up behind it.');
+      await notes(11, 'Music: the ballad\'s second phrase: the full brass take the melody and swell to the climax of the ballad, forte, then ease. Drill: the two plates swing open about their ends at the channel like a pair of doors, in contrary motion, their outer ends sweeping fifteen yards forward from the back corners, until each plate is a bow curving toward the audience from the sideline to the channel; the soloist steps back into the outer ring first, then the sabres sweep up into one arc across the mouth of the channel, facing the box, for their feature, and the battery moves up behind the channel.');
     }],
     [12, async () => {
       await add({ arriveAt: { mark: 'Still' }, name: 'Still' });
       await transform(12, 'Brass 1', 'translate', { side2: 1, unit: 'yards' });
       await transform(12, 'Brass 2', 'translate', { side1: 1, unit: 'yards' });
-      await place(12, [sabres(dots(along([P(50, 26.5), P(50, 37)], 8)), { name: 'Last crack' })]);
-      await notes(12, 'Music: the end of the ballad: a diminuendo into the Still, a ritardando from 60 to 50 and a fermata on the last chord. Drill: the two bows drift a yard toward each other and close the channel down to one file of sabres, then the whole field holds, still, through the ritardando and the fermata: one land again, two bows joined at the 50 with a thin crack between them.');
+      // The arc files back into the channel from its middle out, the innermost pair deepest, down the middle of the channel.
+      const mouth = (await where(11, 'Guard · sabres')).sort((a, b) => Math.abs(a.x - 50) - Math.abs(b.x - 50) || a.x - b.x);
+      await place(12, [{ members: mouth.map(q => q.label), assign: 'list-order', name: 'Crack', shape: dots(along([P(50, 31), P(50, 41.5)], 8)) }]);
+      await notes(12, 'Music: the end of the ballad: a diminuendo into the Still, a ritardando from 60 to 50 and a fermata on the last chord. Drill: the two bows drift a yard toward each other and close the channel down to a crack, one file of sabres, as the sabres\' arc folds back into it from its middle out; then the whole field holds, still, through the ritardando and the fermata: one land again, two bows joined at the 50.');
     }],
     // ===== III. Rupture =====
     [13, async () => {
@@ -401,7 +435,9 @@ await show('fault-lines', async call => {
       await place(13, [
         { members: moved.map(q => q.label), shape: dots(moved.map(q => q.at)), assign: 'list-order', name: 'Shards' },
         { ...blockOf(ranksOf(await where(12, 'battery'), q => q.y), P(50, 29)), name: 'Core' },
-        sabres(dots(arc(P(50, 29), 5.5, 10, 170, 8)), { name: 'Magma rim' }),
+        // The file fans round the front of the core, its front members to the middle of the rim and its back ones to the ends.
+        { members: (await where(12, 'Guard · sabres')).sort((a, b) => b.y - a.y).map(q => q.label), assign: 'list-order', name: 'Magma rim',
+          shape: dots([3, 4, 2, 5, 1, 6, 0, 7].map(i => arc(P(50, 29), 5.5, 10, 170, 8)[i])) },
         rifles(line(P(27, 47), P(37, 48.5), { mirror: true }), { name: 'Front edge' }),
         { members: 'Back flags', shape: line(P(44, 21), P(36, 11), { mirror: true }), name: 'Magma' },
       ]);
@@ -445,39 +481,46 @@ await show('fault-lines', async call => {
       const guard = await where(16, ['Front flags', 'Guard · rifles', 'Guard · sabres']), side = w => guard.filter(q => w ? q.x < 50 : q.x > 50).map(q => q.label);
       const ridge = await where(16, 'Back flags'), far = w => ridge.filter(q => w ? q.x < 50 : q.x > 50).map(q => q.label).join(', ');
       await call('groups_set', { session, groups: { West: ['Shard 1', 'Shard 2', ...side(true)].join(', '), East: ['Shard 3', 'Shard 4', ...side(false)].join(', '), 'West ridge': far(true), 'East ridge': far(false) } });
-      await transform(17, 'West', 'translate', { back: SLIP, unit: 'yards' });
-      await transform(17, 'East', 'translate', { forward: SLIP, unit: 'yards' });
+      await transform(17, 'West', 'translate', { back: 6, unit: 'yards' });
+      await transform(17, 'East', 'translate', { forward: 4, unit: 'yards' });
       // The far ridges slip with their halves and drift apart toward the sidelines.
-      await transform(17, 'West ridge', 'translate', { back: SLIP, side1: 5, unit: 'yards' });
-      await transform(17, 'East ridge', 'translate', { forward: SLIP, side2: 5, unit: 'yards' });
+      await transform(17, 'West ridge', 'translate', { back: 6, side1: 5, unit: 'yards' });
+      await transform(17, 'East ridge', 'translate', { forward: 4, side2: 5, unit: 'yards' });
       await transform(17, 'battery', 'translate', { back: 4.5, unit: 'yards' });
-      await notes(17, 'Music: the Faultline, four bars of 5/4 at 168: a grinding ostinato in the low brass and battery under brass stabs, building. Drill: strike-slip: the M tears at the valley and its two halves grind past each other in contrary motion, slowly and evenly, the Side 1 half three yards back and the Side 2 half three yards forward, every guard member riding with its half, so the two files of sabres in the crack shear apart, while the far ridges of flags drift apart toward the sidelines; the battery drops back between the peaks.');
+      // Everyone moves only on the four stabs, three counts on each downbeat, and freezes for the rest of the bar.
+      await schedule(17, 'all', 'stabs', { hits: [0, 5, 10, 15], burst: 3 });
+      await notes(17, 'Music: the Faultline, four bars of 5/4 at 168: a grinding ostinato in the low brass and battery under a brass stab on each downbeat, building bar by bar. Drill: strike-slip: the M tears at the valley and its two halves grind past each other in contrary motion, moving only on the stabs, three counts on each downbeat, frozen through the rest of the bar: over the four stabs the Side 1 half slides six yards back and the Side 2 half four yards forward, ten yards of shear along the fault, every guard member riding with its half, so the two files of sabres in the crack shear apart; the far ridges of flags drift apart toward the sidelines on the same stabs and the battery drops back between the peaks.');
     }],
     [18, async () => {
-      await add({ counts: 24, name: 'Fold' });
-      await place(18, [
-        await wedge(),
-        { ...blockOf(ranksOf(await where(17, 'battery'), q => q.y), CORE), name: 'Core' },
-        sabres(dots([41.5, 43].flatMap(y => [47.75, 49.25, 50.75, 52.25].map(x => P(x, y)))), { name: 'Spearhead' }),
-        rifles(dots(armLine(2.5, 0, 9.6, 6, W_OFF)), { name: 'Arm front' }),
-        { members: 'Front flags', shape: dots(armLine(0, -1.9, -11.4, 6, W_OFF)), name: 'Arm tails' },
-        { members: 'Back flags', shape: dots(armLine(0, -1.9, -11.4, 6)), name: 'Arm tails' },
-      ]);
-      // The front flags wait for the outer strokes to fold past.
-      await schedule(18, 'Front flags', 'window', { start: 8, end: 24 });
-      await notes(18, 'Music: Convergence at 184: the full ensemble in a six-bar crescendo, the opening chorale returning in the brass over the battery. Drill: the halves grind back into line and the twin peaks fold: each outer stroke swings forward and in round the front of its neighbour until the two lie side by side as one arm of a wedge driving at the audience, four ranks deep with the high brass in front of each pair; the battery comes up inside the wedge behind its point, the sabres gather at the point, the rifles line the front of each arm and the flags run the arms on toward the back corners, so the wedge spans the field.');
+      await add({ counts: 24, name: 'Wedge' });
+      // High brass on each arm's line and low brass a rank inside it; the rifles at the point, the sabres a rank behind them,
+      // the front flags running each arm on past the brass and the back flags lining its inside.
+      const [brass, rif, sab, front, back] = await Promise.all(['brass', 'Guard · rifles', 'Guard · sabres', 'Front flags', 'Back flags'].map(g => where(17, g)));
+      const rank = r => brass.filter(q => rankOf(q.label).endsWith(r));
+      await place(18, [1, 2].flatMap(side => [
+        armOf(rank('high'), side, spots(20, 9.9, 1.25), 'Wedge'),
+        armOf(rank('low'), side, spots(22, 8.35, 1.25, 2.4), 'Wedge'),
+        armOf(rif, side, spots(6, .9, 1.5), 'Spearhead'),
+        armOf(sab, side, spots(4, 2.35, 1.5, 2.4), 'Spearhead'),
+        armOf(front, side, spots(6, 35.15, 1.5), 'Arm ends'),
+        armOf(back, side, spots(6, 16, 2.5, 5.4), 'Lining'),
+      ]).concat({ ...blockOf(ranksOf(await where(17, 'battery'), q => q.y), P(50, 28)), name: 'Core' }));
+      await notes(18, 'Music: Convergence at 184: the full ensemble in a six-bar crescendo, the opening chorale returning in the brass over the battery. Drill: the two halves converge into one wedge aimed at the audience: each half of the M swings round into one arm, the point on the 50 nearly six yards in front of the front hash and the arms running back toward the back corners at thirty degrees, out to the 13s; the high brass stand on each arm\'s line with the low brass a rank inside it, the rifles form the point itself with the sabres a rank behind them, the front flags run on from the brass to the end of each arm, the back flags line the inside of the arms and the battery stands inside the wedge behind its point.');
     }],
     [19, async () => {
       await add({ arriveAt: { mark: 'Final' }, name: 'Drive' });
-      await transform(19, ['brass', 'battery', 'Guard · flags', 'Guard · rifles'], 'translate', { forward: 6, unit: 'yards' });
-      await place(19, [sabres(dots(Array.from({ length: 8 }, (_, i) => P(44.75 + 1.5 * i, 47.5))), { name: 'Spearhead' })]);
-      await notes(19, 'Music: the Final: two bars of push to the last chord, fortissimo. Drill: the whole wedge drives six yards at the audience, everyone together, and the sabres fan out into one line across the front of its point.');
+      await transform(19, ['brass', 'Guard · flags', 'Guard · rifles', 'Guard · sabres'], 'translate', { forward: 8, unit: 'yards' });
+      await transform(19, 'battery', 'translate', { forward: 7.5, unit: 'yards' });
+      await notes(19, 'Music: the last two bars of the Convergence, fortissimo, the push into the Final. Drill: the whole wedge drives eight yards at the audience in eight counts, everyone together (the battery seven and a half), its point stopping six and a half yards from the front sideline.');
     }],
     [20, async () => {
-      await add({ counts: 8, name: 'Release' });
-      await transform(20, ['Shard 1', 'Shard 2', ...await westOf(19)], 'rotate', { degrees: -8, pivot: P(50, 45) });
-      await transform(20, ['Shard 3', 'Shard 4', ...await westOf(19, false)], 'rotate', { degrees: 8, pivot: P(50, 45) });
-      await notes(20, 'Music: the last chord, held and swelling to the cutoff. Drill: the wedge opens: both arms swing wider about its point, the far ends travelling most, while the point, the sabres and the battery hold; the picture freezes on the cutoff.');
+      await add({ counts: 16, name: 'Release' });
+      // Each arm, guard and all, turns forward about the point until it lies along the front.
+      const arm = async west => (await where(19, ['brass', 'Guard · flags', 'Guard · rifles', 'Guard · sabres'])).filter(q => west ? q.x < 50 : q.x > 50).map(q => q.label);
+      const pivot = P(W_PT.x, W_PT.y + 8);
+      await transform(20, await arm(true), 'rotate', { degrees: -W_DEG, pivot });
+      await transform(20, await arm(false), 'rotate', { degrees: W_DEG, pivot });
+      await notes(20, 'Music: the Final, four bars: the chorale\'s last phrase broadens over a battery crescendo into the last chord, which lands at the end of the fourth bar and is held to the cutoff. Drill: the release: both arms swing forward thirty degrees about the point together, the far ends travelling twenty-two yards in the sixteen counts, until the wedge has opened into one company front from the 7 to the 7, six yards from the front sideline: high brass in front and low brass behind, the rifles and sabres at its centre and the front flags at its ends, the back flags a rank behind the brass and the battery holding behind the centre; the line lands on the last chord and freezes through the cutoff.');
     }],
   ]);
   if (complete) await cleanUp(call, session, 6);
